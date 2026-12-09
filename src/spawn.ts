@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { call, privateDirectory } from './ipc.js';
 import { stateDir, toolSocket } from './paths.js';
 import { ensureDaemon } from './ensure.js';
+import { readStart } from './identity.js';
 import { run, which, executable, descendants, ancestors, stopTrees, tmux, paneAlive } from './procs.js';
 
 /** A named spawn failure: printed as `{state: <name>, ...}`, after everything the spawn started is stopped. */
@@ -63,9 +64,9 @@ export function trustPath(text: string, cwd: string) {
 async function stopLocally(bin: string, pane: { id: string; pid: number; socket: string }, session: string) {
   const at = tmux(bin, pane.socket);
   const current = await at('display-message', '-p', '-t', pane.id, '#{pane_pid}');
-  const trees = current.code === 0 && Number(current.stdout.trim()) === pane.pid ? await stopTrees([pane.pid]) : { stopped: [], alive: [] };
+  const trees = current.code === 0 && Number(current.stdout.trim()) === pane.pid ? await stopTrees([pane.pid]) : { stopped: [], alive: [], unknown: [] as number[] };
   await at('kill-session', '-t', `=${session}`);
-  return { session, gone: (await at('has-session', '-t', `=${session}`)).code !== 0, processes_stopped: trees.stopped, processes_alive: trees.alive };
+  return { session, gone: (await at('has-session', '-t', `=${session}`)).code !== 0, processes_stopped: trees.stopped, processes_alive: trees.alive, processes_unknown: trees.unknown };
 }
 const ready = (w: any) => ({ state: w.state, name: w.name, endpoint_id: w.endpoint_id, thread_id: w.thread_id, pid: w.pid,
   tmux_session: w.tmux_session, tmux_socket: w.tmux_socket, pane_id: w.pane_id, cwd: w.cwd, worktree: w.worktree, branch: w.branch,
@@ -90,17 +91,34 @@ async function spawnCodex(argv: string[]) {
   if (!tmuxBin) { print({ state: 'launch_failed', name: o.name, reason: 'tmux is not on PATH (or AGENT_LINK_TMUX_BIN is not an absolute executable)' }); return 1; }
   const worktree = o.worktree ? resolve(base, o.worktree) : undefined;
   const cwd = worktree ?? base;
+  // Before any daemon is started or asked: the spawning session is found by process ancestry, and the daemon will hold
+  // this process's start as the spawn's lease. Without either there is nothing safe to reserve.
+  let lineage: number[] | undefined;
+  try { lineage = o.orchestrator ? undefined : ancestors(); }
+  catch (error) {
+    print({ state: 'spawner_unknown', name: o.name, code: 'SPAWNER_UNKNOWN',
+      reason: `could not read the process table to identify the spawning session (${String((error as Error).message ?? error).split('\n')[0]}); nothing was reserved, try again` });
+    return 1;
+  }
+  // Only a cold start needs this here: a daemon that already answers reads the lease itself (and replays a request id).
+  const running = await owner('status').then(() => true, () => false);
+  if (!running && !readStart(process.pid)) {
+    print({ state: 'spawner_unknown', name: o.name, code: 'SPAWNER_UNKNOWN',
+      reason: `could not read the start time of the spawning process (pid ${process.pid}; ps failed); nothing was reserved, try again` });
+    return 1;
+  }
   const proxy = await ensureDaemon();
   const status = await owner('status');
   let reserved;
   try {
     reserved = await owner('worker.reserve', { name: o.name, request_id: o['request-id'], cwd, worktree, scope: o.scope,
-      orchestrator: o.orchestrator, ancestors: o.orchestrator ? undefined : ancestors(), hang_minutes: hang, codex_bin: codex,
+      orchestrator: o.orchestrator, ancestors: lineage, hang_minutes: hang, codex_bin: codex,
       tmux_bin: tmuxBin, spawner_pid: process.pid });
   } catch (error) {
     // Refused before anything was launched: nothing to clean up.
     const code = String((error as any).code ?? '');
-    const state = code === 'NAME_TAKEN' ? 'name_taken' : code === 'MAX_WORKERS' ? 'max_workers' : code.startsWith('SCOPE_') ? 'scope_refused' : undefined;
+    const state = code === 'NAME_TAKEN' ? 'name_taken' : code === 'MAX_WORKERS' ? 'max_workers' : code.startsWith('SCOPE_') ? 'scope_refused'
+      : code === 'SPAWNER_UNKNOWN' ? 'spawner_unknown' : undefined;
     if (!state) throw error;
     print({ state, name: o.name, code, reason: (error as Error).message }); return 1;
   }
@@ -194,7 +212,8 @@ async function spawnCodex(argv: string[]) {
     // Whatever the daemon could or couldn't do, the pane this process created must not outlive the failure.
     if (pane && cleanup.pane?.gone !== true) cleanup.local = await stopLocally(tmuxBin, pane, session).catch(e => ({ error: String(e) }));
     print({ state: failure.state, name: w.name, reason: failure.message, ...failure.extra, pane_tail: tail.trimEnd().split('\n').slice(-15).join('\n'),
-      cleanup: { tui: cleanup.tui ?? null, pane: cleanup.local ?? cleanup.pane ?? null, unconfirmed: cleanup.unconfirmed ?? [],
+      cleanup: { tui: cleanup.tui ?? null, pane: cleanup.local ?? cleanup.pane ?? null, unconfirmed: [...(cleanup.unconfirmed ?? []),
+          ...(cleanup.local?.processes_unknown?.length ? [`pane processes not confirmed stopped (identity unreadable): ${cleanup.local.processes_unknown.join(', ')}`] : [])],
         ...(cleanup.error ? { error: cleanup.error } : {}) } });
     return 1;
   }

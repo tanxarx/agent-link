@@ -14,6 +14,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { startDaemon } from '../dist/daemon.js';
 import { call } from '../dist/ipc.js';
 import { trustPath } from '../dist/spawn.js';
+import { systemProbe } from '../dist/identity.js';
 
 const fixtures = resolve('test/fixtures/codex-tui');
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -424,6 +425,35 @@ test('kill: an unreachable app-server or a surviving pane process exits 1 and na
   assert.ok(two.json.unconfirmed.some(u => u.startsWith('terminals')));
 });
 
+test('kill: with ps failing, the TUI and pane trees are not signalled and are reported unknown, never stopped', async t => {
+  const h = await harness(t);
+  const w = (await h.cli(['spawn', 'codex', '--name', 'blind', '--cwd', h.work, '--json'])).json;
+  h.daemon.workers.identity = failingPs;
+  const k = await h.cli(['kill', 'blind', '--json']);
+  h.daemon.workers.identity = systemProbe;
+  assert.equal(k.code, 1, k.stdout + k.stderr); assert.equal(k.json.state, 'kill_unconfirmed');
+  assert.deepEqual(k.json.tui.unknown, [w.pid]); assert.deepEqual(k.json.tui.stopped, []);
+  assert.ok(!k.json.pane.processes_stopped.includes(w.pid), 'the TUI is not reported stopped');
+  assert.ok(k.json.pane.processes_unknown.length >= 1, JSON.stringify(k.json.pane));
+  assert.ok(k.json.unconfirmed.some(u => /TUI processes not confirmed stopped \(identity unreadable\)/.test(u)), JSON.stringify(k.json.unconfirmed));
+  assert.ok(k.json.unconfirmed.some(u => /pane processes not confirmed stopped/.test(u)));
+  assert.deepEqual(k.json.commands_unknown, []);
+});
+
+test('kill: a worker spawned and killed under a non-C locale (de_DE) has its TUI stopped and confirmed', async t => {
+  const prior = process.env.LC_ALL;
+  t.after(() => { if (prior === undefined) delete process.env.LC_ALL; else process.env.LC_ALL = prior; });
+  process.env.LC_ALL = 'de_DE.UTF-8'; // the in-process daemon's environment, as ensureDaemon() passes the caller's
+  const h = await harness(t);
+  const w = (await h.cli(['spawn', 'codex', '--name', 'gruss', '--cwd', h.work, '--json'], { LC_ALL: 'de_DE.UTF-8' })).json;
+  assert.equal(w.state, 'ready');
+  assert.match(h.daemon.store.workers().find(x => x.name === 'gruss').pid_start, /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) /, 'recorded in the C layout');
+  const k = await h.cli(['kill', 'gruss', '--json'], { LC_ALL: 'de_DE.UTF-8' });
+  assert.equal(k.code, 0, k.stdout + k.stderr); assert.equal(k.json.state, 'killed', JSON.stringify(k.json.unconfirmed));
+  assert.ok(k.json.tui.stopped.includes(w.pid)); assert.deepEqual(k.json.tui.unknown, []);
+  assert.equal(alive(w.pid), false);
+});
+
 test('worker events: pane loss with a surviving TUI exits once; pane_alive follows the pane, not the session', async t => {
   const h = await harness(t);
   const orch = h.daemon.store.join({ native: 'claude-orch', harness: 'claude', name: 'orch', cwd: h.work, binding: 'b', seen: Date.now(), pid: process.pid });
@@ -485,6 +515,120 @@ test('abandon: a session created before its pane was recorded is reaped; a same-
   await until(() => reaped('other'), 'other reaped', 10_000);
   assert.ok(!sessions(h).includes('al-early')); assert.equal(alive(earlyPid), false);
   assert.ok(sessions(h).includes('al-other'), 'an untagged session is never killed'); assert.equal(alive(otherPid), true);
+});
+
+// Process identity at the lease: only positive evidence (ESRCH, or the pid now another process) reaps a spawn.
+const failingPs = { presence: pid => systemProbe.presence(pid), starts: () => new Map() };
+const leaseHolder = t => { const c = spawn('sleep', ['60'], { stdio: 'ignore' }); t.after(() => c.kill('SIGKILL')); return c; };
+const reserveLease = async (h, name, pid) => (await h.owner('worker.reserve', { name, cwd: h.work, spawner_pid: pid })).worker;
+const stateOf = async (h, name) => (await h.owner('workers', { name }))[0];
+
+test('lease: with ps failing, a spawning worker is not reaped (reported once); once its spawn CLI is gone (ESRCH) it is', async t => {
+  const h = await harness(t);
+  const spawner = leaseHolder(t);
+  const w = await reserveLease(h, 'lease-ps', spawner.pid);
+  const logged = []; const error = console.error;
+  console.error = (...args) => { logged.push(args.join(' ')); };
+  t.after(() => { console.error = error; });
+  h.daemon.workers.identity = failingPs;
+  const unsure = () => logged.filter(l => l.includes('lease-ps') && l.includes('cannot tell'));
+  await until(() => unsure().length === 1, 'the unknown lease is reported', 20_000);
+  await sleep(4500); // two more lease checks
+  assert.equal(unsure().length, 1, 'reported once');
+  // Readable for a check, then unknown again for longer than the threshold: still once per worker.
+  h.daemon.workers.identity = systemProbe; await sleep(2500);
+  h.daemon.workers.identity = failingPs; await sleep(12_000);
+  assert.equal(unsure().length, 1, 'still reported once');
+  assert.equal((await stateOf(h, 'lease-ps')).state, 'spawning', 'not reaped while its spawner cannot be read');
+  spawner.kill('SIGKILL');
+  const ended = await until(async () => { const x = await stateOf(h, 'lease-ps'); return x.state === 'failed' && x; }, 'reaped once the spawner is gone', 10_000);
+  assert.match(ended.reason, /^spawn_abandoned/); assert.equal(ended.id, w.id);
+});
+
+test('lease: a reused spawner pid reaps; an old row with no start is not reaped while live, never back-filled, and is reaped once gone', async t => {
+  const h = await harness(t);
+  // different: the pid now reads as another process.
+  const reused = leaseHolder(t);
+  await reserveLease(h, 'lease-reused', reused.pid);
+  h.daemon.workers.identity = { presence: pid => systemProbe.presence(pid), starts: pids => {
+    const real = systemProbe.starts(pids);
+    if (real.has(reused.pid)) real.set(reused.pid, real.get(reused.pid) === 'Wed Dec  9 06:00:00 2026' ? 'Wed Dec  9 05:05:42 2026' : 'Wed Dec  9 06:00:00 2026');
+    return real;
+  } };
+  assert.match((await until(async () => { const x = await stateOf(h, 'lease-reused'); return x.state === 'failed' && x; }, 'a reused pid is reaped', 10_000)).reason, /^spawn_abandoned/);
+  h.daemon.workers.identity = systemProbe;
+  // An old row: a pid and no start (from before spawner_start was recorded, or a spawn while ps failed).
+  const old = leaseHolder(t);
+  const w = (await h.owner('worker.reserve', { name: 'lease-old', cwd: h.work })).worker;
+  h.daemon.store.db.prepare('UPDATE workers SET spawner_pid=?, spawner_start=NULL WHERE id=?').run(old.pid, w.id);
+  await sleep(4500);
+  assert.equal((await stateOf(h, 'lease-old')).state, 'spawning', 'a live pid with no baseline is unknown, not reaped');
+  assert.equal(h.daemon.store.workers().find(x => x.id === w.id).spawner_start, null, 'never back-filled');
+  old.kill('SIGKILL');
+  assert.match((await until(async () => { const x = await stateOf(h, 'lease-old'); return x.state === 'failed' && x; }, 'reaped once gone', 10_000)).reason, /^spawn_abandoned/);
+});
+
+test('lease and kill: a start on record in a non-C layout (previous release) has no baseline — unknown while live, absent once gone', async t => {
+  const h = await harness(t);
+  const german = 'Mi.  9 Dez. 06:00:00 2026';
+  // Lease: a live spawner is left alone, a gone one is reaped.
+  const spawner = leaseHolder(t);
+  const r = await reserveLease(h, 'lease-de', spawner.pid);
+  h.daemon.store.db.prepare('UPDATE workers SET spawner_start=? WHERE id=?').run(german, r.id);
+  await sleep(4500);
+  assert.equal((await stateOf(h, 'lease-de')).state, 'spawning', 'live pid, no usable baseline: not reaped');
+  spawner.kill('SIGKILL');
+  assert.match((await until(async () => { const x = await stateOf(h, 'lease-de'); return x.state === 'failed' && x; }, 'reaped once gone', 10_000)).reason, /^spawn_abandoned/);
+  // Kill: the TUI is not stopped by its recorded identity and is reported unconfirmed; the pane stop still ends it.
+  const w = (await h.cli(['spawn', 'codex', '--name', 'tui-de', '--cwd', h.work, '--json'])).json;
+  h.daemon.store.db.prepare('UPDATE workers SET pid_start=? WHERE name=?').run(german, 'tui-de');
+  const k = await h.cli(['kill', 'tui-de', '--json']);
+  assert.equal(k.code, 1, k.stdout + k.stderr); assert.equal(k.json.state, 'kill_unconfirmed');
+  assert.deepEqual(k.json.tui.unknown, [w.pid]); assert.deepEqual(k.json.tui.stopped, []);
+  assert.ok(k.json.unconfirmed.some(u => /TUI processes not confirmed stopped \(identity unreadable\)/.test(u)), JSON.stringify(k.json.unconfirmed));
+  await until(() => !alive(w.pid), 'the pane stop ended the TUI', 10_000);
+});
+
+test('lease: a reservation whose spawner start cannot be read is refused and reserves nothing', async t => {
+  const h = await harness(t);
+  const spawner = leaseHolder(t);
+  h.daemon.workers.identity = failingPs;
+  await assert.rejects(reserveLease(h, 'lease-refused', spawner.pid), e => e.code === 'SPAWNER_UNKNOWN' && /pid \d+/.test(e.message));
+  assert.equal((await h.owner('workers', { name: 'lease-refused' })).length, 0, 'nothing reserved');
+  // Through the spawn CLI: a named state on stdout as JSON, like the other pre-launch refusals, and nothing launched.
+  const r = await h.cli(['spawn', 'codex', '--name', 'lease-cli', '--cwd', h.work, '--json']);
+  assert.equal(r.code, 1, r.stdout + r.stderr);
+  assert.equal(r.json?.state, 'spawner_unknown', r.stdout + r.stderr); assert.equal(r.json.code, 'SPAWNER_UNKNOWN'); assert.equal(r.json.name, 'lease-cli');
+  assert.match(r.json.reason, /start time of the spawning process/);
+  assert.equal((await h.owner('workers', { name: 'lease-cli' })).length, 0); assert.ok(!sessions(h).includes('al-lease-cli'));
+  assert.equal((await codexProcesses(h)).length, 0, 'nothing launched');
+  // The CLI's own process-table read (its ancestry) failing: the same named refusal, before anything is reserved.
+  h.daemon.workers.identity = systemProbe;
+  const blind = await new Promise(done => execFile('/bin/sh', ['-c', 'ulimit -u 1; exec "$0" "$@"', process.execPath, 'dist/cli.js', 'spawn', 'codex', '--name', 'lease-nops', '--cwd', h.work, '--json'],
+    { env: h.env, timeout: 60_000 }, (error, stdout, stderr) => done({ code: error ? error.code ?? 1 : 0, stdout, stderr })));
+  assert.equal(blind.code, 1, blind.stdout + blind.stderr);
+  const printed = JSON.parse(blind.stdout);
+  assert.equal(printed.state, 'spawner_unknown'); assert.equal(printed.code, 'SPAWNER_UNKNOWN'); assert.match(printed.reason, /process table/);
+  assert.equal((await h.owner('workers', { name: 'lease-nops' })).length, 0, 'nothing reserved');
+  // A cold start (no daemon yet) with `ps` failing: refused before any daemon is started.
+  const cold = join(h.dir, 'cold'); await mkdir(cold, { mode: 0o700 });
+  const fakeBin = join(h.dir, 'fakeps'); await mkdir(fakeBin); await writeFile(join(fakeBin, 'ps'), '#!/bin/sh\nexit 1\n'); await chmod(join(fakeBin, 'ps'), 0o755);
+  const coldRun = await h.cli(['spawn', 'codex', '--name', 'lease-cold', '--cwd', h.work, '--json'],
+    { AGENT_LINK_STATE: cold, AGENT_LINK_SOCKET: join(cold, 'tools.sock'), PATH: `${fakeBin}:${h.env.PATH}` });
+  assert.equal(coldRun.code, 1, coldRun.stdout + coldRun.stderr);
+  assert.equal(coldRun.json?.state, 'spawner_unknown', coldRun.stdout + coldRun.stderr); assert.equal(coldRun.json.code, 'SPAWNER_UNKNOWN');
+  assert.deepEqual(await readdir(cold), [], 'no daemon was started for it');
+  // With a daemon running, a caller whose PATH has a failing `ps` is not refused by the CLI: the daemon decides, and a
+  // replayed request id gets its existing worker.
+  h.daemon.workers.identity = systemProbe;
+  const first = await h.cli(['spawn', 'codex', '--name', 'lease-replay', '--cwd', h.work, '--request-id', 'rq-replay', '--json']);
+  assert.equal(first.json?.state, 'ready', first.stdout + first.stderr);
+  const replay = await h.cli(['spawn', 'codex', '--name', 'lease-replay', '--cwd', h.work, '--request-id', 'rq-replay', '--json'], { PATH: `${fakeBin}:${h.env.PATH}` });
+  assert.equal(replay.code, 0, replay.stdout + replay.stderr); assert.equal(replay.json.state, 'ready'); assert.equal(replay.json.endpoint_id, first.json.endpoint_id);
+  h.daemon.workers.identity = systemProbe;
+  const w = await reserveLease(h, 'lease-refused', spawner.pid);
+  assert.equal(w.state, 'spawning');
+  assert.ok(h.daemon.store.workers().find(x => x.id === w.id).spawner_start, 'a reservation records its spawner start');
 });
 
 test('kill: a previous-release record (no tmux binary, untagged session) still has its session stopped', async t => {
