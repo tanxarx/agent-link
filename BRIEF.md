@@ -2,7 +2,7 @@
 **Build**: b-20261209-worker-ownership-and-cle-dda5
 **Format**: 1
 **Started**: 2026-12-09 · **Owner's words**: "this is the agent @agent-link-ca who will do the task" … "it will do the full code and build, give it the full task, and guide it till completion." (relayed by agent-link-61: implement build 3 of docs/plan-2026-12-09-hardening.md)
-**Intent revision**: 2
+**Intent revision**: 3
 **Source**: docs/plan-2026-12-09-hardening.md (Build 3)
 
 ## Goal
@@ -31,6 +31,8 @@ process tree. A kill still terminates background terminals when `thread/read` fa
 ## Exclusions
 - The spawn handshake rewrite; replacing `worker.update` with explicit operations.
 
+- The CLI fallback assumes the tmux server on the recorded socket is not restarted, and the socket not moved, while it runs; a missing socket means the server exited and the session is gone, as today (review F1, F3; agent-link-61, 2026-12-09).
+
 ## Open assumptions
 - Open decision (recommended option): a spawn with no recorded pane start (e.g. in flight across a daemon upgrade) is refused at bind and fails with `join_timeout`. The owner can choose the alternative (a one-off tmux lookup of the tagged session and pane).
 - Q1–Q9 approved by agent-link-61 (2026-12-09) with the Q1/Q2 corrections in #6; `BIND_REFUSED` and `pane_start` documented in docs/owner-api.md and docs/spawn.md.
@@ -39,6 +41,7 @@ process tree. A kill still terminates background terminals when `thread/read` fa
 <!-- append-only: one line per change to Goal, Success examples, Constraints or Exclusions:
      "D<n> (<date>, rev <N>): <owner | builder> — <what changed and why>" -->
 - D1 (2026-12-09, rev 2): agent-link-61 (for the owner) — added #6: identical bind acknowledged on `starting` or `ready`; pane start read only when the pid is first reported or changes.
+- D2 (2026-12-09, rev 3): agent-link-61 (for the owner) — Exclusions: the CLI fallback assumes no tmux server restart or socket move while it runs (review F1, F3); no second tagging scheme or server-side conditional kill.
 
 ## Working notes
 - Defaults:
@@ -51,4 +54,5 @@ process tree. A kill still terminates background terminals when `thread/read` fa
   - F1: the CLI fallback resolves the session to its tmux id once; both tag reads and the kill target the id. Tested with a tmux wrapper that swaps in a replacement at the re-check.
   - F2: bind judges the pane's recorded start in the same snapshot its tree comes from.
   - F3: "gone" only when tmux says so (no session or server, socket missing or refused); anything else is reported and left alone.
+- Verify BLOCK (F1, F3 not fixed; F4 new). F4 fixed: after the id-targeted steps the fallback checks the name; a session holding it is reported as left alone. F1 and F3 are recorded as exclusions (D2), per agent-link-61. The race test keeps a second session so the server does not exit.
 

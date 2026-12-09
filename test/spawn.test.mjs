@@ -794,6 +794,8 @@ if [ "$3" = "show-environment" ]; then
 fi
 exec ${JSON.stringify(real)} "$@"
 `); await chmod(wrap, 0o755);
+  // Another session keeps the tmux server running when the worker's goes (a restarted server is out of scope).
+  h.tmux('new-session', '-d', '-s', 'keeper', 'sleep', '600');
   const child = h.start(['spawn', 'codex', '--name', 'race', '--cwd', h.work, '--timeout', '6s', '--env', 'FAKE_CODEX_MODE=silent', '--env', 'FAKE_CODEX_STAY=1', '--json'], { AGENT_LINK_TMUX_BIN: wrap });
   const done = finished(child);
   await until(async () => { const [x] = await h.owner('workers', { name: 'race' }); return x?.state === 'starting' && x.pid && x; }, 'joined');
@@ -802,6 +804,9 @@ exec ${JSON.stringify(real)} "$@"
   assert.equal(r.code, 1, r.stdout);
   assert.equal(Number(await readFile(count, 'utf8')), 2, 'the fallback read the tag twice');
   assert.ok(sessions(h).includes('al-race'), 'the replacement that took the name is still there');
+  // The report says so: the worker's own session is gone, and the one now holding the name was left alone.
+  assert.equal(r.json.cleanup.pane.gone, true); assert.match(r.json.cleanup.pane.note, /same-named session without this worker's tag was left alone/);
+  assert.ok(r.json.cleanup.unconfirmed.some(u => /now holds the name; left alone/.test(u)), JSON.stringify(r.json.cleanup));
   const replacement = Number(h.tmux('display-message', '-p', '-t', '=al-race:', '#{pane_pid}'));
   assert.equal(alive(replacement), true);
 });

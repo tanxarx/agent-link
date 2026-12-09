@@ -98,7 +98,11 @@ async function stopLocally(bin: string, pane: { id: string; pid: number; socket:
   else if (await state(id) !== 'gone') unconfirmed.push(`pane: tmux session ${session} no longer carries this worker's tag; left alone`);
   const after = await state(id);
   if (after === 'unknown') unconfirmed.push(`pane: tmux session ${session} could not be confirmed gone`);
-  return { session, gone: after === 'gone', processes_stopped: trees.stopped, processes_alive: trees.alive, processes_unknown: trees.unknown, unconfirmed };
+  // The worker's own session is judged by its id; a session now holding the name is someone else's, left alone.
+  const replaced = after === 'gone' && await state(`=${session}`) === 'present';
+  if (replaced) unconfirmed.push(`pane: a tmux session ${session} without this worker's AGENT_LINK_WORKER tag now holds the name; left alone`);
+  return { session, gone: after === 'gone', ...(replaced ? { note: 'a same-named session without this worker\'s tag was left alone' } : {}),
+    processes_stopped: trees.stopped, processes_alive: trees.alive, processes_unknown: trees.unknown, unconfirmed };
 }
 const ready = (w: any) => ({ state: w.state, name: w.name, endpoint_id: w.endpoint_id, thread_id: w.thread_id, pid: w.pid,
   tmux_session: w.tmux_session, tmux_socket: w.tmux_socket, pane_id: w.pane_id, cwd: w.cwd, worktree: w.worktree, branch: w.branch,
