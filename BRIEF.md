@@ -1,0 +1,45 @@
+# Brief: Mailbox reads
+**Build**: b-20261209-mailbox-reads-1147
+**Format**: 1
+**Started**: 2026-12-09 · **Owner's words**: "this is the agent @agent-link-ca who will do the task" … "it will do the full code and build, give it the full task, and guide it till completion." (relayed by agent-link-61: implement build 4 of docs/plan-2026-12-09-hardening.md)
+**Intent revision**: 1
+**Source**: docs/plan-2026-12-09-hardening.md (Build 4)
+
+## Goal
+The Store answers each mailbox read its callers need with a query, instead of every caller loading the whole message
+history and filtering in JavaScript; the reads on the 300 ms tick use indexes on a large history. The adapters'
+hand-written persistence (Grok's token table, the Codex endpoint pid write) becomes Store operations.
+
+## Success examples
+<!-- append-only: never edit or delete an example's text. Add new ones at the end with "(added <date>: why)".
+     Superseding needs the owner's decision: append "(superseded by #N, <date>: <owner's reason>)" to the
+     old one and add #N with "(replaces #M, <date>)". -->
+1. Given 50,000 delivered messages in the store, when the tick reads its queued messages, then the read uses an index (query plan checked in the test) and its results match today's for the same data. Check: `ex1`.
+2. Given a caller with more waiting messages than the limit, when it reads `inbox`, then it returns the same batch and `remaining` as before. Check: `ex2`.
+3. Given a Grok token written by the current release, when the daemon restarts with the change, then it still authenticates. Check: `ex3`.
+4. Given the new reads, when they run on hand-made data, then arrival-order ties, pair-window edges, generation scoping, busy and in-flight deadlines behave as today, and each read's query plan uses an index on a large history. Check: `ex4`.
+5. Given the change, when the full suite runs, then it passes, including `test/router.test.mjs`, `test/queue.test.mjs`, `test/daemon-queue.test.mjs`, `test/owner-api.test.mjs` and `test/grok.test.mjs`. Check: `tests`.
+
+## Constraints
+- Branch `hardening/4-mailbox-reads` from `867466e`; worktree `.build/lanes/hardening` with its own `dist/`. Never build in the main checkout; never touch the owner's live daemon or state; no `launchctl`.
+- Reads only: no change to when or how state is written, to transaction boundaries, or to the order of effects. A call site that cannot move without that stays on the old read and is listed.
+- The deadline rules are not "select queued": delivered requests still become unanswered, a busy joined target extends the deadline, a submission in flight keeps the answer window. `trace` with no id still returns the whole history. Existing Grok tokens survive a restart. Owner events and cursors still come from the SQL triggers.
+- `db` stays public in this build. No fixed wall-clock thresholds in tests. No test-only production switches. Nothing under `.build/` is committed. No Co-Authored-By trailer.
+
+## Exclusions
+- Any change to when or how state is written; closing the handle (both build 5).
+
+## Open assumptions
+- Q1–Q10 sent to agent-link-61 with defaults (2026-12-09); see Working notes.
+
+## Decisions
+<!-- append-only: one line per change to Goal, Success examples, Constraints or Exclusions:
+     "D<n> (<date>, rev <N>): <owner | builder> — <what changed and why>" -->
+- none
+
+## Working notes
+- Defaults:
+  - Store reads: `queued`, `inboxBatch`, `dueForExpiry`, `counts`, `recentPairCount`, `sentBetween`, `inFlight`, `forTarget`, `queuedCount`, `unsentNotices`, `trace`, `noticesFor`.
+  - Grok tokens: `grokToken`, `grokNative`, `saveGrokToken`. Codex pid: `endpointPid`.
+  - Indexes: `attempts(message_id, outcome)`, `messages(from_id, to_id, created)`, partial `due(expires_at)` where queued or open request, partial `unsent` on notices.
+  - Writes stay for build 5: the inbox attempt insert, the `owner_actions` insert, notice `sent=1`.
