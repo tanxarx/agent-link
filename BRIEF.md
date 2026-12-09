@@ -1,127 +1,123 @@
-# Brief: Worker ownership and clean-up
-**Build**: b-20261209-worker-ownership-and-cle-dda5
+# Brief: Mailbox reads
+**Build**: b-20261209-mailbox-reads-1147
 **Format**: 1
-**Started**: 2026-12-09 · **Owner's words**: "this is the agent @agent-link-ca who will do the task" … "it will do the full code and build, give it the full task, and guide it till completion." (relayed by agent-link-61: implement build 3 of docs/plan-2026-12-09-hardening.md)
-**Intent revision**: 3
-**Source**: docs/plan-2026-12-09-hardening.md (Build 3)
+**Started**: 2026-12-09 · **Owner's words**: "this is the agent @agent-link-ca who will do the task" … "it will do the full code and build, give it the full task, and guide it till completion." (relayed by agent-link-61: implement build 4 of docs/plan-2026-12-09-hardening.md)
+**Intent revision**: 1
+**Source**: docs/plan-2026-12-09-hardening.md (Build 4)
 
 ## Goal
-The worker lifecycle acts only on associations it has checked. The spawn CLI's fallback kills a tmux session only if
-it carries this worker's tag. `worker.bind` is validated by the daemon against the pane's recorded identity and a fresh
-process tree. A kill still terminates background terminals when `thread/read` fails.
+The Store answers each mailbox read its callers need with a query, instead of every caller loading the whole message
+history and filtering in JavaScript; the reads on the 300 ms tick use indexes on a large history. The adapters'
+hand-written persistence (Grok's token table, the Codex endpoint pid write) becomes Store operations.
 
 ## Success examples
 <!-- append-only: never edit or delete an example's text. Add new ones at the end with "(added <date>: why)".
      Superseding needs the owner's decision: append "(superseded by #N, <date>: <owner's reason>)" to the
      old one and add #N with "(replaces #M, <date>)". -->
-1. Given the daemon is stopped after a worker joins and a same-named untagged session replaces the worker's, when the CLI falls back to its own clean-up, then it leaves that session alone and says so. Check: `ex1`.
-2. Given `worker.bind` naming an endpoint whose pid is outside the pane's process tree, when it is called, then it is refused and the worker stays unbound. Check: `ex2`.
-3. Given `thread/read` failing during a kill, when the kill runs, then the listed background terminals are still terminated and the report carries both outcomes. Check: `ex3`.
-4. Given a reserved worker with a recorded pane, when `worker.bind` is called with the pane root, a child, missing pane identity, while a kill is running, as an identical retry, or to retarget a starting worker, then the root and the child bind, a missing identity and a running kill refuse, the retry is acknowledged without changing `joined_ms`, and the retarget is refused; and the fallback with its own tagged session still stops it. Check: `ex4`.
-5. Given the change, when the full suite runs, then it passes, keeping the tests the plan names (main's lines 122, 339, 351, 363, 403, 471, 490, 503). Check: `tests`.
-6. Given a worker whose bind reply was lost, when the CLI binds the same endpoint again after a fast kickoff made the worker `ready`, then the bind is acknowledged unchanged (a different endpoint is refused; `failed`, `killed` and `exited` stay `INVALID_STATE`); and a repeated pane report with the same pid keeps the recorded pane start. Check: `ex6`. (added 2026-12-09: agent-link-61's answers to Q1 and Q2 — a lost reply must not turn a healthy spawn into `join_timeout`, and a re-read could record a reused pid as the baseline)
+1. Given 50,000 delivered messages in the store, when the tick reads its queued messages, then the read uses an index (query plan checked in the test) and its results match today's for the same data. Check: `ex1`.
+2. Given a caller with more waiting messages than the limit, when it reads `inbox`, then it returns the same batch and `remaining` as before. Check: `ex2`.
+3. Given a Grok token written by the current release, when the daemon restarts with the change, then it still authenticates. Check: `ex3`.
+4. Given the new reads, when they run on hand-made data, then arrival-order ties, pair-window edges, generation scoping, busy and in-flight deadlines behave as today, and each read's query plan uses an index on a large history. Check: `ex4`.
+5. Given the change, when the full suite runs, then it passes, including `test/router.test.mjs`, `test/queue.test.mjs`, `test/daemon-queue.test.mjs`, `test/owner-api.test.mjs` and `test/grok.test.mjs`. Check: `tests`.
 
 ## Constraints
-- Branch `hardening/3-worker-ownership` from `4de8224`; worktree `.build/lanes/hardening` with its own `dist/`. Never build in the main checkout; never touch the owner's live daemon or state; no `launchctl`.
-- Must keep working: the session and tag are recorded before tmux creates the session; request-id idempotency; the exact `READY <name>` acknowledgement; the daemon-loss fallback; clean-up of records from before tagging.
-- Use build 1's process observation for the pane identity.
-- No test-only production switches. Nothing under `.build/` is committed. No Co-Authored-By trailer.
-- Live checks (`check:ex1`, `check:ex6`, `scripts/live-*`) are not run without the owner's go-ahead.
+- Branch `hardening/4-mailbox-reads` from `867466e`; worktree `.build/lanes/hardening` with its own `dist/`. Never build in the main checkout; never touch the owner's live daemon or state; no `launchctl`.
+- Reads only: no change to when or how state is written, to transaction boundaries, or to the order of effects. A call site that cannot move without that stays on the old read and is listed.
+- The deadline rules are not "select queued": delivered requests still become unanswered, a busy joined target extends the deadline, a submission in flight keeps the answer window. `trace` with no id still returns the whole history. Existing Grok tokens survive a restart. Owner events and cursors still come from the SQL triggers.
+- `db` stays public in this build. No fixed wall-clock thresholds in tests. No test-only production switches. Nothing under `.build/` is committed. No Co-Authored-By trailer.
 
 ## Exclusions
-- The spawn handshake rewrite; replacing `worker.update` with explicit operations.
-
-- The CLI fallback assumes the tmux server on the recorded socket is not restarted, and the socket not moved, while it runs; a missing socket means the server exited and the session is gone, as today (review F1, F3; agent-link-61, 2026-12-09).
+- Any change to when or how state is written; closing the handle (both build 5).
 
 ## Open assumptions
-- Open decision (recommended option): a spawn with no recorded pane start (e.g. in flight across a daemon upgrade) is refused at bind and fails with `join_timeout`. The owner can choose the alternative (a one-off tmux lookup of the tagged session and pane).
-- Q1–Q9 approved by agent-link-61 (2026-12-09) with the Q1/Q2 corrections in #6; `BIND_REFUSED` and `pane_start` documented in docs/owner-api.md and docs/spawn.md.
+- Q1–Q10 approved by agent-link-61 (2026-12-09). Details: `sentBetween` with an infinite `until`; unsent notices in rowid order; `ownerResolve` uses `inFlight`; the inbox batch is ordered `created, rowid` with the limit applied after the full filter; a Grok case where the reason text differs but an attempt is pending.
 
 ## Decisions
 <!-- append-only: one line per change to Goal, Success examples, Constraints or Exclusions:
      "D<n> (<date>, rev <N>): <owner | builder> — <what changed and why>" -->
-- D1 (2026-12-09, rev 2): agent-link-61 (for the owner) — added #6: identical bind acknowledged on `starting` or `ready`; pane start read only when the pid is first reported or changes.
-- D2 (2026-12-09, rev 3): agent-link-61 (for the owner) — Exclusions: the CLI fallback assumes no tmux server restart or socket move while it runs (review F1, F3); no second tagging scheme or server-side conditional kill.
+- none
 
 ## Working notes
 - Defaults:
-  - `pane_start` column, written by the daemon on `worker.update` with a `pane_pid`.
-  - Bind checks are synchronous, in this order: state; kill wins; idempotent or retarget; endpoint; pid; pane `same`; endpoint in the fresh pane tree; exactly one qualifying endpoint. New refusals use the code `BIND_REFUSED`.
-  - The CLI loop is unchanged; its join_timeout message carries the last bind refusal.
-  - `stopLocally` checks the tag, stops the pane tree, re-checks the tag, then kills the session; an untagged or uninspectable session is left alone and reported.
-  - `native()` carries on to the terminals after `thread/read` fails.
+  - Store reads: `queued`, `inboxBatch`, `dueForExpiry`, `counts`, `recentPairCount`, `sentBetween`, `inFlight`, `forTarget`, `queuedCount`, `unsentNotices`, `trace`, `noticesFor`.
+  - Grok tokens: `grokToken`, `grokNative`, `saveGrokToken`. Codex pid: `endpointPid`.
+  - Indexes: `attempts(message_id, outcome)`, `messages(from_id, to_id, created)`, partial `due(expires_at)` where queued or open request, partial `unsent` on notices.
+  - Writes stay for build 5: the inbox attempt insert, the `owner_actions` insert, notice `sent=1`.
+- The `unsent` partial index is keyed on `sent` (a constant in it), so its entries are in rowid order and `ORDER BY rowid` uses it without a sort. Keyed on `message_id`, the planner chose a full table scan.
 - Review BLOCK (3) fixes:
-  - F1: the CLI fallback resolves the session to its tmux id once; both tag reads and the kill target the id. Tested with a tmux wrapper that swaps in a replacement at the re-check.
-  - F2: bind judges the pane's recorded start in the same snapshot its tree comes from.
-  - F3: "gone" only when tmux says so (no session or server, socket missing or refused); anything else is reported and left alone.
-- Verify BLOCK (F1, F3 not fixed; F4 new). F4 fixed: after the id-targeted steps the fallback checks the name; a session holding it is reported as left alone. F1 and F3 are recorded as exclusions (D2), per agent-link-61. The race test keeps a second session so the server does not exit.
-- Second full review BLOCK (4) fixes, all as agreed with agent-link-61:
-  - F1: the tag is compared exactly (only tmux's newline removed).
-  - F2 (regression): the fallback finds the session from its recorded pane first, then by name.
-  - F3: `pane_pid` is normalised to a positive integer or null, `INVALID_ARGUMENT` otherwise.
-  - F4: the CLI reads the pane's start once after `new-session` and passes it as the recorded root to `stopTrees`.
-- Verify BLOCK (F5, F6 new), last repair:
-  - F5: the fallback's candidates are the pane's session and then the named session; it acts on the one carrying the exact tag.
-  - F6: `pane_pid` accepts only a number or a digit string (or null).
+  - F1: an endpoint writing to itself is counted once.
+  - F2: `expire` takes the due read again until it brings nothing new, so a deadline passing during the pass is handled in it, as the whole-history walk did.
+  - F3: `owner_actions(message_id)` and `owner_actions(new_message_id)` indexes for `trace`.
+  - Review limitation: the plan tests now explain the exact SQL the Store runs (`READS`).
+  - `ex4-review-before-fix`: the F1/F2 cases fail with only those fixes reverted.
+- Verify BLOCK (F2 not fixed; F4, F5 new, all expiry timing and order), last repair:
+  - The re-reading pass is replaced by an exact equivalent of the old walk: `Store.live()` returns the rows the walk can act on (queued or open request, through the `due` partial index), in arrival order with no deadline bound, and the loop keeps its per-row clock check.
+  - `ex4-old-walk-same`: the expiry cases pass unchanged on the old whole-history walk.
+- One full-suite run failed intermittently in build 3's test "kill: with thread/read failing": a late `turn/started` could restore the turn the test had cleared. The test now waits until the turn is tracked before clearing it (a test-only race; no production change). Seen as `not ok 141` in one `tests` run; it passed in three runs after the fix.
 
 
 ## Finish
-**Outcome**: ready with limitations
-**Candidate**: f13c33635711
-**Intent**: dcffe6d6ea90 (revision 3)
-**Run**: `cd .build/lanes/hardening && npm run build && node --test --test-name-pattern='^bind:|spawn robust|thread/read failing' test/spawn.test.mjs`
+**Outcome**: incomplete
+**Candidate**: 4ae458879176
+**Intent**: 46a01420ed87 (revision 1)
+**Run**: `cd .build/lanes/hardening && npm run build && node --test test/store-reads.test.mjs`
 
 ### Examples
 | # | Example (short) | Result | Evidence |
 |---|---|---|---|
-| 1 | Daemon gone, same-named untagged replacement: the CLI leaves it and says so | pass | `ex1`; also covers the replacement at the re-check, an unreachable socket, a lookalike tag, a renamed session and a moved pane. Fails before: `ex1-before-fix` |
-| 2 | Bind to an endpoint outside the pane's tree is refused; the worker stays unbound | pass | `ex2`, including a pane whose start no longer matches. Fails before: `ex2-before-fix` |
-| 3 | `thread/read` failing during a kill: terminals still terminated, both outcomes reported | pass | `ex3` (fails before: `ex3-before-fix`) |
-| 4 | Bind root/child/missing identity/kill race/identical retry/retarget; own tagged session fallback | pass | `ex4` |
-| 5 | Full suite, keeping the plan's named tests | pass | `tests` (148/148) |
-| 6 | Identical bind on a `ready` worker acknowledged; a repeat pane report keeps the start | pass | `ex6` |
+| 1 | Tick's queued read uses an index on 50,000 delivered; same results | pass | `ex1` (plan of the Store's own SQL: `USING INDEX queue`, no sort) |
+| 2 | Inbox batch and `remaining` as before | pass | `ex2` |
+| 3 | A Grok token written by the current release authenticates | pass | `ex3` |
+| 4 | Reads on hand-made data behave as today; each plan uses an index | pass (check); review findings F2, F6 open | `ex4` |
+| 5 | Full suite incl. router, queue, daemon-queue, owner-api, grok | pass | `tests` (158/158) |
 
 ### Checks
 | Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
 |---|---|---|---|---|---|---|---|
-| ex1-before-fix | FAIL | 1 | 2026-12-09T12:44:43Z | 8 | 1 | STALE b7978385b973 | `bash -o pipefail -c npx\ tsc\ \&\&\ node\ --test\ --test-name-pattern=\'replaced\ by\ a\ same-named\'\ test/spawn.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \'\^\(not\ \)\?ok\\|#\ \(pass\\|fail\)\'` |
-| ex2-before-fix | FAIL | 1 | 2026-12-09T12:44:50Z | 1 | 1 | STALE 7fd06a37aaeb | `bash -o pipefail -c npx\ tsc\ \&\&\ node\ --test\ --test-name-pattern=\'\^bind:\ the\ pane\ root\'\ test/spawn.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \'\^\(not\ \)\?ok\\|error:\\|#\ \(pass\\|fail\)\'` |
-| ex3-before-fix | FAIL | 1 | 2026-12-09T12:44:51Z | 3 | 1 | STALE 0eccd5f9bd39 | `bash -o pipefail -c npx\ tsc\ \&\&\ node\ --test\ --test-name-pattern=\'thread/read\ failing\'\ test/spawn.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \'\^\(not\ \)\?ok\\|#\ \(pass\\|fail\)\'` |
-| ex1 | pass | 0 | 2026-12-09T13:08:50Z | 34 | 5 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ --test-name-pattern=\'replaced\ by\ a\ same-named\\|never\ killed\\|socket\ unreachable\\|lookalike\\|renamed\\|moved\ out\'\ test/spawn.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|error:\\|#\ \(pass\\|fail\)\"` |
-| ex2 | pass | 0 | 2026-12-09T13:09:24Z | 2 | 5 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ --test-name-pattern=\'\^bind:\ the\ pane\ root\\|start\ no\ longer\ matches\'\ test/spawn.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|error:\\|#\ \(pass\\|fail\)\"` |
-| ex3 | pass | 0 | 2026-12-09T13:09:26Z | 2 | 5 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ --test-name-pattern=\'thread/read\ failing\'\ test/spawn.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|error:\\|#\ \(pass\\|fail\)\"` |
-| ex4 | pass | 0 | 2026-12-09T13:09:29Z | 9 | 5 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ --test-name-pattern=\'\^bind:\\|daemon\ goes\ away\ after\ the\ join\'\ test/spawn.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|error:\\|#\ \(pass\\|fail\)\"` |
-| ex6 | pass | 0 | 2026-12-09T13:09:37Z | 1 | 5 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ --test-name-pattern=\'\^bind:\ an\ identical\ retry\\|\^bind:\ the\ pane\ start\ is\ read\ once\'\ test/spawn.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|error:\\|#\ \(pass\\|fail\)\"` |
-| tests | pass | 0 | 2026-12-09T13:09:38Z | 161 | 5 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ npm\ test\ 2\>\&1\ \\|\ grep\ -E\ \'\^not\ ok\\|\^#\ \(tests\\|pass\\|fail\)\'` |
+| ex1 | pass | 0 | 2026-12-09T13:45:14Z | 5 | 4 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ --test-name-pattern=\'queued\ messages\ on\ a\ 50\,000\'\ test/store-reads.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|error:\\|#\ \(pass\\|fail\)\"` |
+| ex2 | pass | 0 | 2026-12-09T13:45:19Z | 6 | 4 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ --test-name-pattern=\'inbox\ batch\'\ test/store-reads.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|error:\\|#\ \(pass\\|fail\)\"\ \&\&\ node\ --test\ --test-name-pattern=\'\^inbox\'\ test/router.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|error:\\|#\ \(pass\\|fail\)\"` |
+| ex3 | pass | 0 | 2026-12-09T13:45:25Z | 5 | 4 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ --test-name-pattern=\'grok\ tokens\'\ test/store-reads.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|error:\\|#\ \(pass\\|fail\)\"\ \&\&\ node\ --test\ test/grok.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|error:\\|#\ \(pass\\|fail\)\"` |
+| ex4 | pass | 0 | 2026-12-09T13:45:30Z | 18 | 4 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ test/store-reads.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|error:\\|#\ \(pass\\|fail\)\"` |
+| tests | pass | 0 | 2026-12-09T13:45:48Z | 161 | 4 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ npm\ test\ 2\>\&1\ \\|\ grep\ -E\ \'\^not\ ok\\|\^#\ \(tests\\|pass\\|fail\)\'` |
+| ex4-review-before-fix | FAIL | 1 | 2026-12-09T13:29:44Z | 1 | 1 | STALE a2667c50ce75 | `bash -o pipefail -c npx\ tsc\ \&\&\ node\ --test\ --test-name-pattern=\'writing\ to\ itself\\|while\ the\ pass\ runs\'\ test/store-reads.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \'\^\(not\ \)\?ok\\|#\ \(pass\\|fail\)\'` |
+| ex4-old-walk-same | pass | 0 | 2026-12-09T13:35:59Z | 2 | 1 | STALE 008fdc954f80 | `bash -o pipefail -c npx\ tsc\ \&\&\ node\ --test\ --test-name-pattern=\'keeps\ the\ whole-history\ order\\|while\ the\ pass\ runs\\|\^expire:\ busy\'\ test/store-reads.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \'\^\(not\ \)\?ok\\|#\ \(pass\\|fail\)\'` |
 
-Source: .build/builds/b-20261209-worker-ownership-and-cle-dda5/checks.log — 9 check name(s) ran, 0 listed but not run, 3 stale. Current candidate: f13c33635711.
-Latest output per check: /Users/tanujsharma/Projects/agent-link/.git/worktrees/hardening/build-lane/builds/b-20261209-worker-ownership-and-cle-dda5/output/<name>.log (outside the working tree, never committed).
+Source: .build/builds/b-20261209-mailbox-reads-1147/checks.log — 7 check name(s) ran, 0 listed but not run, 2 stale. Current candidate: 4ae458879176.
+Latest output per check: /Users/tanujsharma/Projects/agent-link/.git/worktrees/hardening/build-lane/builds/b-20261209-mailbox-reads-1147/output/<name>.log (outside the working tree, never committed).
 
-(The `*-before-fix` runs revert only the piece under test, and FAIL as intended. Baseline at this branch's start: 137/137.)
+(`ex4-review-before-fix`: the self-pair and mid-pass expiry cases fail with only those fixes reverted. `ex4-old-walk-same`: the expiry cases pass unchanged on the old whole-history walk. Baseline at this branch's start: 148/148.)
 
 ### Tests
-- Extended `test/spawn.test.mjs`:
-  - bind cases: root, child, outsider, missing start, gone pane, a start that no longer matches, ambiguous, a kill that started first, identical retries (starting and ready), retarget, `INVALID_STATE`;
-  - the pane start read once, with `pane_pid` normalisation;
-  - the CLI fallback: a replaced, swapped-at-re-check, unreachable, lookalike-tagged, renamed or moved-pane session;
-  - a kill with `thread/read` failing.
-- The fake app-server got a `readFail` knob. No existing assertion changed; the eight tests the plan names are kept.
+- New `test/store-reads.test.mjs`:
+  - a 50,000-delivered fixture;
+  - each read compared with today's filter over `messages()`;
+  - `EXPLAIN QUERY PLAN` on the exact SQL in `READS`;
+  - ties, generations, pair-window edges, `sentBetween` with an infinite bound, unsent-notice order, the self pair, trace owner actions;
+  - expiry: busy, in-flight and unanswered, plus the order and clock of the walk;
+  - a Grok token written with today's SQL.
+- `test/grok.test.mjs`: a new case where a pending attempt holds the automatic answer back whatever the reason text says.
+- `test/spawn.test.mjs`: build 3's thread/read-failing kill test now waits until the turn is tracked (a test race seen once in a suite run).
+- No existing assertion changed.
 
 ### Intent changes since the brief
-- D1 (2026-12-09, rev 2): agent-link-61 (for the owner) — added #6: identical bind acknowledged on `starting` or `ready`; pane start read only when the pid is first reported or changes.
-- D2 (2026-12-09, rev 3): agent-link-61 (for the owner) — Exclusions: the CLI fallback assumes no tmux server restart or socket move while it runs (review F1, F3 of the first review); no second tagging scheme or server-side conditional kill.
+none
 
 ### Limitations
-- Recorded exclusion (D2): the CLI fallback assumes the tmux server on the recorded socket is not restarted, and the socket not moved, while it runs. A missing socket means the server exited and the session is gone.
-- Open decision kept as recommended: a spawn with no recorded pane start (e.g. in flight across a daemon upgrade) is refused at bind and ends as `join_timeout`, whose reason names the last refusal.
-- Out of scope, noted: the daemon's own kill (`Workers.owns`) still compares the tag after `trim()`; only the CLI fallback's comparison was made exact here.
-- Live checks not run (owner go-ahead needed): `check:ex1`, `check:ex6`, `scripts/live-spawn.mjs`.
+- Unresolved after the repair budget (F2 broken-example #4, F6 boundary). Both come from a test clock that advances 1 ms on every `Date.now()` read:
+  - The old expiry pass read the clock once per row of the whole history, delivered rows included. The new one reads it only for the rows it can act on (queued or open request).
+  - So a deadline that the fake clock crosses only by "reading" skipped rows now falls in the next pass (~300 ms later), not this one. F2 is a request left open for one pass; F6 is a busy-target extension that lands one pass later.
+  - Matching it exactly needs a clock read per history row, i.e. reading the whole history again, which is what this build removes. In real time the difference is the time to skip those rows. The order of effects and the per-row clock check on the rows the pass acts on are unchanged (`ex4-old-walk-same`).
+- Writes left for build 5 (file:line at this candidate):
+  - `src/router.ts:112` (owner_actions insert);
+  - `src/router.ts:158` (inbox attempt insert);
+  - `src/router.ts:221` (notice `sent=1` in drainNotices);
+  - every patch/notice pair in the Router and Workers.
+- `trace` with no id stays the whole history; `endpoints()` still loads the (small) endpoints table.
+- New indexes are created at start-up on an existing mailbox (once). An older build ignores them on rollback.
 
 ### Review
-**Open blockers**: none
-**Non-blocking limitations**: the final verify was by inspection plus the recorded check logs
-- `Review: BLOCK — 3` (F1 name-targeted kill, F2 bind snapshot gap, F3 inaccessible socket read as gone): fixed in e193f5a.
-- `Review verify: BLOCK — 3` (F1 and F3 again, both after a server restart or a socket move; F4 a replacement not reported). F4 fixed; F1 and F3 recorded as exclusions (D2), which required a full review.
-- `Review: BLOCK — 4` (second full review: F1 trimmed tag, F2 renamed session, F3 string pid, F4 fallback stop without a recorded start): fixed in bef4431.
-- `Review verify: BLOCK — 2` (F5 moved pane, F6 malformed pid): fixed in b0e4239.
-- `Review verify: PASS (6 of 6 finding(s) fixed; 0 broken-example, 0 regression, 0 boundary)`
+**Open blockers**: 1 broken-example (F2), 1 boundary (F6); 0 regression
+**Non-blocking limitations**: none
+- `Review: BLOCK — 3` (F1 self pair counted twice, F2 expiry cutoff, F3 trace scan): fixed in fd547b9, plus the plan tests on the Store's own SQL.
+- `Review verify: BLOCK — 3` (F2 again; F4, F5 from the re-reading pass): replaced by the live-row walk in 32aabda.
+- `Review verify: BLOCK — 2` (F2 with a delivered row between, F6 busy extension): budget spent; see Limitations.

@@ -776,7 +776,9 @@ test('kill: with thread/read failing, listed background terminals are still term
   const w = (await h.cli(['spawn', 'codex', '--name', 'noread', '--cwd', h.work, '--json'])).json;
   h.daemon.router.send(sender.id, 'hold', { to: 'noread', kind: 'request', body: 'HOLD' });
   const term = await until(() => h.app.threads.get(w.thread_id)?.terminals[0], 'a listed terminal');
-  // Neither the proxy nor the TUI knows the running turn, so the kill must read it, and that read fails.
+  // Neither the proxy nor the TUI knows the running turn, so the kill must read it, and that read fails. Wait until the
+  // turn's start has been seen, so a late turn/started cannot restore what is cleared here.
+  await until(() => h.daemon.workers.codex.tracks.get(w.thread_id)?.active && h.daemon.workers.codex.tunnel(w.thread_id)?.active, 'the turn is tracked');
   const track = h.daemon.workers.codex.tracks.get(w.thread_id); if (track) track.active = undefined;
   const tunnel = h.daemon.workers.codex.tunnel(w.thread_id); if (tunnel) tunnel.active = undefined;
   h.app.knobs.readFail = true;

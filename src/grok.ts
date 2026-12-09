@@ -115,15 +115,14 @@ export class Grok implements Adapter {
     this.submitMs = options.submitMs ?? 15_000;
     this.interactionMs = options.interactionMs ?? 10_000;
     for (const socket of this.sockets) this.leaders.set(socket, new Leader(socket));
-    // One stable token per native session: a leader keeps an attached MCP server (and its env) across reloads.
-    store.db.exec('CREATE TABLE IF NOT EXISTS grok_tokens (native TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE)');
+    // One stable token per native session (the Store's grok_tokens): a leader keeps an attached MCP server (and its env) across reloads.
   }
 
   /** Identity for a Grok MCP call comes only from the per-session token in its process environment. */
   authenticate(token: string): { id: string; generation: number } | undefined {
     if (typeof token !== 'string' || token.length < 32) return;
-    const row = this.store.db.prepare('SELECT native FROM grok_tokens WHERE token=?').get(token) as { native: string } | undefined;
-    const e = row && this.store.endpoints().find(e => e.harness === 'grok' && e.native === row.native && e.joined);
+    const native = this.store.grokNative(token);
+    const e = native && this.store.endpoints().find(e => e.harness === 'grok' && e.native === native && e.joined);
     return e ? { id: e.id, generation: e.generation } : undefined;
   }
 
@@ -265,10 +264,10 @@ export class Grok implements Adapter {
   }
 
   private token(native: string): string {
-    const row = this.store.db.prepare('SELECT token FROM grok_tokens WHERE native=?').get(native) as { token: string } | undefined;
-    if (row) return row.token;
+    const known = this.store.grokToken(native);
+    if (known) return known;
     const token = randomBytes(32).toString('base64url');
-    this.store.db.prepare('INSERT INTO grok_tokens VALUES (?,?)').run(native, token);
+    this.store.saveGrokToken(native, token);
     return token;
   }
   /** Attach this session's own MCP server; the replay tells whether the conversation has any turn yet. */
@@ -429,7 +428,7 @@ export class Grok implements Adapter {
       }
       let m: Message;
       try { m = this.store.message(t.message); } catch { this.turns.delete(session); continue; }
-      if (m.state === 'unknown' && m.reason === 'native submission pending') continue; // router commit not yet visible
+      if (this.store.inFlight(m.id)) continue; // the router's submission result is not committed yet
       if (m.state === 'delivered' && t.prompt && m.turn_id === t.prompt) this.router.completed(m.id, t.prompt, t.answer.trim(), t.clean);
       this.turns.delete(session);
     }
