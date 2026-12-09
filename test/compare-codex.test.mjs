@@ -89,7 +89,7 @@ test('compare-codex: an unchanged goal surface passes; a changed goal status dif
 // Subcommands removed by a release (Codex 0.175.0 dropped `apply` and `cloud`). The new release is a stub binary
 // that serves its saved surface and answers `<word> --help` with an unrecognized-subcommand error for the words in
 // `refuses`, and with the help (a prompt to the TUI) for any other word.
-async function removed(t, { beforeCmds, afterCmds, refuses, binary = true }) {
+async function removed(t, { beforeCmds, afterCmds, refuses, killed, binary = true }) {
   await mkdir('.build/runtime', { recursive: true, mode: 0o700 });
   const dir = await mkdtemp(resolve('.build/runtime/cmp-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -104,6 +104,7 @@ const src = ${JSON.stringify(join(dir, '9.1.0'))}, refuses = ${JSON.stringify(re
 if (a[0] === 'app-server') { cpSync(src, a[a.indexOf('--out') + 1], { recursive: true }); process.exit(0); }
 if (a[0] === '--version') { console.log('codex-cli 9.1.0'); process.exit(0); }
 if (refuses.includes(a[0])) { console.error("error: unrecognized subcommand '" + a[0] + "'"); process.exit(2); }
+if (${JSON.stringify(killed ?? [])}.includes(a[0])) { console.error("error: unrecognized subcommand '" + a[0] + "'"); process.kill(process.pid, 'SIGTERM'); }
 process.stdout.write(readFileSync(join(src, 'help.txt'), 'utf8'));
 `);
     await chmod(join(bin, 'codex'), 0o755);
@@ -136,4 +137,9 @@ test('compare-codex: a removed TUI subcommand differs even when refused', async 
 test('compare-codex: a removed subcommand with no new binary to ask differs', async t => {
   const r = await removed(t, { beforeCmds: all, afterCmds: ['resume', 'fork', 'apply', 'exec'], refuses: ['cloud'], binary: false });
   assert.equal(r.code, 1, r.out); assert.match(r.out, /FAIL documented subcommand cloud removed \(no 9\.1\.0 binary to ask\)/);
+});
+
+test('compare-codex: a probe killed by a signal is not a refusal, whatever it printed', async t => {
+  const r = await removed(t, { beforeCmds: all, afterCmds: ['resume', 'fork', 'exec', 'cloud'], refuses: [], killed: ['apply'] });
+  assert.equal(r.code, 1, r.out); assert.match(r.out, /FAIL documented subcommand apply removed but 9\.1\.0 does not refuse it/);
 });

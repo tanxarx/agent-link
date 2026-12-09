@@ -132,8 +132,9 @@ console.log('subcommands', JSON.stringify(diffList(sa, sb)));
 const tui = ['resume', 'fork'];
 function refused(c) {
   if (!existsSync(bin(after))) return false;
-  try { execFileSync(bin(after), [c, '--help'], { stdio: 'pipe' }); return false; }
-  catch (e) { return /unrecognized subcommand/.test(String(e.stderr) + String(e.stdout)); }
+  try { execFileSync(bin(after), [c, '--help'], { stdio: 'pipe', timeout: 30_000 }); return false; }
+  // Only an exit with an error code counts (not a signal or a timeout), with the refusal naming this word.
+  catch (e) { return Number.isInteger(e.status) && e.status > 0 && e.signal == null && String(e.stderr).includes(`unrecognized subcommand '${c}'`); }
 }
 for (const c of sa.filter(c => !sb.includes(c))) {
   if (!codexPassthrough.includes(c)) fail(`documented subcommand ${c} removed (not passthrough)`);
