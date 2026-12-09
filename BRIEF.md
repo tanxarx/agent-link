@@ -2,7 +2,7 @@
 **Build**: b-20261209-mailbox-writes-and-one-e-aed7
 **Format**: 1
 **Started**: 2026-12-09 · **Owner's words**: "this is the agent @agent-link-ca who will do the task" … "it will do the full code and build, give it the full task, and guide it till completion." (relayed by agent-link-61: implement build 5 of docs/plan-2026-12-09-hardening.md)
-**Intent revision**: 1
+**Intent revision**: 2
 **Source**: docs/plan-2026-12-09-hardening.md (Build 5)
 
 ## Goal
@@ -33,15 +33,23 @@ and no SQL remains outside `src/store.ts`.
 - A separate Mailbox class; clock injection (pass `now` where a test needs it).
 
 ## Open assumptions
-- Q1–Q9 sent to agent-link-61 with defaults (2026-12-09); see Working notes.
+- Q1–Q9 approved by agent-link-61 (2026-12-09), with these details:
+  - Nested frames are SAVEPOINTs, released on success and rolled back on a throw; `BEGIN IMMEDIATE`/COMMIT/ROLLBACK only at depth 0. An async body is refused.
+  - Each transition keeps today's statement order (the owner event stream follows it).
+  - `finishSubmission` on a non-pending attempt writes nothing and returns false.
+  - The Store takes deadlines (`now + ttl` computed by the Router), not the ttl.
+  - `closeMailbox` takes the notice texts from Workers.
+  - Test handles that write set `busy_timeout`.
 
 ## Decisions
 <!-- append-only: one line per change to Goal, Success examples, Constraints or Exclusions:
      "D<n> (<date>, rev <N>): <owner | builder> — <what changed and why>" -->
-- none
+- D1 (2026-12-09, rev 2): agent-link-61 (for the owner) — `beginAttempt`/`endAttempt` renamed to `beginSubmission`/`finishSubmission` (no wrappers). test/router.test.mjs:86 and test/owner-api.test.mjs:105-106 change the call names only. Both build the same rows as before: `finishSubmission` with an empty message change writes only the attempt, as `endAttempt` did.
 
 ## Working notes
 - Composition: `Store.transaction` joins an open transaction (a depth counter); every transition is one `transaction`; the Router's acceptance and inbox transactions call Store writes inside them.
 - Transitions: `beginSubmission`, `finishSubmission` (all result branches and the thrown error), `failMessage`, `expireRequest`, `extendDeadline`, `recordInboxRead`, `recordOwnerAction`, `markNoticeSent`, `closeMailbox`.
 - Daemon step: `expire()`, then `drainNotices()`, then `tick({ expire: false })`. A direct `tick()` expires.
 - Handle: ES private `#db`. Tests use Store reads, or a separate `DatabaseSync` on the same file.
+- A defect found by the forced-failure test, from before this build: the Router's `void job.finally(...)` became an unhandled rejection when a delivery job failed. Node treats that as fatal, so a failed write in the thrown-error path would crash the daemon. Now `.catch(() => {})` on that bookkeeping copy; the failure still reaches `tick()`'s caller.
+

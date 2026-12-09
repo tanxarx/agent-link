@@ -138,8 +138,9 @@ export async function startDaemon() {
           .catch(error => console.error(String(error))).finally(() => { lastDiscovery = Date.now(); discovery = undefined; });
       }
       if (stubs && !projection) projection = stubs.refresh().catch(error => console.error(String(error))).finally(() => { projection = undefined; });
+      // One expiry pass per step, and the notices it raised are drained in the same step.
       store!.pruneEvents(); codex?.flush(); grok?.flush(); workers!.tick(); router!.expire(); router!.drainNotices(service);
-      void router!.tick().catch(error => console.error(String(error)));
+      void router!.tick({ expire: false }).catch(error => console.error(String(error)));
     };
     ready = true;
     tick();

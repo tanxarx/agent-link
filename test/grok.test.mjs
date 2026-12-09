@@ -15,6 +15,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Store } from '../dist/store.js';
 import { Router } from '../dist/router.js';
 import { Grok } from '../dist/grok.js';
+import { write } from './sqlite.mjs';
 
 const fixture = resolve('test/fixtures/grok/grok');
 chmodSync(fixture, 0o755);
@@ -173,7 +174,7 @@ test('delivery: exact prompt id, clean answers only, busy, refusal of native req
   const response = one.events.find(e => e.event === 'client-response').message;
   assert.ok(response.error && !('result' in response), 'native permission requests are refused, never approved');
   assert.equal(answers(asked.id).length, 0);
-  const notices = id => f.store.db.prepare('SELECT reason FROM notices WHERE message_id=?').all(id).map(r => r.reason);
+  const notices = id => f.store.noticesFor(id).map(r => r.reason);
   assert.ok(notices(asked.id).some(r => /no consent/.test(r)));
 
   const pending = await deliverWith([{ tool: 't3' }, { pending: 't3' }, { hold: true }]);
@@ -192,7 +193,7 @@ test('delivery: exact prompt id, clean answers only, busy, refusal of native req
   assert.equal(f.store.message(lost.id).state, 'unknown');
   const before = promptIds().length;
   await f.router.tick(); await g.refresh(); await f.router.tick();
-  assert.equal(f.store.db.prepare('SELECT COUNT(*) AS c FROM attempts WHERE message_id=?').get(lost.id).c, 1);
+  assert.equal(f.store.trace(lost.id).attempts.length, 1);
   assert.equal(promptIds().length, before);
 
   // The window restarts with the same conversation: the queued message for the old window is not delivered.
@@ -225,14 +226,14 @@ test('delivery: a pending attempt holds the automatic answer back whatever the r
   assert.equal(f.store.message(m.id).state, 'delivered');
   await until('the turn is held open', () => one.events.some(e => e.event === 'holding'));
   // Before the turn ends: a pending attempt with some other reason text. It is still in flight.
-  f.store.db.prepare("INSERT INTO attempts VALUES ('attempt_test',?,?,'pending',NULL)").run(m.id, Date.now());
+  write(join(f.dir, 'mail.sqlite'), "INSERT INTO attempts VALUES ('attempt_test',?,?,'pending',NULL)", m.id, Date.now());
   f.store.patch(m.id, { reason: 'some other reason' });
   const answers = () => f.store.messages().filter(x => x.in_reply_to === m.id);
   await one.control({ op: 'release' });
   await until('the turn completed', () => [...g.turns.values()].some(x => x.message === m.id && x.complete));
   g.flush();
   assert.equal(answers().length, 0, 'held back while a submission is in flight');
-  f.store.db.prepare("UPDATE attempts SET outcome='delivered' WHERE id='attempt_test'").run();
+  write(join(f.dir, 'mail.sqlite'), "UPDATE attempts SET outcome='delivered' WHERE id='attempt_test'");
   await until('answer forwarded', () => { g.flush(); return answers().length === 1; });
   assert.equal(answers()[0].body, 'ANSWER-P');
 });

@@ -10,6 +10,7 @@ import { join, resolve } from 'node:path';
 import { Store, READS } from '../dist/store.js';
 import { Router } from '../dist/router.js';
 import { Grok } from '../dist/grok.js';
+import { open, read, write } from './sqlite.mjs';
 
 const runtime = t => { mkdirSync('.build/runtime', { recursive: true, mode: 0o700 }); const dir = mkdtempSync(resolve('.build/runtime/sr-')); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; };
 const NOW = 1_800_000_000_000;
@@ -17,16 +18,19 @@ let serial = 0;
 const msg = (o = {}) => ({ id: `msg_${String(++serial).padStart(7, '0')}`, conversation_id: 'conv', in_reply_to: null, kind: 'notification',
   from_id: 'ep_a', from_gen: 1, to_id: 'ep_b', to_gen: 1, body: 'x', hop: 0, created: NOW - 1000, expires_at: NOW + 600_000,
   state: 'queued', reason: null, turn_id: null, request_state: null, ...o });
-const pending = (store, id) => store.db.prepare("INSERT INTO attempts VALUES (?,?,?,'pending',NULL)").run(`attempt_${id}`, id, NOW);
+/** Each test store's database file, for the test's own connection (the Store's handle is private). */
+const files = new WeakMap();
+const opened = (t, file) => { const store = new Store(file); files.set(store, file); t.after(() => store.close()); return store; };
+const pending = (store, id) => write(files.get(store), "INSERT INTO attempts VALUES (?,?,?,'pending',NULL)", `attempt_${id}`, id, NOW);
 
 /** A store with 50,000 delivered messages (old history) and a small live set that exercises every read. */
 function large(t) {
-  const store = new Store(join(runtime(t), 'mail.sqlite')); t.after(() => store.close());
+  const store = opened(t, join(runtime(t), 'mail.sqlite'));
+  const history = [];
   store.transaction(() => {
     for (let i = 0; i < 50_000; i++) {
       const m = msg({ state: 'delivered', created: NOW - 10_000_000 + i, expires_at: NOW - 5_000_000 + i, from_id: i % 2 ? 'ep_a' : 'ep_c', to_id: i % 3 ? 'ep_b' : 'ep_d' });
-      store.insert(m);
-      store.db.prepare("INSERT INTO attempts VALUES (?,?,?,'delivered',NULL)").run(`attempt_${m.id}`, m.id, m.created);
+      store.insert(m); history.push(m);
     }
     // Live: equal `created` (arrival-order ties), other generations, expired, in flight, open requests (due and not).
     for (const o of [{ created: NOW - 50 }, { created: NOW - 50 }, { created: NOW - 50, to_gen: 2 }, { created: NOW - 40, expires_at: NOW - 1 },
@@ -35,12 +39,18 @@ function large(t) {
       { created: NOW - 10, state: 'delivered', kind: 'request', request_state: 'open', expires_at: NOW + 5 },
       { created: NOW - 5, state: 'unknown' }, { created: NOW - 4, state: 'failed', request_state: 'open', kind: 'request', expires_at: NOW - 3 }])
       store.insert(msg(o));
-    pending(store, 'msg_inflight');
   });
+  // Each delivered message's attempt, and one submission in flight: through the test's own connection.
+  const db = open(files.get(store), { write: true });
+  db.exec('BEGIN');
+  const attempt = db.prepare("INSERT INTO attempts VALUES (?,?,?,'delivered',NULL)");
+  for (const m of history) attempt.run(`attempt_${m.id}`, m.id, m.created);
+  db.exec('COMMIT'); db.close();
+  pending(store, 'msg_inflight');
   return store;
 }
 /** The plan of the exact SQL the Store runs for a read (READS), never a copy of it. */
-const plan = (store, read, ...args) => store.db.prepare(`EXPLAIN QUERY PLAN ${READS[read]}`).all(...args).map(r => r.detail).join(' | ');
+const plan = (store, name, ...args) => read(files.get(store), `EXPLAIN QUERY PLAN ${READS[name]}`, ...args).map(r => r.detail).join(' | ');
 const ids = rows => rows.map(m => m.id);
 
 test('reads: queued messages on a 50,000-message delivered history use the queue index and match the old filter', t => {
@@ -54,7 +64,8 @@ test('reads: queued messages on a 50,000-message delivered history use the queue
 
 test('reads: inbox batch and remaining match the old slice, with ties, generations, expiry and in-flight rows', t => {
   const store = large(t);
-  const inFlight = id => !!store.db.prepare("SELECT 1 FROM attempts WHERE message_id=? AND outcome='pending'").get(id);
+  const pendingIds = new Set(read(files.get(store), "SELECT message_id FROM attempts WHERE outcome='pending'").map(r => r.message_id));
+  const inFlight = id => pendingIds.has(id);
   for (const [gen, limit] of [[1, 1], [1, 2], [1, 3], [1, 50], [2, 1]]) {
     const waiting = store.messages().filter(m => m.to_id === 'ep_b' && m.to_gen === gen && m.state === 'queued' && m.expires_at > NOW && !inFlight(m.id));
     const got = store.inboxBatch('ep_b', gen, NOW, limit);
@@ -102,15 +113,15 @@ test('reads: expiry, counts, pair window, sentBetween, kill targets and notices 
   assert.match(p, /USING COVERING INDEX attempt_message/, p);
   // Notices: unsent ones in rowid order, through the partial index.
   for (const m of all.slice(-3).reverse()) store.notice(m, 'r');
-  store.db.prepare("UPDATE notices SET sent=1 WHERE rowid=(SELECT MIN(rowid) FROM notices)").run();
+  write(files.get(store), "UPDATE notices SET sent=1 WHERE rowid=(SELECT MIN(rowid) FROM notices)");
   // Today's unordered read came back in rowid order (a table scan); the read states that order explicitly.
-  assert.deepEqual(store.unsentNotices().map(n => n.id), store.db.prepare('SELECT id FROM notices NOT INDEXED WHERE sent=0').all().map(n => n.id));
+  assert.deepEqual(store.unsentNotices().map(n => n.id), read(files.get(store), 'SELECT id FROM notices NOT INDEXED WHERE sent=0').map(n => n.id));
   p = plan(store, 'unsent');
   assert.match(p, /USING (COVERING )?INDEX unsent/, p); assert.doesNotMatch(p, /TEMP B-TREE/, p);
 });
 
 test('expire: busy targets keep queued messages, delivered requests become unanswered, in-flight requests keep their window', t => {
-  const store = new Store(join(runtime(t), 'mail.sqlite')); t.after(() => store.close());
+  const store = opened(t, join(runtime(t), 'mail.sqlite'));
   const limits = { pair: 20, window: 600_000, hop: 6, ttl: 600_000 };
   const router = new Router(store, limits);
   const join_ = (native, activity) => store.join({ native, harness: 'claude', name: native, cwd: '/', binding: native, seen: Date.now(), activity });
@@ -149,7 +160,7 @@ test('grok tokens: a token written by the current release authenticates after th
 });
 
 test('reads: an endpoint writing to itself counts once against the pair budget (20 accepted, the 21st refused)', t => {
-  const store = new Store(join(runtime(t), 'mail.sqlite')); t.after(() => store.close());
+  const store = opened(t, join(runtime(t), 'mail.sqlite'));
   const router = new Router(store);
   const self = store.join({ native: 'self', harness: 'claude', name: 'self', cwd: '/', binding: 'b', seen: Date.now() });
   for (let i = 0; i < 20; i++) router.send(self.id, `k${i}`, { to: self.id, kind: 'notification', body: `n${i}` });
@@ -158,7 +169,7 @@ test('reads: an endpoint writing to itself counts once against the pair budget (
 });
 
 test('expire: a deadline that passes while the pass runs is handled in that pass, as with the whole-history walk', t => {
-  const store = new Store(join(runtime(t), 'mail.sqlite')); t.after(() => store.close());
+  const store = opened(t, join(runtime(t), 'mail.sqlite'));
   const router = new Router(store);
   const a = store.join({ native: 'a', harness: 'claude', name: 'a', cwd: '/', binding: 'a', seen: Date.now(), activity: 'idle' });
   const b = store.join({ native: 'b', harness: 'claude', name: 'b', cwd: '/', binding: 'b', seen: Date.now(), activity: 'busy' });
@@ -178,10 +189,12 @@ test('expire: a deadline that passes while the pass runs is handled in that pass
 test('reads: tracing one message finds its owner actions through indexes, on either side of a resend', t => {
   const store = large(t);
   const resent = store.messages()[0].id;
-  store.transaction(() => {
-    for (let i = 0; i < 5_000; i++) store.db.prepare('INSERT INTO owner_actions VALUES (?,?,?,?,?,?,?)').run(`oa_${i}`, `msg_x${i}`, 'drop', NOW + i, null, 'failed', 0);
-    store.db.prepare('INSERT INTO owner_actions VALUES (?,?,?,?,?,?,?)').run('oa_resend', 'msg_inflight', 'resend', NOW, resent, 'unknown', 1);
-  });
+  const db = open(files.get(store), { write: true });
+  db.exec('BEGIN');
+  const action = db.prepare('INSERT INTO owner_actions VALUES (?,?,?,?,?,?,?)');
+  for (let i = 0; i < 5_000; i++) action.run(`oa_${i}`, `msg_x${i}`, 'drop', NOW + i, null, 'failed', 0);
+  action.run('oa_resend', 'msg_inflight', 'resend', NOW, resent, 'unknown', 1);
+  db.exec('COMMIT'); db.close();
   assert.deepEqual(store.trace(resent).owner_actions.map(a => a.id), ['oa_resend'], 'the resend that created it');
   assert.deepEqual(store.trace('msg_inflight').owner_actions.map(a => a.id), ['oa_resend']);
   const p = plan(store, 'traceActions', 'msg_inflight', 'msg_inflight');
@@ -192,7 +205,7 @@ test('reads: tracing one message finds its owner actions through indexes, on eit
 /** Requests (or queued rows) in arrival order with given deadlines, a clock that advances 1 ms per read, one expire pass;
  * returns each row's request state and the notices in the order they were raised. */
 function pass(t, rows) {
-  const store = new Store(join(runtime(t), 'mail.sqlite')); t.after(() => store.close());
+  const store = opened(t, join(runtime(t), 'mail.sqlite'));
   const router = new Router(store);
   const a = store.join({ native: 'a', harness: 'claude', name: 'a', cwd: '/', binding: 'a', seen: Date.now(), activity: 'idle' });
   const b = store.join({ native: 'b', harness: 'claude', name: 'b', cwd: '/', binding: 'b', seen: Date.now(), activity: 'idle' });

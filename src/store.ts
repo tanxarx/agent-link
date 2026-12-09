@@ -65,11 +65,14 @@ export const READS = {
 
 /** Only the daemon opens this database. Every acceptance and reply closure is atomic. */
 export class Store {
-  readonly db: DatabaseSync;
+  /** Private at run time, not only in types: every read and write of the mailbox goes through this class. */
+  readonly #db: DatabaseSync;
+  /** Open transaction frames: 0 outside, 1 inside BEGIN IMMEDIATE, more inside savepoints. */
+  #depth = 0;
   private diagnostics = new Map<string, Candidate[]>();
   constructor(file: string) {
-    this.db = new DatabaseSync(file);
-    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
+    this.#db = new DatabaseSync(file);
+    this.#db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS endpoints (
         id TEXT PRIMARY KEY, native TEXT NOT NULL, harness TEXT NOT NULL,
         generation INTEGER NOT NULL, name TEXT NOT NULL, cwd TEXT NOT NULL,
@@ -102,15 +105,15 @@ export class Store {
     // Additive, atomic migration of pre-owner-API mailboxes.
     this.transaction(() => {
     const add = (table: string, column: string, declaration: string) => {
-      if (!(this.db.prepare(`PRAGMA table_info(${table})`).all() as any[]).some(c => c.name === column))
-        this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${declaration}`);
+      if (!(this.#db.prepare(`PRAGMA table_info(${table})`).all() as any[]).some(c => c.name === column))
+        this.#db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${declaration}`);
     };
     add('endpoints', 'left_at', 'INTEGER'); add('endpoints', 'activity', "TEXT NOT NULL DEFAULT 'unknown'"); add('endpoints', 'pid', 'INTEGER');
     add('messages', 'updated_seq', 'INTEGER NOT NULL DEFAULT 0'); add('messages', 'resent_from', 'TEXT');
     add('workers', 'tmux_bin', 'TEXT'); add('workers', 'spawner_pid', 'INTEGER'); add('workers', 'spawner_start', 'TEXT'); add('workers', 'tmux_tag', 'INTEGER');
     // The pane process's start, read by the daemon when the pane is reported: worker.bind checks the pane is still it.
     add('workers', 'pane_start', 'TEXT');
-    this.db.exec(`CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, data TEXT NOT NULL);
+    this.#db.exec(`CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS message_changes ON messages(updated_seq);
       CREATE TABLE IF NOT EXISTS owner_actions (id TEXT PRIMARY KEY, message_id TEXT NOT NULL, action TEXT NOT NULL,
         created INTEGER NOT NULL, new_message_id TEXT, previous_state TEXT NOT NULL, confirm_duplicate INTEGER NOT NULL);
@@ -125,43 +128,55 @@ export class Store {
       -- Keyed on the constant sent column, so its entries are in rowid order: the unsent notices in the order they were raised.
       CREATE INDEX IF NOT EXISTS unsent ON notices(sent) WHERE sent=0;`);
     // SQL triggers cover all mutation paths, including recovery and adapter-owned writes.
-    const json = (table: string, prefix: string) => (this.db.prepare(`PRAGMA table_info(${table})`).all() as any[])
+    const json = (table: string, prefix: string) => (this.#db.prepare(`PRAGMA table_info(${table})`).all() as any[])
       .map(c => `'${c.name}',${prefix}.${c.name}`).join(',');
     for (const op of ['INSERT', 'UPDATE'] as const) {
-      this.db.exec(`CREATE TRIGGER IF NOT EXISTS owner_message_${op} AFTER ${op === 'UPDATE' ? 'UPDATE OF state,reason,turn_id,request_state' : op} ON messages
+      this.#db.exec(`CREATE TRIGGER IF NOT EXISTS owner_message_${op} AFTER ${op === 'UPDATE' ? 'UPDATE OF state,reason,turn_id,request_state' : op} ON messages
         ${op === 'UPDATE' ? 'WHEN OLD.state IS NOT NEW.state OR OLD.reason IS NOT NEW.reason OR OLD.turn_id IS NOT NEW.turn_id OR OLD.request_state IS NOT NEW.request_state' : ''}
         BEGIN
           INSERT INTO events(type,data) VALUES('message.${op === 'INSERT' ? 'created' : 'changed'}','{}');
           UPDATE messages SET updated_seq=last_insert_rowid() WHERE id=NEW.id;
           UPDATE events SET data=(SELECT json_object(${json('messages', 'm')}) FROM messages m WHERE m.id=NEW.id) WHERE seq=last_insert_rowid();
         END;`);
-      this.db.exec(`CREATE TRIGGER IF NOT EXISTS owner_endpoint_${op} AFTER ${op} ON endpoints
+      this.#db.exec(`CREATE TRIGGER IF NOT EXISTS owner_endpoint_${op} AFTER ${op} ON endpoints
         ${op === 'UPDATE' ? 'WHEN OLD.joined IS NOT NEW.joined OR OLD.generation IS NOT NEW.generation OR OLD.name IS NOT NEW.name OR OLD.cwd IS NOT NEW.cwd OR OLD.activity IS NOT NEW.activity OR OLD.pid IS NOT NEW.pid OR OLD.seen IS NOT NEW.seen OR OLD.binding IS NOT NEW.binding OR OLD.left_at IS NOT NEW.left_at' : ''}
         BEGIN INSERT INTO events(type,data) VALUES(${op === 'INSERT' ? "'endpoint.joined'" : "CASE WHEN OLD.joined=0 AND NEW.joined=1 THEN 'endpoint.joined' WHEN OLD.joined=1 AND NEW.joined=0 THEN 'endpoint.left' ELSE 'endpoint.changed' END"},json_object(${json('endpoints', 'NEW')})); END;`);
       for (const [table, type] of [['attempts', 'attempt'], ['notices', 'notice'], ['settings', 'paused']]) {
-        this.db.exec(`CREATE TRIGGER IF NOT EXISTS owner_${table}_${op} AFTER ${op} ON ${table}
+        this.#db.exec(`CREATE TRIGGER IF NOT EXISTS owner_${table}_${op} AFTER ${op} ON ${table}
           ${table === 'settings' ? "WHEN NEW.key='paused'" : ''}
           BEGIN INSERT INTO events(type,data) VALUES('${type}',json_object(${json(table, 'NEW')})); END;`);
       }
     }
-    this.db.exec(`INSERT INTO events(type,data) SELECT 'message.created',json_object(${json('messages', 'm')}) FROM messages m WHERE updated_seq=0;
+    this.#db.exec(`INSERT INTO events(type,data) SELECT 'message.created',json_object(${json('messages', 'm')}) FROM messages m WHERE updated_seq=0;
       UPDATE messages SET updated_seq=(SELECT seq FROM events WHERE json_extract(data,'$.id')=messages.id AND type='message.created' ORDER BY seq DESC LIMIT 1) WHERE updated_seq=0;
       UPDATE events SET data=json_set(data,'$.updated_seq',seq) WHERE type='message.created' AND json_extract(data,'$.updated_seq')=0;`);
     // A pending attempt is not proof of a safe-to-retry queue entry.
-    this.db.exec(`UPDATE messages SET state='unknown', reason='daemon restarted during submission'
+    this.#db.exec(`UPDATE messages SET state='unknown', reason='daemon restarted during submission'
       WHERE id IN (SELECT message_id FROM attempts WHERE outcome='pending');
       UPDATE attempts SET outcome='unknown' WHERE outcome='pending';`);
-    for (const m of this.db.prepare("SELECT * FROM messages WHERE state='unknown' ORDER BY created,rowid").all() as Message[]) this.notice(m, 'submission unknown after restart; not retried');
+    for (const m of this.#db.prepare("SELECT * FROM messages WHERE state='unknown' ORDER BY created,rowid").all() as Message[]) this.notice(m, 'submission unknown after restart; not retried');
     });
   }
+  /** Run `work` atomically. The outermost frame is BEGIN IMMEDIATE … COMMIT; a frame opened inside it is a SAVEPOINT,
+   * released on success and rolled back on a throw (then the error is rethrown), so an inner failure never leaves partial
+   * writes even if a caller catches it and carries on. A body that returns a promise is refused: it would run outside. */
   transaction<T>(work: () => T): T {
-    this.db.exec('BEGIN IMMEDIATE');
-    try { const value = work(); this.db.exec('COMMIT'); return value; }
-    catch (error) { this.db.exec('ROLLBACK'); throw error; }
+    const depth = this.#depth, savepoint = `frame_${depth}`;
+    this.#db.exec(depth === 0 ? 'BEGIN IMMEDIATE' : `SAVEPOINT ${savepoint}`);
+    this.#depth = depth + 1;
+    try {
+      const value = work();
+      if (typeof (value as any)?.then === 'function') throw new TypeError('a transaction body must be synchronous; an async body would run outside the transaction');
+      this.#db.exec(depth === 0 ? 'COMMIT' : `RELEASE ${savepoint}`);
+      return value;
+    } catch (error) {
+      this.#db.exec(depth === 0 ? 'ROLLBACK' : `ROLLBACK TO ${savepoint}; RELEASE ${savepoint}`);
+      throw error;
+    } finally { this.#depth = depth; }
   }
-  close() { this.db.close(); }
+  close() { this.#db.close(); }
   endpoints(): Endpoint[] {
-    return (this.db.prepare('SELECT * FROM endpoints').all() as any[])
+    return (this.#db.prepare('SELECT * FROM endpoints').all() as any[])
       .map(e => ({ ...e, joined: Boolean(e.joined) }));
   }
   endpoint(id: string): Endpoint {
@@ -175,17 +190,17 @@ export class Store {
     const generation = old ? old.generation + (old.binding !== input.binding || (!old.joined && !nativePeer) ? 1 : 0) : 1;
     const row = { ...input, id: old?.id ?? uid('ep'), generation, joined: true, left_at: null,
       activity: input.activity ?? 'unknown', pid: input.pid ?? null };
-    this.db.prepare(`INSERT INTO endpoints(id,native,harness,generation,name,cwd,joined,seen,binding,left_at,activity,pid) VALUES (?,?,?,?,?,?,?,?,?,NULL,?,?)
+    this.#db.prepare(`INSERT INTO endpoints(id,native,harness,generation,name,cwd,joined,seen,binding,left_at,activity,pid) VALUES (?,?,?,?,?,?,?,?,?,NULL,?,?)
       ON CONFLICT(harness,native) DO UPDATE SET generation=excluded.generation,
       name=excluded.name,cwd=excluded.cwd,joined=1,seen=excluded.seen,binding=excluded.binding,
       left_at=NULL,activity=excluded.activity,pid=excluded.pid`)
       .run(row.id, row.native, row.harness, generation, row.name, row.cwd, 1, row.seen, row.binding, row.activity, row.pid);
     return row;
   }
-  rename(id: string, name: string) { this.db.prepare('UPDATE endpoints SET name=? WHERE id=?').run(name, id); }
-  leave(id: string) { this.db.prepare("UPDATE endpoints SET joined=0,left_at=?,activity='unknown' WHERE id=? AND joined=1").run(Date.now(), id); }
+  rename(id: string, name: string) { this.#db.prepare('UPDATE endpoints SET name=? WHERE id=?').run(name, id); }
+  leave(id: string) { this.#db.prepare("UPDATE endpoints SET joined=0,left_at=?,activity='unknown' WHERE id=? AND joined=1").run(Date.now(), id); }
   activity(id: string, activity: Endpoint['activity']) {
-    this.db.prepare('UPDATE endpoints SET activity=? WHERE id=? AND joined=1').run(activity ?? 'unknown', id);
+    this.#db.prepare('UPDATE endpoints SET activity=? WHERE id=? AND joined=1').run(activity ?? 'unknown', id);
   }
   resolve(value: string): Endpoint {
     const peers = this.endpoints().filter(e => e.joined);
@@ -204,62 +219,62 @@ export class Store {
     return hits[0];
   }
   message(id: string): Message {
-    const m = this.db.prepare('SELECT * FROM messages WHERE id=?').get(id) as Message | undefined;
+    const m = this.#db.prepare('SELECT * FROM messages WHERE id=?').get(id) as Message | undefined;
     if (!m) throw new APIError('UNKNOWN_MESSAGE', 'unknown message');
     return m;
   }
   /** The whole history, in arrival order (`trace` with no id). Every other read below is its own query. */
-  messages(): Message[] { return this.db.prepare('SELECT * FROM messages ORDER BY created,rowid').all() as Message[]; }
+  messages(): Message[] { return this.#db.prepare('SELECT * FROM messages ORDER BY created,rowid').all() as Message[]; }
   /** Queued messages in arrival order (created, then rowid): the tick's delivery candidates. */
-  queued(): Message[] { return this.db.prepare(READS.queued).all() as Message[]; }
+  queued(): Message[] { return this.#db.prepare(READS.queued).all() as Message[]; }
   /** A caller's live inbox: queued for this endpoint at this generation, not expired, with no native submission in flight;
    * the first `limit` in arrival order, and how many more are waiting. */
   inboxBatch(endpoint: string, generation: number, now: number, limit: number): { rows: Message[]; remaining: number } {
-    const rows = this.db.prepare(READS.inbox).all(endpoint, generation, now, limit) as Message[];
-    const total = Number(this.db.prepare(READS.inboxCount).get(endpoint, generation, now)!.n);
+    const rows = this.#db.prepare(READS.inbox).all(endpoint, generation, now, limit) as Message[];
+    const total = Number(this.#db.prepare(READS.inboxCount).get(endpoint, generation, now)!.n);
     return { rows, remaining: total - rows.length };
   }
   /** The live mailbox in arrival order: every message expiry can still act on (queued, or a request still open). The
    * deadline is checked by the caller row by row, so a deadline that passes during its pass is seen as before. */
-  live(): Message[] { return this.db.prepare(READS.live).all() as Message[]; }
+  live(): Message[] { return this.#db.prepare(READS.live).all() as Message[]; }
   counts(): { queued: number; unknown: number } {
-    const n = (state: string) => Number(this.db.prepare(READS.count).get(state)!.n);
+    const n = (state: string) => Number(this.#db.prepare(READS.count).get(state)!.n);
     return { queued: n('queued'), unknown: n('unknown') };
   }
   /** Messages either way between two endpoints created after `since` (the pair budget's window); an endpoint writing to
    * itself is one direction, counted once. */
   recentPairCount(a: string, b: string, since: number): number {
-    const one = (from: string, to: string) => Number(this.db.prepare(READS.pair).get(from, to, since)!.n);
+    const one = (from: string, to: string) => Number(this.#db.prepare(READS.pair).get(from, to, since)!.n);
     return a === b ? one(a, a) : one(a, b) + one(b, a);
   }
   /** Whether `from` sent `to` a message created in [since, until); an infinite `until` has no upper bound. */
   sentBetween(from: string, to: string, since: number, until: number): boolean {
-    if (!Number.isFinite(until)) return !!this.db.prepare(READS.sentSince).get(from, to, since);
-    return !!this.db.prepare(READS.sentBetween).get(from, to, since, until);
+    if (!Number.isFinite(until)) return !!this.#db.prepare(READS.sentSince).get(from, to, since);
+    return !!this.#db.prepare(READS.sentBetween).get(from, to, since, until);
   }
   /** Whether a native submission of this message is in flight (a pending attempt). */
-  inFlight(id: string): boolean { return !!this.db.prepare(READS.inFlight).get(id); }
+  inFlight(id: string): boolean { return !!this.#db.prepare(READS.inFlight).get(id); }
   /** Messages to an endpoint that a kill may still act on: queued, or a request still open; arrival order. */
-  forTarget(endpoint: string): Message[] { return this.db.prepare(READS.forTarget).all(endpoint) as Message[]; }
-  queuedCount(endpoint: string): number { return Number(this.db.prepare(READS.queuedCount).get(endpoint)!.n); }
-  unsentNotices(): { id: string; message_id: string; reason: string; sent: number }[] { return this.db.prepare(READS.unsent).all() as any[]; }
-  noticesFor(id: string): { reason: string; sent: number }[] { return this.db.prepare(READS.noticesFor).all(id) as any[]; }
+  forTarget(endpoint: string): Message[] { return this.#db.prepare(READS.forTarget).all(endpoint) as Message[]; }
+  queuedCount(endpoint: string): number { return Number(this.#db.prepare(READS.queuedCount).get(endpoint)!.n); }
+  unsentNotices(): { id: string; message_id: string; reason: string; sent: number }[] { return this.#db.prepare(READS.unsent).all() as any[]; }
+  noticesFor(id: string): { reason: string; sent: number }[] { return this.#db.prepare(READS.noticesFor).all(id) as any[]; }
   /** One message with its attempts, notices and the owner actions on either side of a resend. */
   trace(id: string) {
-    return { message: this.message(id), attempts: this.db.prepare(READS.traceAttempts).all(id),
-      notices: this.db.prepare(READS.traceNotices).all(id), owner_actions: this.db.prepare(READS.traceActions).all(id, id) };
+    return { message: this.message(id), attempts: this.#db.prepare(READS.traceAttempts).all(id),
+      notices: this.#db.prepare(READS.traceNotices).all(id), owner_actions: this.#db.prepare(READS.traceActions).all(id, id) };
   }
   /** The process id of a joined endpoint, once its connection's peer is known. */
-  endpointPid(id: string, pid: number | null) { this.db.prepare('UPDATE endpoints SET pid=? WHERE id=?').run(pid, id); }
+  endpointPid(id: string, pid: number | null) { this.#db.prepare('UPDATE endpoints SET pid=? WHERE id=?').run(pid, id); }
   grokToken(native: string): string | undefined {
-    return (this.db.prepare('SELECT token FROM grok_tokens WHERE native=?').get(native) as { token: string } | undefined)?.token;
+    return (this.#db.prepare('SELECT token FROM grok_tokens WHERE native=?').get(native) as { token: string } | undefined)?.token;
   }
   grokNative(token: string): string | undefined {
-    return (this.db.prepare('SELECT native FROM grok_tokens WHERE token=?').get(token) as { native: string } | undefined)?.native;
+    return (this.#db.prepare('SELECT native FROM grok_tokens WHERE token=?').get(token) as { native: string } | undefined)?.native;
   }
-  saveGrokToken(native: string, token: string) { this.db.prepare('INSERT INTO grok_tokens VALUES (?,?)').run(native, token); }
+  saveGrokToken(native: string, token: string) { this.#db.prepare('INSERT INTO grok_tokens VALUES (?,?)').run(native, token); }
   insert(m: Message) {
-    this.db.prepare(`INSERT INTO messages(id,conversation_id,in_reply_to,kind,from_id,from_gen,to_id,to_gen,body,hop,created,expires_at,state,reason,turn_id,request_state,resent_from)
+    this.#db.prepare(`INSERT INTO messages(id,conversation_id,in_reply_to,kind,from_id,from_gen,to_id,to_gen,body,hop,created,expires_at,state,reason,turn_id,request_state,resent_from)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
       m.id, m.conversation_id, m.in_reply_to, m.kind, m.from_id, m.from_gen,
       m.to_id, m.to_gen, m.body, m.hop, m.created, m.expires_at, m.state,
@@ -269,36 +284,104 @@ export class Store {
   patch(id: string, changes: Partial<Pick<Message, 'state' | 'reason' | 'turn_id' | 'request_state' | 'expires_at'>>) {
     const entries = Object.entries(changes);
     for (const [key] of entries) if (!['state', 'reason', 'turn_id', 'request_state', 'expires_at'].includes(key)) throw new Error('invalid message patch');
-    if (entries.length) this.db.prepare(`UPDATE messages SET ${entries.map(([key]) => `${key}=?`).join(',')} WHERE id=?`)
+    if (entries.length) this.#db.prepare(`UPDATE messages SET ${entries.map(([key]) => `${key}=?`).join(',')} WHERE id=?`)
       .run(...entries.map(([, value]) => value ?? null), id);
   }
   result(caller: string, key: string): any | undefined {
-    const row = this.db.prepare('SELECT result FROM invocations WHERE caller=? AND key=?').get(caller, key);
+    const row = this.#db.prepare('SELECT result FROM invocations WHERE caller=? AND key=?').get(caller, key);
     return row ? JSON.parse(row.result as string) : undefined;
   }
   record(caller: string, key: string, result: unknown) {
-    this.db.prepare('INSERT INTO invocations VALUES (?,?,?)').run(caller, key, JSON.stringify(result));
+    this.#db.prepare('INSERT INTO invocations VALUES (?,?,?)').run(caller, key, JSON.stringify(result));
   }
-  beginAttempt(message: Message): string {
+  /** Start a native submission, only from `queued`: a pending attempt and the message `unknown` ("native submission
+   * pending"). Undefined, and nothing written, when the message is no longer queued. */
+  beginSubmission(id: string): string | undefined {
     return this.transaction(() => {
-      const id = uid('attempt');
-      this.db.prepare('INSERT INTO attempts VALUES (?,?,?,?,NULL)').run(id, message.id, Date.now(), 'pending');
-      this.patch(message.id, { state: 'unknown', reason: 'native submission pending' });
-      return id;
+      if (this.message(id).state !== 'queued') return undefined;
+      const attempt = uid('attempt');
+      this.#db.prepare('INSERT INTO attempts VALUES (?,?,?,?,NULL)').run(attempt, id, Date.now(), 'pending');
+      this.patch(id, { state: 'unknown', reason: 'native submission pending' });
+      return attempt;
     });
   }
-  endAttempt(id: string, outcome: string, turn: string | null = null) {
-    this.db.prepare('UPDATE attempts SET outcome=?,native_turn=? WHERE id=?').run(outcome, turn, id);
+  /** End one pending attempt with its message's new state and any notice, in that order. `deadline`: an open request's
+   * answer window runs to at least this. False, and nothing written, if the attempt is not pending any more. */
+  finishSubmission(attempt: string, id: string, result: { outcome: string; turn?: string | null;
+    message: Partial<Pick<Message, 'state' | 'reason' | 'turn_id'>>; deadline?: number; notice?: string }): boolean {
+    return this.transaction(() => {
+      const row = this.#db.prepare('SELECT outcome FROM attempts WHERE id=? AND message_id=?').get(attempt, id) as { outcome: string } | undefined;
+      if (row?.outcome !== 'pending') return false;
+      this.#db.prepare('UPDATE attempts SET outcome=?,native_turn=? WHERE id=?').run(result.outcome, result.turn ?? null, attempt);
+      const current = this.message(id);
+      this.patch(id, { ...result.message, ...(result.deadline !== undefined && current.request_state === 'open'
+        ? { expires_at: Math.max(current.expires_at, result.deadline) } : {}) });
+      if (result.notice) this.notice(current, result.notice);
+      return true;
+    });
+  }
+  /** A message that will not be delivered, with its notice. */
+  failMessage(id: string, reason: string, notice: string) {
+    this.transaction(() => { this.patch(id, { state: 'failed', reason }); this.notice(this.message(id), notice); });
+  }
+  /** An open request whose answer window closed, with its notice. */
+  expireRequest(id: string, notice: string) {
+    this.transaction(() => { this.patch(id, { request_state: 'unanswered' }); this.notice(this.message(id), notice); });
+  }
+  /** A pull read: each row's delivery receipt (an `inbox` attempt) and its delivery (an open request's window runs to at
+   * least `deadline`), then the replayable result under the caller's invocation key. */
+  recordInboxRead(caller: string, key: string, rows: Message[], now: number, deadline: number, result: unknown) {
+    this.transaction(() => {
+      for (const m of rows) {
+        this.#db.prepare('INSERT INTO attempts VALUES (?,?,?,?,NULL)').run(uid('attempt'), m.id, now, 'inbox');
+        this.patch(m.id, { state: 'delivered', reason: 'read via inbox', turn_id: null,
+          ...(m.request_state === 'open' ? { expires_at: Math.max(m.expires_at, deadline) } : {}) });
+      }
+      this.record(caller, key, result);
+    });
+  }
+  /** An owner's resolve: the resend's new message, or the original's change and its notice; then the audit row. */
+  recordOwnerAction(m: Message, action: string, effect: { resend?: Message; change?: Parameters<Store['patch']>[1]; notice?: string }, confirmDuplicate: boolean): string {
+    return this.transaction(() => {
+      if (effect.resend) this.insert(effect.resend);
+      if (effect.change) this.patch(m.id, effect.change);
+      if (effect.notice) this.notice(m, effect.notice);
+      const audit = uid('owner_action');
+      this.#db.prepare('INSERT INTO owner_actions VALUES (?,?,?,?,?,?,?)')
+        .run(audit, m.id, action, Date.now(), effect.resend?.id ?? null, m.state, confirmDuplicate ? 1 : 0);
+      return audit;
+    });
+  }
+  /** A notice delivered: its service message (if one is sent) and the notice marked sent. */
+  markNoticeSent(notice: string, service: Message | null) {
+    this.transaction(() => {
+      if (service) this.insert(service);
+      this.#db.prepare('UPDATE notices SET sent=1 WHERE id=?').run(notice);
+    });
+  }
+  /** Close an endpoint's mailbox: its queued mail fails with `queued.notice`; with `requests`, its open requests become
+   * unanswered with that notice; with `worker`, that row changes first. One transaction; returns the failed ids. */
+  closeMailbox(endpoint: string, close: { reason: string; queuedNotice: string; requestNotice?: string;
+    worker?: { id: string; changes: Parameters<Store['updateWorker']>[1] } }): string[] {
+    return this.transaction(() => {
+      if (close.worker) this.updateWorker(close.worker.id, close.worker.changes);
+      const dropped: string[] = [];
+      for (const m of this.forTarget(endpoint)) {
+        if (m.state === 'queued') { this.patch(m.id, { state: 'failed', reason: close.reason }); this.notice(m, close.queuedNotice); dropped.push(m.id); }
+        if (close.requestNotice && m.request_state === 'open') { this.patch(m.id, { request_state: 'unanswered' }); this.notice(m, close.requestNotice); }
+      }
+      return dropped;
+    });
   }
   notice(message: Message, reason: string) {
-    this.db.prepare('INSERT OR IGNORE INTO notices(id,message_id,reason) VALUES (?,?,?)').run(uid('notice'), message.id, reason);
+    this.#db.prepare('INSERT OR IGNORE INTO notices(id,message_id,reason) VALUES (?,?,?)').run(uid('notice'), message.id, reason);
   }
-  seq(): number { return Number(this.db.prepare('SELECT COALESCE(MAX(seq),0) AS seq FROM events').get()!.seq); }
+  seq(): number { return Number(this.#db.prepare('SELECT COALESCE(MAX(seq),0) AS seq FROM events').get()!.seq); }
   changes(after: unknown, limit: unknown, conversation?: unknown) {
     const cursor = integer(after, 0, 'after_seq'); const size = integer(limit, 100, 'limit', 1, 1000);
     if (conversation !== undefined && typeof conversation !== 'string') throw new APIError('INVALID_ARGUMENT', 'conversation must be a string');
     if (cursor > this.seq()) throw new APIError('INVALID_CURSOR', 'cursor is ahead of this mailbox; take a new snapshot');
-    const rows = this.db.prepare(`SELECT * FROM messages WHERE updated_seq>? ${conversation === undefined ? '' : 'AND conversation_id=?'} ORDER BY updated_seq LIMIT ?`)
+    const rows = this.#db.prepare(`SELECT * FROM messages WHERE updated_seq>? ${conversation === undefined ? '' : 'AND conversation_id=?'} ORDER BY updated_seq LIMIT ?`)
       .all(...(conversation === undefined ? [cursor, size + 1] : [cursor, conversation, size + 1])) as Message[];
     const messages: Message[] = []; let bytes = 0;
     for (const row of rows.slice(0, size)) {
@@ -310,38 +393,38 @@ export class Store {
     return { messages, seq: more ? messages.at(-1)!.updated_seq! : this.seq(), more };
   }
   events(after: number, limit = 256): Event[] {
-    return (this.db.prepare('SELECT * FROM events WHERE seq>? ORDER BY seq LIMIT ?').all(after, limit) as any[])
+    return (this.#db.prepare('SELECT * FROM events WHERE seq>? ORDER BY seq LIMIT ?').all(after, limit) as any[])
       .map(e => {
         const data = JSON.parse(e.data);
         if (e.type.startsWith('endpoint.')) data.joined = Boolean(data.joined);
         return { seq: e.seq, type: e.type, data };
       });
   }
-  eventFloor(): number { return Number(this.db.prepare('SELECT COALESCE(MIN(seq),0) AS seq FROM events').get()!.seq); }
-  pruneEvents() { this.db.prepare('DELETE FROM events WHERE seq <= ?').run(this.seq() - 10_000); }
+  eventFloor(): number { return Number(this.#db.prepare('SELECT COALESCE(MIN(seq),0) AS seq FROM events').get()!.seq); }
+  pruneEvents() { this.#db.prepare('DELETE FROM events WHERE seq <= ?').run(this.seq() - 10_000); }
   candidates() { return [...this.diagnostics.values()].flat(); }
   candidatesFrom(source: string, rows: Omit<Candidate, 'since'>[]) {
     const prior = this.diagnostics.get(source) ?? [];
     if (!rows.length) { this.diagnostics.delete(source); return; }
     this.diagnostics.set(source, rows.slice(0, 1000).map(row => ({ ...row, since: prior.find(p => p.harness === row.harness && p.pid === row.pid && p.native === row.native && p.code === row.code)?.since ?? Date.now() })));
   }
-  workers(): Worker[] { return this.db.prepare('SELECT * FROM workers ORDER BY created,rowid').all() as Worker[]; }
+  workers(): Worker[] { return this.#db.prepare('SELECT * FROM workers ORDER BY created,rowid').all() as Worker[]; }
   insertWorker(w: Worker) {
     const keys = Object.keys(w) as (keyof Worker)[];
-    this.db.prepare(`INSERT INTO workers(${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).run(...keys.map(k => w[k] as any));
+    this.#db.prepare(`INSERT INTO workers(${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).run(...keys.map(k => w[k] as any));
   }
   updateWorker(id: string, changes: Partial<Pick<Worker, typeof WORKER_FIELDS[number]>>) {
     const entries = Object.entries(changes);
     for (const [key] of entries) if (!(WORKER_FIELDS as readonly string[]).includes(key)) throw new Error('invalid worker patch');
-    this.db.prepare(`UPDATE workers SET ${[...entries.map(([key]) => `${key}=?`), 'updated=?'].join(',')} WHERE id=?`)
+    this.#db.prepare(`UPDATE workers SET ${[...entries.map(([key]) => `${key}=?`), 'updated=?'].join(',')} WHERE id=?`)
       .run(...entries.map(([, value]) => (value ?? null) as any), Date.now(), id);
   }
   candidatesPid(source: string, pid: number | null) {
     for (const row of this.diagnostics.get(source) ?? []) if (row.pid === null) row.pid = pid;
   }
-  paused() { return this.db.prepare("SELECT value FROM settings WHERE key='paused'").get()?.value === 'true'; }
+  paused() { return this.#db.prepare("SELECT value FROM settings WHERE key='paused'").get()?.value === 'true'; }
   pause(value: boolean) {
-    this.db.prepare("INSERT INTO settings VALUES('paused',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+    this.#db.prepare("INSERT INTO settings VALUES('paused',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
       .run(String(value));
   }
 }
