@@ -179,7 +179,12 @@ export class Router {
     catch (error) { this.store.notice(m, `automatic answer not forwarded: ${String(error)}`); }
   }
   expire() {
-    for (const m of this.store.dueForExpiry(Date.now())) {
+    // As when the pass walked the whole history with a live clock: a deadline that passes while the pass runs is
+    // handled in this pass, so the due read is taken again until it brings nothing new.
+    const seen = new Set<string>();
+    for (let due = this.store.dueForExpiry(Date.now()); due.some(m => !seen.has(m.id)); due = this.store.dueForExpiry(Date.now()))
+    for (const m of due) {
+      if (seen.has(m.id)) continue; seen.add(m.id);
       if (m.expires_at > Date.now()) continue;
       if (m.state === 'queued' && this.busyWait(m)) {
         // A joined target mid-turn has not missed the message; keep waiting while it stays busy.

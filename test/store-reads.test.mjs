@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { Store } from '../dist/store.js';
+import { Store, READS } from '../dist/store.js';
 import { Router } from '../dist/router.js';
 import { Grok } from '../dist/grok.js';
 
@@ -39,14 +39,15 @@ function large(t) {
   });
   return store;
 }
-const plan = (store, sql, ...args) => store.db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args).map(r => r.detail).join(' | ');
+/** The plan of the exact SQL the Store runs for a read (READS), never a copy of it. */
+const plan = (store, read, ...args) => store.db.prepare(`EXPLAIN QUERY PLAN ${READS[read]}`).all(...args).map(r => r.detail).join(' | ');
 const ids = rows => rows.map(m => m.id);
 
 test('reads: queued messages on a 50,000-message delivered history use the queue index and match the old filter', t => {
   const store = large(t);
   const old = store.messages().filter(m => m.state === 'queued');
   assert.deepEqual(ids(store.queued()), ids(old), 'same rows, same order (created, then rowid)');
-  const p = plan(store, "SELECT * FROM messages WHERE state='queued' ORDER BY created,rowid");
+  const p = plan(store, 'queued');
   assert.match(p, /USING INDEX queue \(state=\?\)/, p); assert.doesNotMatch(p, /SCAN messages/, p);
   assert.doesNotMatch(p, /TEMP B-TREE/, `the index gives the order: ${p}`);
 });
@@ -61,16 +62,17 @@ test('reads: inbox batch and remaining match the old slice, with ties, generatio
     assert.equal(got.remaining, waiting.length - Math.min(limit, waiting.length), `gen ${gen} limit ${limit}`);
   }
   assert.ok(!ids(store.inboxBatch('ep_b', 1, NOW, 50).rows).includes('msg_inflight'), 'in-flight left to its submission');
-  const p = plan(store, `SELECT m.* FROM messages m WHERE m.state='queued' AND m.to_id=? AND m.to_gen=? AND m.expires_at>?
-    AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.message_id=m.id AND a.outcome='pending') ORDER BY m.created,m.rowid LIMIT ?`, 'ep_b', 1, NOW, 5);
-  assert.match(p, /USING INDEX queue/, p); assert.match(p, /attempt_message/, p); assert.doesNotMatch(p, /SCAN (m|a)\b/, p);
+  for (const [read, args] of [['inbox', ['ep_b', 1, NOW, 5]], ['inboxCount', ['ep_b', 1, NOW]]]) {
+    const p = plan(store, read, ...args);
+    assert.match(p, /USING INDEX queue/, p); assert.match(p, /attempt_message/, p); assert.doesNotMatch(p, /SCAN (m|a)\b/, p);
+  }
 });
 
 test('reads: expiry, counts, pair window, sentBetween, kill targets and notices match the old filters and use indexes', t => {
   const store = large(t);
   const all = store.messages();
   assert.deepEqual(ids(store.dueForExpiry(NOW)), ids(all.filter(m => m.expires_at <= NOW && (m.state === 'queued' || m.request_state === 'open'))));
-  let p = plan(store, "SELECT * FROM messages WHERE (state='queued' OR request_state='open') AND expires_at<=? ORDER BY created,rowid", NOW);
+  let p = plan(store, 'due', NOW);
   assert.match(p, /USING INDEX due/, p); assert.doesNotMatch(p, /SCAN messages(?! USING)/, p);
   assert.deepEqual(store.counts(), { queued: all.filter(m => m.state === 'queued').length, unknown: all.filter(m => m.state === 'unknown').length });
   // Pair window: strictly after `since`, either direction.
@@ -78,8 +80,11 @@ test('reads: expiry, counts, pair window, sentBetween, kill targets and notices 
     const old = all.filter(m => m.created > since && ((m.from_id === 'ep_a' && m.to_id === 'ep_b') || (m.from_id === 'ep_b' && m.to_id === 'ep_a'))).length;
     assert.equal(store.recentPairCount('ep_a', 'ep_b', since), old, `since ${since}`);
   }
-  p = plan(store, 'SELECT COUNT(*) FROM messages WHERE from_id=? AND to_id=? AND created>?', 'ep_a', 'ep_b', NOW);
-  assert.match(p, /USING COVERING INDEX pair/, p);
+  p = plan(store, 'pair', 'ep_a', 'ep_b', NOW); assert.match(p, /USING COVERING INDEX pair/, p);
+  p = plan(store, 'sentSince', 'ep_a', 'ep_b', NOW); assert.match(p, /USING COVERING INDEX pair/, p);
+  p = plan(store, 'sentBetween', 'ep_a', 'ep_b', NOW, NOW); assert.match(p, /USING COVERING INDEX pair/, p);
+  for (const state of ['queued', 'unknown']) { p = plan(store, 'count', state); assert.match(p, /USING COVERING INDEX queue/, p); }
+  p = plan(store, 'queuedCount', 'ep_b'); assert.match(p, /USING INDEX queue/, p);
   // sentBetween: [since, until), and an infinite upper bound.
   for (const [since, until] of [[NOW - 50, NOW - 40], [NOW - 49, NOW - 40], [NOW - 60, NOW - 50], [NOW - 20, Infinity], [NOW, Infinity]]) {
     const old = all.some(m => m.from_id === 'ep_a' && m.to_id === 'ep_b' && m.created >= since && m.created < until);
@@ -89,17 +94,17 @@ test('reads: expiry, counts, pair window, sentBetween, kill targets and notices 
     assert.deepEqual(ids(store.forTarget(target)), ids(all.filter(m => m.to_id === target && (m.state === 'queued' || m.request_state === 'open'))), target);
     assert.equal(store.queuedCount(target), all.filter(m => m.to_id === target && m.state === 'queued').length, target);
   }
-  p = plan(store, "SELECT * FROM messages WHERE (state='queued' OR request_state='open') AND to_id=? ORDER BY created,rowid", 'ep_b');
+  p = plan(store, 'forTarget', 'ep_b');
   assert.match(p, /USING INDEX due/, p);
   assert.equal(store.inFlight('msg_inflight'), true); assert.equal(store.inFlight(ids(all)[0]), false);
-  p = plan(store, "SELECT 1 FROM attempts WHERE message_id=? AND outcome='pending'", 'x');
+  p = plan(store, 'inFlight', 'x');
   assert.match(p, /USING COVERING INDEX attempt_message/, p);
   // Notices: unsent ones in rowid order, through the partial index.
   for (const m of all.slice(-3).reverse()) store.notice(m, 'r');
   store.db.prepare("UPDATE notices SET sent=1 WHERE rowid=(SELECT MIN(rowid) FROM notices)").run();
   // Today's unordered read came back in rowid order (a table scan); the read states that order explicitly.
   assert.deepEqual(store.unsentNotices().map(n => n.id), store.db.prepare('SELECT id FROM notices NOT INDEXED WHERE sent=0').all().map(n => n.id));
-  p = plan(store, 'SELECT * FROM notices WHERE sent=0 ORDER BY rowid');
+  p = plan(store, 'unsent');
   assert.match(p, /USING (COVERING )?INDEX unsent/, p); assert.doesNotMatch(p, /TEMP B-TREE/, p);
 });
 
@@ -140,4 +145,45 @@ test('grok tokens: a token written by the current release authenticates after th
   t.after(() => grok.close());
   assert.deepEqual(grok.authenticate(token), { id: e.id, generation: e.generation });
   assert.equal(store.grokToken('grok-session-1'), token); assert.equal(grok.authenticate('U'.repeat(43)), undefined);
+});
+
+test('reads: an endpoint writing to itself counts once against the pair budget (20 accepted, the 21st refused)', t => {
+  const store = new Store(join(runtime(t), 'mail.sqlite')); t.after(() => store.close());
+  const router = new Router(store);
+  const self = store.join({ native: 'self', harness: 'claude', name: 'self', cwd: '/', binding: 'b', seen: Date.now() });
+  for (let i = 0; i < 20; i++) router.send(self.id, `k${i}`, { to: self.id, kind: 'notification', body: `n${i}` });
+  assert.throws(() => router.send(self.id, 'k20', { to: self.id, kind: 'notification', body: 'n20' }), /pair budget exceeded/);
+  assert.equal(store.recentPairCount(self.id, self.id, 0), 20);
+});
+
+test('expire: a deadline that passes while the pass runs is handled in that pass, as with the whole-history walk', t => {
+  const store = new Store(join(runtime(t), 'mail.sqlite')); t.after(() => store.close());
+  const router = new Router(store);
+  const a = store.join({ native: 'a', harness: 'claude', name: 'a', cwd: '/', binding: 'a', seen: Date.now(), activity: 'idle' });
+  const b = store.join({ native: 'b', harness: 'claude', name: 'b', cwd: '/', binding: 'b', seen: Date.now(), activity: 'busy' });
+  // A clock that advances 1 ms on every read. The first row (queued for a busy target) is handled by reading the clock
+  // twice: due check, then the extended deadline. The old walk then checked the second row at clock+3, already due.
+  const real = Date.now; let clock = real.call(Date); t.after(() => { Date.now = real; });
+  const first = msg({ from_id: a.id, to_id: b.id, created: clock - 10, expires_at: clock + 1 });
+  const second = msg({ from_id: a.id, to_id: b.id, created: clock - 5, expires_at: clock + 3, state: 'delivered', kind: 'request', request_state: 'open' });
+  store.insert(first); store.insert(second);
+  Date.now = () => ++clock;
+  router.expire();
+  Date.now = real;
+  assert.equal(store.message(first.id).state, 'queued'); assert.ok(store.message(first.id).expires_at > clock, 'a busy target extends the deadline');
+  assert.equal(store.message(second.id).request_state, 'unanswered', 'fell due during the pass: handled in it');
+});
+
+test('reads: tracing one message finds its owner actions through indexes, on either side of a resend', t => {
+  const store = large(t);
+  const resent = store.messages()[0].id;
+  store.transaction(() => {
+    for (let i = 0; i < 5_000; i++) store.db.prepare('INSERT INTO owner_actions VALUES (?,?,?,?,?,?,?)').run(`oa_${i}`, `msg_x${i}`, 'drop', NOW + i, null, 'failed', 0);
+    store.db.prepare('INSERT INTO owner_actions VALUES (?,?,?,?,?,?,?)').run('oa_resend', 'msg_inflight', 'resend', NOW, resent, 'unknown', 1);
+  });
+  assert.deepEqual(store.trace(resent).owner_actions.map(a => a.id), ['oa_resend'], 'the resend that created it');
+  assert.deepEqual(store.trace('msg_inflight').owner_actions.map(a => a.id), ['oa_resend']);
+  const p = plan(store, 'traceActions', 'msg_inflight', 'msg_inflight');
+  assert.match(p, /owner_action_message/, p); assert.match(p, /owner_action_resend/, p); assert.doesNotMatch(p, /SCAN owner_actions/, p);
+  for (const read of ['traceAttempts', 'traceNotices', 'noticesFor']) assert.doesNotMatch(plan(store, read, 'x'), /SCAN (attempts|notices)/, read);
 });

@@ -44,4 +44,10 @@ hand-written persistence (Grok's token table, the Codex endpoint pid write) beco
   - Indexes: `attempts(message_id, outcome)`, `messages(from_id, to_id, created)`, partial `due(expires_at)` where queued or open request, partial `unsent` on notices.
   - Writes stay for build 5: the inbox attempt insert, the `owner_actions` insert, notice `sent=1`.
 - The `unsent` partial index is keyed on `sent` (a constant in it), so its entries are in rowid order and `ORDER BY rowid` uses it without a sort. Keyed on `message_id`, the planner chose a full table scan.
+- Review BLOCK (3) fixes:
+  - F1: an endpoint writing to itself is counted once.
+  - F2: `expire` takes the due read again until it brings nothing new, so a deadline passing during the pass is handled in it, as the whole-history walk did.
+  - F3: `owner_actions(message_id)` and `owner_actions(new_message_id)` indexes for `trace`.
+  - Review limitation: the plan tests now explain the exact SQL the Store runs (`READS`).
+  - `ex4-review-before-fix`: the F1/F2 cases fail with only those fixes reverted.
 
