@@ -9,7 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { call } from './ipc.js';
 import { toolSocket } from './paths.js';
 
-const server = new McpServer({ name: 'agent-link', version: '0.1.0' });
+const server = new McpServer({ name: 'agent-link', version: '0.2.0' });
 const schemas = {
   list_agents: { filter: z.string().optional() },
   send: { to: z.string(), body: z.string(), kind: z.enum(['notification', 'request']) },

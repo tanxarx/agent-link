@@ -1,5 +1,5 @@
 {
-  "name": "agent-link", "version": "0.1.0", "private": true, "type": "module",
+  "name": "agent-link", "version": "0.2.0", "private": true, "type": "module",
   "description": "Durable local messaging between visible coding-agent sessions",
   "engines": { "node": ">=22.13" },
   "bin": { "agent-link": "dist/cli.js", "agent-linkd": "dist/daemon.js", "agent-link-mcp": "dist/mcp.js" },
