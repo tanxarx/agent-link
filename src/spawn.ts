@@ -200,7 +200,9 @@ async function spawnCodex(argv: string[]) {
     // `-c notify=` would replace the owner's own notify hook.
     const args = [codex, '--remote', `unix://${proxy}`, '-C', cwd, '-c', 'check_for_update_on_startup=false',
       ...(o.model ? ['-m', o.model] : []), ...(o.effort ? ['-c', `model_reasoning_effort=${JSON.stringify(o.effort)}`] : [])];
-    await writeFile(launch, `#!/bin/sh\n# agent-link spawn: worker ${w.name}\nexec ${args.map(quote).join(' ')} -- "$(cat ${quote(kickoffFile)})"\n`, { mode: 0o700, flag: 'wx' });
+    // The script enters the cwd itself: tmux's -c is not enough. A server whose own folder was deleted starts every pane
+    // in that folder whatever -c says, and Codex then dies with "Error loading configuration: No such file or directory".
+    await writeFile(launch, `#!/bin/sh\n# agent-link spawn: worker ${w.name}\ncd ${quote(cwd)} || exit 1\nexec ${args.map(quote).join(' ')} -- "$(cat ${quote(kickoffFile)})"\n`, { mode: 0o700, flag: 'wx' });
     // Recorded before it exists, so a CLI killed right after creating it still leaves the daemon a session to reap.
     // The session carries AGENT_LINK_WORKER=<id>; the daemon only kills a session with that tag (a same-named one is left alone).
     w = await owner('worker.update', { id: w.id, tmux_session: session, tmux_socket: predictedSocket(), tmux_tag: 1 });

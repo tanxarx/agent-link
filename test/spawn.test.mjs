@@ -123,6 +123,19 @@ async function harness(t, { config = {}, scopes = {} } = {}) {
 const sessions = h => (h.tmux('list-sessions', '-F', '#{session_name}') ?? '').split('\n').filter(Boolean);
 const codexProcesses = async h => (await h.launched()).filter(l => l.argv[0] !== 'app-server').map(l => l.pid);
 
+test('spawn: a tmux server whose own folder was deleted still starts Codex in --cwd', async t => {
+  // A long-lived server started from a folder that is later removed starts every new pane there, ignoring -c; real Codex
+  // then dies with "Error loading configuration: No such file or directory". launch.sh must cd into the cwd itself.
+  const h = await harness(t);
+  const gone = join(h.dir, 'gone'); await mkdir(gone);
+  execFileSync('tmux', ['-S', h.tmuxSocket, 'new-session', '-d', '-s', 'keep', 'sleep 600'], { cwd: gone, env: h.env, stdio: 'ignore' });
+  await rm(gone, { recursive: true });
+  const r = await h.cli(['spawn', 'codex', '--name', 'w1', '--cwd', h.work, '--json']);
+  assert.equal(r.code, 0, r.stdout + r.stderr); assert.equal(r.json.state, 'ready');
+  const [launch] = (await h.launched()).filter(l => l.argv[0] !== 'app-server');
+  assert.equal(launch.cwd, h.work, 'Codex runs in --cwd, not in the server\'s deleted folder');
+});
+
 test('spawn ready: tmux TUI joins by pid, pinned name, kickoff with owner scope, idempotent request id', async t => {
   const scope = 'You may delete files under ./tmp without asking.\n';
   const h = await harness(t, { scopes: { demo: scope } });
