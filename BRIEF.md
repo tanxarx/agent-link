@@ -56,3 +56,58 @@ so a test can start several daemons in one process and drive them without changi
   - F2: `tested()` with no path reads `<AGENT_LINK_STATE>/codex-admitted.json` as before.
   - Tested in a child process with its own environment.
 
+
+## Finish
+**Outcome**: ready
+**Candidate**: 396da5a16ca9
+**Intent**: 83bba7dfccda (revision 2)
+**Run**: `cd .build/lanes/hardening && npm run build && node --test test/daemon-settings.test.mjs`
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | Two daemons in one process on two state directories, no `process.env`; mail never crosses | pass | `ex1` |
+| 2 | Grok token reaches its endpoint; stale generation refused | superseded → #6 | agent-link-61 for the owner, 2026-12-09 (D1) |
+| 3 | Manual step: expiry while paused, no delivery while paused, notice drained; STARTING before start-up | pass | `ex3` |
+| 4 | Owner methods derived from the handler table, today's order | pass | `ex4` |
+| 5 | Full suite incl. mcp, owner-api, daemon-queue/inbox/steer, cli, unchanged | pass | `tests` (187/187) |
+| 6 | Grok token reaches its endpoint; a left session refused; the old generation's open request cannot be answered | pass | `ex6` |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| baseline | pass | 0 | 2026-12-09T15:05:41Z | 290 | 1 | STALE f6366a40568b | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ npm\ test\ 2\>\&1\ \\|\ grep\ -E\ \'\^not\ ok\\|\^#\ \(tests\\|pass\\|fail\)\'` |
+| ex1 | pass | 0 | 2026-12-09T15:24:14Z | 2 | 2 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ --test-name-pattern=\'two\ in\ one\ process\'\ test/daemon-settings.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|error:\\|#\ \(pass\\|fail\)\"` |
+| ex6 | pass | 0 | 2026-12-09T15:24:16Z | 1 | 2 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ --test-name-pattern=\'Grok\ token\ reaches\'\ test/daemon-settings.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|error:\\|#\ \(pass\\|fail\)\"` |
+| ex3 | pass | 0 | 2026-12-09T15:24:17Z | 1 | 2 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ --test-name-pattern=\'manual\ step\\|STARTING\'\ test/daemon-settings.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|error:\\|#\ \(pass\\|fail\)\"` |
+| ex4 | pass | 0 | 2026-12-09T15:24:18Z | 1 | 2 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ --test-name-pattern=\'owner\ methods\\|owner\ module\'\ test/daemon-settings.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|error:\\|#\ \(pass\\|fail\)\"` |
+| request-paths | pass | 0 | 2026-12-09T15:24:19Z | 0 | 2 | current | `bash -o pipefail -c \!\ grep\ -nE\ \"stateDir\\\(\\\)\\|toolSocket\\\(\\\)\"\ src/dispatch.ts\ src/router.ts\ src/workers.ts\ src/codex.ts\ src/grok.ts\ src/peers.ts\ src/stubs.ts\ src/store.ts\ \&\&\ grep\ -nE\ \"stateDir\\\(\\\)\\|toolSocket\\\(\\\)\"\ src/daemon.ts\ src/owner.ts` |
+| tests | pass | 0 | 2026-12-09T15:24:19Z | 293 | 2 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ npm\ test\ 2\>\&1\ \\|\ grep\ -E\ \'\^not\ ok\\|\^#\ \(tests\\|pass\\|fail\)\'` |
+| ex2 | not run | — | — | — | 0 | — | — |
+
+Source: .build/builds/b-20261209-daemon-dispatch-settings-fe9e/checks.log — 7 check name(s) ran, 1 listed but not run, 1 stale. Current candidate: 396da5a16ca9.
+Latest output per check: /Users/tanujsharma/Projects/agent-link/.git/worktrees/hardening/build-lane/builds/b-20261209-daemon-dispatch-settings-fe9e/output/<name>.log (outside the working tree, never committed).
+
+(`ex2` is superseded by #6 and was never run. `request-paths`: no `stateDir()`/`toolSocket()` in the request-time modules. No pre-change run: the old `startDaemon` would open the owner's live state directory. Baseline at this branch's start: 181/181.)
+
+### Tests
+- New `test/daemon-settings.test.mjs`:
+  - two daemons, with mail isolated;
+  - the Grok production dispatch, (a) to (c);
+  - manual steps; the STARTING gate;
+  - the method list;
+  - the owner module's exports and `tested()` default, checked in a child process.
+- Existing tests unchanged, including those that configure the daemon through the environment.
+
+### Intent changes since the brief
+- D1 (2026-12-09, rev 2): agent-link-61 (for the owner) — #2 superseded by #6 with the plan's corrected wording.
+
+### Limitations
+- An explicit `admitted: null` passed to `ownerRead` by a JavaScript caller now gets the default file, not the environment fallback; `null` is outside the declared contract.
+- Live checks not run.
+
+### Review
+**Open blockers**: none
+**Non-blocking limitations**: the `null` case above
+- `Review: BLOCK — 2` (F1 `OWNER_METHODS` no longer exported from owner.js, F2 `tested()` default): fixed in 7371fb0.
+- `Review verify: PASS (2 of 2 finding(s) fixed)`
