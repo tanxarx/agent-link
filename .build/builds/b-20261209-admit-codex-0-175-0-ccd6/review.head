@@ -1,11 +1,9 @@
 build b-20261209-admit-codex-0-175-0-ccd6
 brief 7dce81f8863304f948dde767e9161dbd7ead4e70
-intent f37c3f57c899
-candidate 811261d873a3
+intent 0135713c99de
+candidate c634968946fe
 base 7dce81f8863304f948dde767e9161dbd7ead4e70
 upstream -
-head 406c050042b85c9dbe88c7659efdc4a633d11e2d
+head 3aac2cd4e2c2b5d52c067b6786dd1b57f9f95b54
 verdict BLOCK
-report e60cf837622b56d62f56bc102e71abf67da8de78
-verified f263db8e7e42b360db4509eefbda44b43188e9ae BLOCK df0ce16ead94 9524cf6647a371e2243c66ffae1d60858d86db8e
-verified 60e3a3bd8faf071fa37144aa06cd5c09d2cdfd62 BLOCK d764eeb64b42 3a0da10413af5bb7cd913c557284fbff0b844376
+report 486a5ad7064a10ea94a5d17cecc7786371880279

@@ -89,7 +89,7 @@ test('compare-codex: an unchanged goal surface passes; a changed goal status dif
 // Subcommands removed by a release (Codex 0.175.0 dropped `apply` and `cloud`). The new release is a stub binary
 // that serves its saved surface and answers `<word> --help` with an unrecognized-subcommand error for the words in
 // `refuses`, and with the help (a prompt to the TUI) for any other word.
-async function removed(t, { beforeCmds, afterCmds, refuses, killed, stdoutRefuses, slow, split, otherWord, binary = true }) {
+async function removed(t, { beforeCmds, afterCmds, refuses, killed, stdoutRefuses, slow, split, otherWord, warns, binary = true }) {
   await mkdir('.build/runtime', { recursive: true, mode: 0o700 });
   const dir = await mkdtemp(resolve('.build/runtime/cmp-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -107,6 +107,7 @@ if (refuses.includes(a[0])) { console.error("error: unrecognized subcommand '" +
 if (${JSON.stringify(stdoutRefuses ?? [])}.includes(a[0])) { console.log('error: unrecognized subcommand "' + a[0] + '"'); process.exit(2); }
 if (${JSON.stringify(split ?? [])}.includes(a[0])) { console.log("'" + a[0] + "' accepted as a prompt"); process.stderr.write('renderer failed: unrecognized subcommand '); process.exit(2); }
 if (${JSON.stringify(otherWord ?? [])}.includes(a[0])) { console.error("error: unrecognized subcommand '" + a[0] + '"preview' + "'"); process.exit(2); }
+if (${JSON.stringify(warns ?? [])}.includes(a[0])) { console.error("warning: treating unrecognized subcommand '" + a[0] + "' as a prompt"); process.exit(1); }
 if (${JSON.stringify(slow ?? [])}.includes(a[0])) { process.on('SIGTERM', () => process.exit(2)); console.error("checking unrecognized subcommand '" + a[0] + "'");
   setTimeout(() => { process.stdout.write(readFileSync(join(src, 'help.txt'), 'utf8')); process.exit(0); }, 5000); }
 else if (${JSON.stringify(killed ?? [])}.includes(a[0])) { console.error("error: unrecognized subcommand '" + a[0] + "'"); process.kill(process.pid, 'SIGTERM'); }
@@ -167,5 +168,11 @@ test('compare-codex: text split across stdout and stderr is not a refusal', asyn
 
 test('compare-codex: a refusal of a different word (mismatched quotes) is not a refusal of this one', async t => {
   const r = await removed(t, { beforeCmds: all, afterCmds: ['resume', 'fork', 'exec', 'cloud'], refuses: [], otherWord: ['apply'] });
+  assert.equal(r.code, 1, r.out); assert.match(r.out, /FAIL documented subcommand apply removed but 9\.1\.0 does not refuse it/);
+});
+
+// Review (rev 2) F1: the phrase inside another message is not a refusal; only an `error:` line is.
+test('compare-codex: a warning that mentions the word is not a refusal', async t => {
+  const r = await removed(t, { beforeCmds: all, afterCmds: ['resume', 'fork', 'exec', 'cloud'], refuses: [], warns: ['apply'] });
   assert.equal(r.code, 1, r.out); assert.match(r.out, /FAIL documented subcommand apply removed but 9\.1\.0 does not refuse it/);
 });
