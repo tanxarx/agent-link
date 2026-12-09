@@ -41,6 +41,12 @@ export function requireVersionAdmitted(versions, version, env = process.env) {
   return version;
 }
 
+/** A --remote TUI joins with its backend's release. A qualifying run is not probed: the watcher chose the release. */
+export async function requireBackendAdmitted(versions, socket, env = process.env) {
+  if (env.AGENT_LINK_QUALIFY) return env.AGENT_LINK_QUALIFY;
+  return requireVersionAdmitted(versions, await backendVersion(socket), env);
+}
+
 /** The release a running app-server reports, from its initialize reply's userAgent ("codex-tui/0.175.0 (…)").
  * A TUI started with --remote joins with this release (thread.cliVersion), whatever its own binary is. */
 export function backendVersion(socket, timeout = 10_000) {
@@ -52,7 +58,8 @@ export function backendVersion(socket, timeout = 10_000) {
       params: { clientInfo: { name: 'agent-link-live-admit', version: '0' }, capabilities: { experimentalApi: true } } })));
     ws.on('message', data => {
       const m = JSON.parse(data.toString()); if (m.id !== 'i') return;
-      const version = /\/(\d+\.\d+\.\d+)\b/.exec(m.result?.userAgent ?? '')?.[1];
+      // The whole release token, prerelease included: the proxy admits exact releases (0.175.0-alpha.1 is not 0.175.0).
+      const version = /\/(\d+\.\d+\.\d+[^\s();]*)/.exec(m.result?.userAgent ?? '')?.[1];
       version ? done(resolve, version) : done(reject, new Error(`no release in the backend's userAgent: ${JSON.stringify(m.result?.userAgent ?? m.error)}`));
     });
     ws.on('error', e => done(reject, e));

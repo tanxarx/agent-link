@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { resolve, join } from 'node:path';
 import { createServer } from 'node:http';
 import { WebSocketServer } from 'ws';
-import { isolatedAdmissions, admitInto, requireAdmitted, requireVersionAdmitted, backendVersion, prepareAdmission } from '../scripts/live-admit.mjs';
+import { isolatedAdmissions, admitInto, requireAdmitted, requireVersionAdmitted, requireBackendAdmitted, backendVersion, prepareAdmission } from '../scripts/live-admit.mjs';
 import { readAdmitted } from '../dist/admitted.js';
 
 const LIVE = { versions: [
@@ -103,10 +103,10 @@ for (const script of ['live-codex.mjs --lifecycle', 'live-codex.mjs --resume-for
 }
 
 // A fake app-server: answers initialize the way Codex does, with its own release in the userAgent.
-async function fakeBackend(t, root, release) {
+async function fakeBackend(t, root, release, agent = `codex-tui/${release} (Mac OS 27.2.1; arm64) xterm-256color`) {
   const socket = join(root, 'b.sock'), http = createServer(), wss = new WebSocketServer({ server: http });
   wss.on('connection', ws => ws.on('message', d => { const m = JSON.parse(d.toString());
-    if (m.method === 'initialize') ws.send(JSON.stringify({ id: m.id, result: { userAgent: `codex-tui/${release} (Mac OS 27.2.1; arm64) xterm-256color (${m.params.clientInfo.name}; 0)` } })); }));
+    if (m.method === 'initialize') ws.send(JSON.stringify({ id: m.id, result: { userAgent: `${agent} (${m.params.clientInfo.name}; 0)` } })); }));
   await new Promise(r => http.listen(socket, r));
   t.after(() => new Promise(r => { for (const c of wss.clients) c.terminate(); wss.close(); http.close(r); }));
   return socket;
@@ -132,4 +132,19 @@ test('live-admit: tui-steady --joins stops before the TUI opens when the backend
   assert.match(r.out, /Codex 0\.180\.0 is not admitted \(admitted: .*0\.175\.0\).*AGENT_LINK_QUALIFY=0\.180\.0/);
   assert.ok(r.ms < 15_000, `refused after ${r.ms} ms`);
   assert.doesNotMatch(r.out, /"tunnels"/, 'no TUI result: the TUI never opened');
+});
+
+test('live-admit: a backend prerelease is checked as its full release, not its base', async t => {
+  const f = await fixture(t);
+  const socket = await fakeBackend(t, f.root, '0.175.0-alpha.1');
+  assert.equal(await backendVersion(socket), '0.175.0-alpha.1');
+  await assert.rejects(requireBackendAdmitted(isolatedAdmissions({ AGENT_LINK_STATE: f.liveState }), socket, {}),
+    /Codex 0\.175\.0-alpha\.1 is not admitted/);
+});
+
+test('live-admit: a qualifying run does not probe the backend', async t => {
+  const f = await fixture(t);
+  const socket = await fakeBackend(t, f.root, '', 'codex-tui'); // no release in the userAgent
+  await assert.rejects(backendVersion(socket), /no release in the backend's userAgent/);
+  assert.equal(await requireBackendAdmitted([], socket, { AGENT_LINK_QUALIFY: '0.175.0' }), '0.175.0');
 });
