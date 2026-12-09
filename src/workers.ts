@@ -231,7 +231,7 @@ export class Workers {
     }
     try {
       if (w.endpoint_id) this.store.transaction(() => {
-        for (const m of this.store.messages().filter(m => m.to_id === w.endpoint_id && m.state === 'queued')) {
+        for (const m of this.store.forTarget(w.endpoint_id!).filter(m => m.state === 'queued')) {
           this.store.patch(m.id, { state: 'failed', reason: 'worker killed by owner' });
           this.store.notice(m, `worker ${w.name} killed before delivery`); report.dropped.push(m.id);
         }
@@ -281,7 +281,7 @@ export class Workers {
       this.store.transaction(() => {
         this.store.updateWorker(w.id, { state, reason: reason ?? (state === 'killed' ? 'killed by owner' : w.reason) });
         if (!w.endpoint_id) return;
-        for (const m of this.store.messages().filter(m => m.to_id === w.endpoint_id)) {
+        for (const m of this.store.forTarget(w.endpoint_id)) {
           if (m.state === 'queued') { this.store.patch(m.id, { state: 'failed', reason: 'worker killed by owner' }); this.store.notice(m, `worker ${w.name} killed before delivery`); }
           if (m.request_state === 'open') { this.store.patch(m.id, { request_state: 'unanswered' }); this.store.notice(m, `worker ${w.name} killed before answering`); }
         }
@@ -352,7 +352,7 @@ export class Workers {
       last_turn_completed_at: track?.completed?.at ?? null,
       last_turn: track?.completed ? { id: track.completed.id, status: track.completed.status, answer: one(track.completed.answer, 300) } : null,
       kickoff: first ? { turn_id: first.id, status: first.status, answer: one(first.answer, 300), acknowledged: first.status === 'completed' && acknowledged(first.answer, w.name) } : null,
-      pending_messages: w.endpoint_id ? this.store.messages().filter(m => m.to_id === w.endpoint_id && m.state === 'queued').length : 0,
+      pending_messages: w.endpoint_id ? this.store.queuedCount(w.endpoint_id) : 0,
       waiting_on_human: { waiting: waiting.length > 0, what: waiting },
       scope: w.scope_path ? { path: w.scope_path, sha256: w.scope_sha256 } : null,
       cwd: w.cwd, worktree: w.worktree, branch: w.branch, tmux_session: w.tmux_session, tmux_socket: w.tmux_socket, tmux_bin: w.tmux_bin,
@@ -463,7 +463,7 @@ export class Workers {
         const from = done.started ?? track.completions[i - 1]?.at ?? w.created;
         const next = track.completions[i + 1];
         const until = next ? next.started ?? next.at : track.started && track.started >= done.at ? track.started : Infinity;
-        const told = this.store.messages().some(m => m.from_id === w.endpoint_id && m.to_id === w.orchestrator && m.created >= from && m.created < until);
+        const told = !!w.endpoint_id && this.store.sentBetween(w.endpoint_id, w.orchestrator!, from, until);
         if (told) this.mark(w, `turn:${done.id}`);
         else this.emit(w, `turn:${done.id}`, 'worker_turn_completed_without_answer',
           `turn ${done.id} ended (${done.status}) without a message to you. Its last answer: "${one(done.answer)}"`);

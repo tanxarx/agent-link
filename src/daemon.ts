@@ -53,10 +53,9 @@ export async function startDaemon() {
       case 'list': return store.endpoints().filter(e => e.joined);
       case 'pause': store.pause(true); return { paused: true };
       case 'resume': store.pause(false); return { paused: false };
-      case 'trace': return request.id ? { message: store.message(request.id), attempts: store.db.prepare('SELECT * FROM attempts WHERE message_id=?').all(request.id), notices: store.db.prepare('SELECT * FROM notices WHERE message_id=?').all(request.id), owner_actions: store.db.prepare('SELECT * FROM owner_actions WHERE message_id=? OR new_message_id=? ORDER BY created,rowid').all(request.id, request.id) } : store.messages();
+      case 'trace': return request.id ? store.trace(request.id) : store.messages();
       case 'status': return { paused: store.paused(), endpoints: store.endpoints().filter(e => e.joined).length,
-        queued: store.messages().filter(m => m.state === 'queued').length,
-        unknown: store.messages().filter(m => m.state === 'unknown').length,
+        ...store.counts(),
         proxy: codex ? join(dir, 'codex.sock') : null,
         codex_backend: backend ?? null, managed_backend: backend === managedBackend,
         readiness: { codex: !!codex, peers: !!peers, grok: !!grok } };

@@ -151,7 +151,7 @@ export class Codex implements Adapter {
             if (tunnel.alive) this.store.candidatesPid(tunnel.diagnosticKey, pid);
             if (!tunnel.alive || !tunnel.current) return;
             const e = this.store.endpoints().find(e => e.joined && e.harness === 'codex' && e.native === tunnel.current);
-            if (e) this.store.db.prepare('UPDATE endpoints SET pid=? WHERE id=?').run(pid, e.id);
+            if (e) this.store.endpointPid(e.id, pid);
           });
           downstream.on('message', (data, binary) => tunnel.fromTUI(data, binary));
           upstream.on('message', (data, binary) => tunnel.fromServer(data, binary));

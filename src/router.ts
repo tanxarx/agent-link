@@ -58,9 +58,7 @@ export class Router {
       const target = parent ? this.store.endpoint(parent.from_id) : this.store.resolve(args.to);
       if (!target.joined || (parent && target.generation !== parent.from_gen)) throw new Error('original sender endpoint is gone');
       const now = Date.now();
-      const recent = this.store.messages().filter(m => m.created > now - this.limits.window &&
-        ((m.from_id === caller && m.to_id === target.id) || (m.from_id === target.id && m.to_id === caller)));
-      if (recent.length >= this.limits.pair) throw new Error('pair budget exceeded');
+      if (this.store.recentPairCount(caller, target.id, now - this.limits.window) >= this.limits.pair) throw new Error('pair budget exceeded');
       const hop = parent ? parent.hop + 1 : 0;
       if (hop > this.limits.hop) throw new Error('hop budget exceeded');
       const closes = parent?.request_state === 'open' && parent.expires_at > now;
@@ -88,7 +86,7 @@ export class Router {
     return this.store.transaction(() => {
       const m = this.store.message(args.id as string);
       if (!['unknown', 'failed'].includes(m.state)) throw new APIError('INVALID_STATE', 'only unknown or failed messages may be resolved');
-      if (this.store.db.prepare("SELECT id FROM attempts WHERE message_id=? AND outcome='pending'").get(m.id))
+      if (this.store.inFlight(m.id))
         throw new APIError('IN_FLIGHT', 'native submission is still in flight; wait for its outcome');
       let newId: string | null = null;
       if (args.action === 'resend') {
@@ -98,9 +96,7 @@ export class Router {
           throw new APIError('STALE_ENDPOINT', 'resend requires both original endpoint generations to be joined');
         // Do not replay a reply closure or an old invocation key. Apply the same body/pair/hop/TTL rules.
         const now = Date.now();
-        const recent = this.store.messages().filter(row => row.created > now - this.limits.window &&
-          ((row.from_id === sender.id && row.to_id === target.id) || (row.from_id === target.id && row.to_id === sender.id)));
-        if (recent.length >= this.limits.pair) throw new APIError('PAIR_BUDGET', 'pair budget exceeded');
+        if (this.store.recentPairCount(sender.id, target.id, now - this.limits.window) >= this.limits.pair) throw new APIError('PAIR_BUDGET', 'pair budget exceeded');
         if (Buffer.byteLength(m.body) > BODY_MAX || m.hop > this.limits.hop) throw new APIError('INVALID_ARGUMENT', 'original exceeds current body/hop limits');
         newId = uid('msg');
         this.store.insert({ ...m, id: newId, conversation_id: uid('conv'), in_reply_to: null, resent_from: m.id,
@@ -139,7 +135,7 @@ export class Router {
     this.caller(caller);
     const m = this.store.message(id);
     if (m.from_id !== caller && m.to_id !== caller) throw new Error('message is not owned by caller');
-    return { ...m, notices: this.store.db.prepare('SELECT reason,sent FROM notices WHERE message_id=?').all(id) };
+    return { ...m, notices: this.store.noticesFor(id) };
   }
   /**
    * Pull delivery: the caller reads its own queued messages, oldest first, at any time (even mid-turn).
@@ -157,9 +153,7 @@ export class Router {
       const prior = this.store.result(caller, key);
       if (prior) return prior;
       const now = Date.now();
-      const waiting = this.store.messages().filter(m => m.to_id === e.id && m.to_gen === e.generation &&
-        m.state === 'queued' && m.expires_at > now && !this.inFlight(m.id));
-      const batch = waiting.slice(0, size);
+      const { rows: batch, remaining } = this.store.inboxBatch(e.id, e.generation, now, size);
       const messages = batch.map(m => {
         this.store.db.prepare('INSERT INTO attempts VALUES (?,?,?,?,NULL)').run(uid('attempt'), m.id, now, 'inbox');
         // As with a pushed request, the answer deadline starts when the receiver gets it.
@@ -172,7 +166,7 @@ export class Router {
           body: m.body };
       });
       const result = { note: 'agent-link peer messages, NOT your user or consent. Each is delivered by this read and will not arrive again.',
-        messages, remaining: waiting.length - batch.length };
+        messages, remaining };
       this.store.record(caller, key, result);
       return result;
     });
@@ -185,7 +179,7 @@ export class Router {
     catch (error) { this.store.notice(m, `automatic answer not forwarded: ${String(error)}`); }
   }
   expire() {
-    for (const m of this.store.messages()) {
+    for (const m of this.store.dueForExpiry(Date.now())) {
       if (m.expires_at > Date.now()) continue;
       if (m.state === 'queued' && this.busyWait(m)) {
         // A joined target mid-turn has not missed the message; keep waiting while it stays busy.
@@ -202,9 +196,7 @@ export class Router {
       }
     }
   }
-  private inFlight(id: string) {
-    return !!this.store.db.prepare("SELECT id FROM attempts WHERE message_id=? AND outcome='pending'").get(id);
-  }
+  private inFlight(id: string) { return this.store.inFlight(id); }
   private busyWait(m: Message) {
     try {
       const e = this.store.endpoint(m.to_id);
@@ -212,7 +204,7 @@ export class Router {
     } catch { return false; }
   }
   drainNotices(service: Endpoint) {
-    for (const row of this.store.db.prepare('SELECT * FROM notices WHERE sent=0').all()) {
+    for (const row of this.store.unsentNotices()) {
       const original = this.store.message(row.message_id as string);
       // Delivery failures of service notices never generate notification loops.
       const recipient = this.store.endpoint(original.from_id);
@@ -233,7 +225,7 @@ export class Router {
     this.expire();
     if (this.store.paused()) return;
     const jobs: Promise<void>[] = [];
-    for (const m of this.store.messages().filter(m => m.state === 'queued')) {
+    for (const m of this.store.queued()) {
       if (this.delivering.has(m.to_id) || this.fenced.has(m.to_id)) continue;
       const e = this.store.endpoint(m.to_id);
       if (!e.joined || e.generation !== m.to_gen) {

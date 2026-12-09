@@ -207,3 +207,32 @@ test('delivery: exact prompt id, clean answers only, busy, refusal of native req
   await g.refresh();
   assert.equal(f.store.endpoint(target.id).generation, target.generation + 1);
 });
+
+// Build 4: "submission in flight" is the Store's typed answer (a pending attempt), not the message's reason text.
+test('delivery: a pending attempt holds the automatic answer back whatever the reason text says; once it ends, the answer goes', async t => {
+  const f = setup(t);
+  const one = await f.leader('one');
+  const w = await f.window(one);
+  const g = f.grok([one.sock]);
+  t.after(() => g.close());
+  f.router.adapters.set('grok', g);
+  await g.refresh();
+  const target = f.store.endpoints().find(e => e.native === w.session);
+  const sender = f.store.join({ native: 'sender', harness: 'codex', name: 'sender', cwd: f.dir, binding: 's', seen: Date.now() });
+  await one.control({ op: 'script', steps: [{ chunk: 'ANSWER-P' }, { hold: true }] });
+  const m = f.router.send(sender.id, 'kp', { to: target.id, kind: 'request', body: 'question' });
+  await f.router.tick();
+  assert.equal(f.store.message(m.id).state, 'delivered');
+  await until('the turn is held open', () => one.events.some(e => e.event === 'holding'));
+  // Before the turn ends: a pending attempt with some other reason text. It is still in flight.
+  f.store.db.prepare("INSERT INTO attempts VALUES ('attempt_test',?,?,'pending',NULL)").run(m.id, Date.now());
+  f.store.patch(m.id, { reason: 'some other reason' });
+  const answers = () => f.store.messages().filter(x => x.in_reply_to === m.id);
+  await one.control({ op: 'release' });
+  await until('the turn completed', () => [...g.turns.values()].some(x => x.message === m.id && x.complete));
+  g.flush();
+  assert.equal(answers().length, 0, 'held back while a submission is in flight');
+  f.store.db.prepare("UPDATE attempts SET outcome='delivered' WHERE id='attempt_test'").run();
+  await until('answer forwarded', () => { g.flush(); return answers().length === 1; });
+  assert.equal(answers()[0].body, 'ANSWER-P');
+});

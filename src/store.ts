@@ -91,7 +91,15 @@ export class Store {
     this.db.exec(`CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS message_changes ON messages(updated_seq);
       CREATE TABLE IF NOT EXISTS owner_actions (id TEXT PRIMARY KEY, message_id TEXT NOT NULL, action TEXT NOT NULL,
-        created INTEGER NOT NULL, new_message_id TEXT, previous_state TEXT NOT NULL, confirm_duplicate INTEGER NOT NULL);`);
+        created INTEGER NOT NULL, new_message_id TEXT, previous_state TEXT NOT NULL, confirm_duplicate INTEGER NOT NULL);
+      -- One stable token per Grok native session (src/grok.ts): a leader keeps an attached MCP server (and its env) across reloads.
+      CREATE TABLE IF NOT EXISTS grok_tokens (native TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE);
+      -- The reads below on a large history: in-flight checks, pair windows, deadlines, unsent notices.
+      CREATE INDEX IF NOT EXISTS attempt_message ON attempts(message_id, outcome);
+      CREATE INDEX IF NOT EXISTS pair ON messages(from_id, to_id, created);
+      CREATE INDEX IF NOT EXISTS due ON messages(expires_at) WHERE state='queued' OR request_state='open';
+      -- Keyed on the constant sent column, so its entries are in rowid order: the unsent notices in the order they were raised.
+      CREATE INDEX IF NOT EXISTS unsent ON notices(sent) WHERE sent=0;`);
     // SQL triggers cover all mutation paths, including recovery and adapter-owned writes.
     const json = (table: string, prefix: string) => (this.db.prepare(`PRAGMA table_info(${table})`).all() as any[])
       .map(c => `'${c.name}',${prefix}.${c.name}`).join(',');
@@ -119,7 +127,7 @@ export class Store {
     this.db.exec(`UPDATE messages SET state='unknown', reason='daemon restarted during submission'
       WHERE id IN (SELECT message_id FROM attempts WHERE outcome='pending');
       UPDATE attempts SET outcome='unknown' WHERE outcome='pending';`);
-    for (const m of this.messages().filter(m => m.state === 'unknown')) this.notice(m, 'submission unknown after restart; not retried');
+    for (const m of this.db.prepare("SELECT * FROM messages WHERE state='unknown' ORDER BY created,rowid").all() as Message[]) this.notice(m, 'submission unknown after restart; not retried');
     });
   }
   transaction<T>(work: () => T): T {
@@ -176,7 +184,69 @@ export class Store {
     if (!m) throw new APIError('UNKNOWN_MESSAGE', 'unknown message');
     return m;
   }
+  /** The whole history, in arrival order (`trace` with no id). Every other read below is its own query. */
   messages(): Message[] { return this.db.prepare('SELECT * FROM messages ORDER BY created,rowid').all() as Message[]; }
+  /** Queued messages in arrival order (created, then rowid): the tick's delivery candidates. */
+  queued(): Message[] { return this.db.prepare("SELECT * FROM messages WHERE state='queued' ORDER BY created,rowid").all() as Message[]; }
+  /** A caller's live inbox: queued for this endpoint at this generation, not expired, with no native submission in flight;
+   * the first `limit` in arrival order, and how many more are waiting. */
+  inboxBatch(endpoint: string, generation: number, now: number, limit: number): { rows: Message[]; remaining: number } {
+    const where = `FROM messages m WHERE m.state='queued' AND m.to_id=? AND m.to_gen=? AND m.expires_at>?
+      AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.message_id=m.id AND a.outcome='pending')`;
+    const rows = this.db.prepare(`SELECT m.* ${where} ORDER BY m.created,m.rowid LIMIT ?`).all(endpoint, generation, now, limit) as Message[];
+    const total = Number(this.db.prepare(`SELECT COUNT(*) AS n ${where}`).get(endpoint, generation, now)!.n);
+    return { rows, remaining: total - rows.length };
+  }
+  /** Messages whose deadline has passed and that expiry may still act on: queued, or a request still open. */
+  dueForExpiry(now: number): Message[] {
+    return this.db.prepare("SELECT * FROM messages WHERE (state='queued' OR request_state='open') AND expires_at<=? ORDER BY created,rowid").all(now) as Message[];
+  }
+  counts(): { queued: number; unknown: number } {
+    const n = (state: string) => Number(this.db.prepare('SELECT COUNT(*) AS n FROM messages WHERE state=?').get(state)!.n);
+    return { queued: n('queued'), unknown: n('unknown') };
+  }
+  /** Messages either way between two endpoints created after `since` (the pair budget's window). */
+  recentPairCount(a: string, b: string, since: number): number {
+    return Number(this.db.prepare(`SELECT (SELECT COUNT(*) FROM messages WHERE from_id=? AND to_id=? AND created>?)
+      + (SELECT COUNT(*) FROM messages WHERE from_id=? AND to_id=? AND created>?) AS n`).get(a, b, since, b, a, since)!.n);
+  }
+  /** Whether `from` sent `to` a message created in [since, until); an infinite `until` has no upper bound. */
+  sentBetween(from: string, to: string, since: number, until: number): boolean {
+    if (!Number.isFinite(until)) return !!this.db.prepare('SELECT 1 FROM messages WHERE from_id=? AND to_id=? AND created>=? LIMIT 1').get(from, to, since);
+    return !!this.db.prepare('SELECT 1 FROM messages WHERE from_id=? AND to_id=? AND created>=? AND created<? LIMIT 1').get(from, to, since, until);
+  }
+  /** Whether a native submission of this message is in flight (a pending attempt). */
+  inFlight(id: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM attempts WHERE message_id=? AND outcome='pending'").get(id);
+  }
+  /** Messages to an endpoint that a kill may still act on: queued, or a request still open; arrival order. */
+  forTarget(endpoint: string): Message[] {
+    return this.db.prepare("SELECT * FROM messages WHERE (state='queued' OR request_state='open') AND to_id=? ORDER BY created,rowid").all(endpoint) as Message[];
+  }
+  queuedCount(endpoint: string): number {
+    return Number(this.db.prepare("SELECT COUNT(*) AS n FROM messages WHERE state='queued' AND to_id=?").get(endpoint)!.n);
+  }
+  unsentNotices(): { id: string; message_id: string; reason: string; sent: number }[] {
+    return this.db.prepare('SELECT * FROM notices WHERE sent=0 ORDER BY rowid').all() as any[];
+  }
+  noticesFor(id: string): { reason: string; sent: number }[] {
+    return this.db.prepare('SELECT reason,sent FROM notices WHERE message_id=?').all(id) as any[];
+  }
+  /** One message with its attempts, notices and the owner actions on either side of a resend. */
+  trace(id: string) {
+    return { message: this.message(id), attempts: this.db.prepare('SELECT * FROM attempts WHERE message_id=?').all(id),
+      notices: this.db.prepare('SELECT * FROM notices WHERE message_id=?').all(id),
+      owner_actions: this.db.prepare('SELECT * FROM owner_actions WHERE message_id=? OR new_message_id=? ORDER BY created,rowid').all(id, id) };
+  }
+  /** The process id of a joined endpoint, once its connection's peer is known. */
+  endpointPid(id: string, pid: number | null) { this.db.prepare('UPDATE endpoints SET pid=? WHERE id=?').run(pid, id); }
+  grokToken(native: string): string | undefined {
+    return (this.db.prepare('SELECT token FROM grok_tokens WHERE native=?').get(native) as { token: string } | undefined)?.token;
+  }
+  grokNative(token: string): string | undefined {
+    return (this.db.prepare('SELECT native FROM grok_tokens WHERE token=?').get(token) as { native: string } | undefined)?.native;
+  }
+  saveGrokToken(native: string, token: string) { this.db.prepare('INSERT INTO grok_tokens VALUES (?,?)').run(native, token); }
   insert(m: Message) {
     this.db.prepare(`INSERT INTO messages(id,conversation_id,in_reply_to,kind,from_id,from_gen,to_id,to_gen,body,hop,created,expires_at,state,reason,turn_id,request_state,resent_from)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(

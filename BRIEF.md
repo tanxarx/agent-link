@@ -30,7 +30,7 @@ hand-written persistence (Grok's token table, the Codex endpoint pid write) beco
 - Any change to when or how state is written; closing the handle (both build 5).
 
 ## Open assumptions
-- Q1–Q10 sent to agent-link-61 with defaults (2026-12-09); see Working notes.
+- Q1–Q10 approved by agent-link-61 (2026-12-09). Details: `sentBetween` with an infinite `until`; unsent notices in rowid order; `ownerResolve` uses `inFlight`; the inbox batch is ordered `created, rowid` with the limit applied after the full filter; a Grok case where the reason text differs but an attempt is pending.
 
 ## Decisions
 <!-- append-only: one line per change to Goal, Success examples, Constraints or Exclusions:
@@ -43,3 +43,5 @@ hand-written persistence (Grok's token table, the Codex endpoint pid write) beco
   - Grok tokens: `grokToken`, `grokNative`, `saveGrokToken`. Codex pid: `endpointPid`.
   - Indexes: `attempts(message_id, outcome)`, `messages(from_id, to_id, created)`, partial `due(expires_at)` where queued or open request, partial `unsent` on notices.
   - Writes stay for build 5: the inbox attempt insert, the `owner_actions` insert, notice `sent=1`.
+- The `unsent` partial index is keyed on `sent` (a constant in it), so its entries are in rowid order and `ORDER BY rowid` uses it without a sort. Keyed on `message_id`, the planner chose a full table scan.
+
