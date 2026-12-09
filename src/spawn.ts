@@ -100,7 +100,9 @@ async function spawnCodex(argv: string[]) {
       reason: `could not read the process table to identify the spawning session (${String((error as Error).message ?? error).split('\n')[0]}); nothing was reserved, try again` });
     return 1;
   }
-  if (!readStart(process.pid)) {
+  // Only a cold start needs this here: a daemon that already answers reads the lease itself (and replays a request id).
+  const running = await owner('status').then(() => true, () => false);
+  if (!running && !readStart(process.pid)) {
     print({ state: 'spawner_unknown', name: o.name, code: 'SPAWNER_UNKNOWN',
       reason: `could not read the start time of the spawning process (pid ${process.pid}; ps failed); nothing was reserved, try again` });
     return 1;

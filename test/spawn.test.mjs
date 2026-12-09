@@ -597,6 +597,13 @@ test('lease: a reservation whose spawner start cannot be read is refused and res
   assert.equal(coldRun.code, 1, coldRun.stdout + coldRun.stderr);
   assert.equal(coldRun.json?.state, 'spawner_unknown', coldRun.stdout + coldRun.stderr); assert.equal(coldRun.json.code, 'SPAWNER_UNKNOWN');
   assert.deepEqual(await readdir(cold), [], 'no daemon was started for it');
+  // With a daemon running, a caller whose PATH has a failing `ps` is not refused by the CLI: the daemon decides, and a
+  // replayed request id gets its existing worker.
+  h.daemon.workers.identity = systemProbe;
+  const first = await h.cli(['spawn', 'codex', '--name', 'lease-replay', '--cwd', h.work, '--request-id', 'rq-replay', '--json']);
+  assert.equal(first.json?.state, 'ready', first.stdout + first.stderr);
+  const replay = await h.cli(['spawn', 'codex', '--name', 'lease-replay', '--cwd', h.work, '--request-id', 'rq-replay', '--json'], { PATH: `${fakeBin}:${h.env.PATH}` });
+  assert.equal(replay.code, 0, replay.stdout + replay.stderr); assert.equal(replay.json.state, 'ready'); assert.equal(replay.json.endpoint_id, first.json.endpoint_id);
   h.daemon.workers.identity = systemProbe;
   const w = await reserveLease(h, 'lease-refused', spawner.pid);
   assert.equal(w.state, 'spawning');

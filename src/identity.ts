@@ -82,13 +82,22 @@ export function judge(pid: number, read: string, expected: string | null | undef
   if (then !== undefined) return now === then ? 'same' : 'different';
   return legacyMatch(read, expected, probe.legacyStart?.(pid)) ? 'same' : 'unknown';
 }
-/** A previous-release start matches only if `ps` in the caller's locale prints exactly it now, and it carries the same
- * time of day and year as the C-layout read (every locale's lstart does): equal text alone is not a start. */
+/** A previous-release start (written under some locale, e.g. de_DE "Mi.  9 Dez. 11:21:17 2026", ko_KR "2026년 12월  9일
+ * 수요일 11시 21분 17초") matches only if `ps` in the caller's locale prints exactly it now, and its numbers carry the same
+ * moment as the C-layout read: the year, the hour, minute and second in that order, and the day of the month. Equal
+ * text alone is not a start. */
 export function legacyMatch(read: string, expected: unknown, legacy: string | undefined) {
   const m = START.exec(read);
   if (!m || typeof expected !== 'string' || !expected || legacy !== expected) return false;
-  const [, , , , hours, minutes, seconds, year] = m;
-  return new RegExp(`(^|\\D)${hours}:${minutes}:${seconds}(\\D|$)`).test(expected) && new RegExp(`(^|\\D)${year}(\\D|$)`).test(expected);
+  const [, , , day, hours, minutes, seconds, year] = m;
+  const numbers = (expected.match(/\d+/g) ?? []).map(Number);
+  const clock = numbers.findIndex((n, i) => n === Number(hours) && numbers[i + 1] === Number(minutes) && numbers[i + 2] === Number(seconds));
+  if (clock < 0) return false;
+  const rest = numbers.filter((_, i) => i < clock || i > clock + 2);
+  const at = rest.indexOf(Number(year));
+  if (at < 0) return false;
+  rest.splice(at, 1);
+  return rest.includes(Number(day));
 }
 
 /** Observe each expected identity with one `ps` run. A live pid alone never proves it is the recorded process:

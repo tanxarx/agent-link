@@ -1,7 +1,7 @@
 import { lstat, readFile, writeFile, unlink, rename } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { observe, readStart, systemProbe, type Probe } from './identity.js';
+import { observe, readStart, systemProbe, validStart, type Probe } from './identity.js';
 import { removeOwnedSocket } from './ipc.js';
 
 /** Recovery only removes exact recorded socket inodes owned by a daemon proven gone: its pid is free (ESRCH) or now
@@ -21,10 +21,13 @@ export async function acquireLock(dir: string, probe: Probe = systemProbe) {
     const seen = observe({ pid: record.pid, start: record.start }, probe);
     if (seen === 'same') throw new Error('agent-linkd is already running');
     if (seen === 'unknown') {
-      // Only a record with no start at all cannot be settled by retrying; a start that could not be read now can.
-      if (typeof record.start !== 'string' || !record.start)
-        throw new Error(`the daemon record ${path} has no start time and its pid ${record.pid} is still running, so agent-linkd cannot tell whether that process is a daemon; check pid ${record.pid}, and remove ${path} if it is not agent-linkd`);
-      throw new Error(`agent-linkd could not confirm whether the recorded daemon (pid ${record.pid}) is still running (ps failed or gave no usable start time); its lock and sockets were left alone, try again`);
+      // Retrying helps only when a read failed: this pid's start now, or (for a previous-release record in another
+      // layout) the read in the caller's locale. A record with no start, or one the reads cannot match, needs the owner.
+      const current = readStart(record.pid, probe);
+      const recordedStart = typeof record.start === 'string' && record.start ? record.start : undefined;
+      if (recordedStart && (current === undefined || (!validStart(recordedStart) && probe.legacyStart?.(record.pid) === undefined)))
+        throw new Error(`agent-linkd could not confirm whether the recorded daemon (pid ${record.pid}) is still running (ps failed or gave no usable start time); its lock and sockets were left alone, try again`);
+      throw new Error(`the daemon record ${path} ${recordedStart ? `has a start time ("${recordedStart}") that cannot be compared with` : 'has no start time to compare with'} its pid ${record.pid}, which is still running, so agent-linkd cannot tell whether that process is a daemon; check pid ${record.pid}, and remove ${path} if it is not agent-linkd`);
     }
     for (const entry of record.sockets ?? []) {
       if (dirname(entry.path) !== dir || !Number.isSafeInteger(entry.inode)) throw new Error('invalid recorded socket');
