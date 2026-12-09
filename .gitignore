@@ -13,5 +13,5 @@ dist/
 .build/schema-cmp/
 
 # Local only: build-lane evidence and Claude Code settings (absolute paths to this Mac)
-.build/
+.build/*
 .claude/
