@@ -8,13 +8,13 @@ import { resolve, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import { call } from '../dist/ipc.js';
+import { prepareAdmission } from './live-admit.mjs';
 const root = process.cwd();
 const state = resolve('.build/live', `steer-${Date.now()}`); mkdirSync(state, { recursive: true, mode: 0o700 });
 const backend = join(state, 'up.sock'), tools = join(state, 'tools.sock'), proxy = join(state, 'codex.sock');
 const tag = `STEER_${Date.now()}`;
 writeFileSync(join(state, 'config.json'), JSON.stringify({ codex: { backend, steer: true }, peers: false, grok: false }));
-if (process.env.AGENT_LINK_QUALIFY) writeFileSync(join(state, 'codex-admitted.json'),
-  JSON.stringify({ versions: [{ version: process.env.AGENT_LINK_QUALIFY, admitted_at: new Date().toISOString(), evidence: 'qualifying' }] }));
+prepareAdmission(state); // the qualifying release, else the live install's admissions (scripts/live-admit.mjs)
 const env = { ...process.env, AGENT_LINK_STATE: state };
 const fd = openSync(join(state, 'runtime.log'), 'a');
 const server = spawn('codex', ['app-server', '--listen', `unix://${backend}`,

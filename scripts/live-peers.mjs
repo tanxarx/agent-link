@@ -7,6 +7,7 @@ import { homedir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import { call } from '../dist/ipc.js';
+import { prepareAdmission } from './live-admit.mjs';
 const matrix = process.argv.includes('--matrix');
 const root = process.cwd(), state = resolve('.build/live', `${matrix ? 'mx' : 'pe'}-${Date.now()}`);
 mkdirSync(state, { recursive: true, mode: 0o700 });
@@ -14,6 +15,7 @@ const backend = join(state, 'up.sock'), tools = join(state, 'tools.sock'), proxy
 const tag = `PEER_${Date.now()}`, piName = `link-pi-${Date.now()}`, clName = `link-cl-${Date.now()}`;
 const leader = join(state, 'g.sock');
 writeFileSync(join(state, 'config.json'), JSON.stringify({ codex: { backend }, grok: matrix ? { leaderSockets: [leader] } : false }));
+prepareAdmission(state); // the qualifying release, else the live install's admissions (scripts/live-admit.mjs)
 const env = { ...process.env, AGENT_LINK_STATE: state }; const fd = openSync(join(state, 'runtime.log'), 'a');
 const server = spawn('codex', ['app-server', '--listen', `unix://${backend}`,
   '-c', `mcp_servers.agent-link.command=${JSON.stringify(process.execPath)}`,
