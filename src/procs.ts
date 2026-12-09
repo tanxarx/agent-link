@@ -2,7 +2,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { accessSync, constants, statSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { observeAll, psEnv, systemProbe, validStart, type Probe } from './identity.js';
+import { judge, observeAll, psEnv, systemProbe, validStart, type Identity, type Probe } from './identity.js';
 
 /** Process and tmux helpers shared by the spawn CLI and the daemon (whose launchd PATH is minimal: absolute paths only). */
 export type Run = { code: number; stdout: string; stderr: string };
@@ -70,15 +70,28 @@ export type Stopped = { stopped: number[]; alive: number[]; unknown: number[] };
 /** SIGTERM each root's whole tree (children first), then SIGKILL what is left. Each pid's identity (pid + start) is captured
  * with the tree and checked again right before TERM and before KILL: a pid that now belongs to another process is never
  * signalled and counts as stopped (the captured process is gone); a pid whose identity cannot be read is not signalled and
- * is reported as `unknown`, never as stopped. If the tree itself cannot be read, every live root is `unknown`. */
-export async function stopTrees(roots: number[], probe: Probe = systemProbe, read: typeof snapshot = snapshot): Promise<Stopped> {
-  const live = [...new Set(roots)].filter(root => Number.isSafeInteger(root) && root > 0 && probe.presence(root) !== 'absent');
+ * is reported as `unknown`, never as stopped. If the tree itself cannot be read, every live root is `unknown`. A root in
+ * `recorded` must still be that process at the snapshot, or neither it nor the tree now at its pid is signalled. */
+export async function stopTrees(roots: number[], probe: Probe = systemProbe, options: { recorded?: Identity[]; read?: typeof snapshot } = {}): Promise<Stopped> {
+  const read = options.read ?? snapshot;
+  // A root with a recorded identity is judged against it, never against whatever the snapshot finds at its pid.
+  const recorded = new Map((options.recorded ?? []).map(r => [r.pid, r.start] as const));
+  const live = [...new Set(roots)]
+    .filter(root => Number.isSafeInteger(root) && root > 0 && probe.presence(root) !== 'absent');
   let table: ReturnType<typeof snapshot>;
   try { table = read(); } catch { return { stopped: [], alive: [], unknown: live }; }
-  const all: number[] = [];
-  for (const root of live) for (const pid of [...descendants(root, table.parents).reverse(), root]) if (!all.includes(pid)) all.push(pid);
-  const captured = all.map(pid => ({ pid, start: validStart(table.starts.get(pid)) ? table.starts.get(pid)! : null }));
   const stopped = new Set<number>(); const unknown = new Set<number>();
+  const all: number[] = [];
+  for (const root of live) {
+    if (recorded.has(root)) {
+      const start = table.starts.get(root);
+      const seen = start === undefined ? (probe.presence(root) === 'absent' ? 'absent' : 'unknown') : judge(root, start, recorded.get(root), probe);
+      if (seen === 'unknown') { unknown.add(root); continue; }
+      if (seen !== 'same') { stopped.add(root); continue; } // the recorded process is gone; its pid's new tree is not ours
+    }
+    for (const pid of [...descendants(root, table.parents).reverse(), root]) if (!all.includes(pid)) all.push(pid);
+  }
+  const captured = all.map(pid => ({ pid, start: validStart(table.starts.get(pid)) ? table.starts.get(pid)! : null }));
   /** Signal only the pids still proven to be the captured process; settle the rest. */
   const signal = (targets: typeof captured, s: NodeJS.Signals) => {
     const seen = observeAll(targets, probe); const sent: typeof captured = [];
@@ -104,7 +117,7 @@ export async function stopTrees(roots: number[], probe: Probe = systemProbe, rea
     const pid = rest[i].pid;
     if (seen === 'same') alive.push(pid); else if (seen === 'unknown') unknown.add(pid); else stopped.add(pid);
   });
-  const order = (set: Set<number>) => all.filter(pid => set.has(pid));
+  const order = (set: Set<number>) => [...all, ...live].filter((pid, i, list) => set.has(pid) && list.indexOf(pid) === i);
   return { stopped: order(stopped), alive, unknown: order(unknown) };
 }
 /** tmux by an absolute binary and, when known, the exact server socket the worker was created on. */

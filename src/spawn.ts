@@ -92,10 +92,18 @@ async function spawnCodex(argv: string[]) {
   const cwd = worktree ?? base;
   const proxy = await ensureDaemon();
   const status = await owner('status');
+  // The spawning session is found by process ancestry; without the process table there is no lineage to send.
+  let lineage: number[] | undefined;
+  try { lineage = o.orchestrator ? undefined : ancestors(); }
+  catch (error) {
+    print({ state: 'spawner_unknown', name: o.name, code: 'SPAWNER_UNKNOWN',
+      reason: `could not read the process table to identify the spawning session (${String((error as Error).message ?? error).split('\n')[0]}); nothing was reserved, try again` });
+    return 1;
+  }
   let reserved;
   try {
     reserved = await owner('worker.reserve', { name: o.name, request_id: o['request-id'], cwd, worktree, scope: o.scope,
-      orchestrator: o.orchestrator, ancestors: o.orchestrator ? undefined : ancestors(), hang_minutes: hang, codex_bin: codex,
+      orchestrator: o.orchestrator, ancestors: lineage, hang_minutes: hang, codex_bin: codex,
       tmux_bin: tmuxBin, spawner_pid: process.pid });
   } catch (error) {
     // Refused before anything was launched: nothing to clean up.

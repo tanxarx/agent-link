@@ -4,13 +4,12 @@
 // daemon that may still run, and KILL sent to a pid that no longer is the process TERM was meant for.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { createServer } from 'node:net';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, lstatSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, lstatSync, existsSync, chmodSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { observe, observeAll, readStart, systemProbe } from '../dist/identity.js';
+import { observe, observeAll, readStart, systemProbe, validStart } from '../dist/identity.js';
 import { acquireLock } from '../dist/lock.js';
 import { stopTrees, snapshot } from '../dist/procs.js';
 
@@ -23,8 +22,8 @@ const probe = (starts = {}, presence = {}) => ({
 });
 const failingPs = { presence: systemProbe.presence, starts: () => new Map() };
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
-// A short base: Unix socket paths are limited to 104 bytes.
-const runtime = prefix => mkdtempSync(join(tmpdir(), `al-${prefix}`));
+// Inside the checkout, with a short name: Unix socket paths are limited to 104 bytes.
+const runtime = prefix => { mkdirSync('.build/runtime', { recursive: true, mode: 0o700 }); return mkdtempSync(resolve(`.build/runtime/${prefix}`)); };
 
 test('identity: same, different, absent and unknown from positive evidence only', () => {
   assert.equal(observe({ pid: 10, start: A }, probe({ 10: A })), 'same');
@@ -76,6 +75,40 @@ test('identity: start times read the same under any locale of the caller (en_GB,
   process.env.LC_ALL = 'en_GB.UTF-8';
   const child = spawn('sleep', ['30'], { stdio: 'ignore' });
   assert.deepEqual(await stopTrees([child.pid]), { stopped: [child.pid], alive: [], unknown: [] });
+});
+
+test('identity: only a real moment in the C layout is a start; anything else is no evidence', () => {
+  assert.equal(validStart(A), true); assert.equal(validStart('Tue Feb 29 00:00:00 2028'), true);
+  for (const bad of ['Wed Dec 99 88:77:66 2026', 'Thu Dec  9 05:05:42 2026', 'Wed Feb 30 05:05:42 2026', 'Wed Dec  9 24:00:00 2026',
+    'Wed Dec  9 05:60:42 2026', 'Wed  9 Dec 05:05:42 2026', '', null, undefined])
+    assert.equal(validStart(bad), false, String(bad));
+  assert.equal(observe({ pid: 10, start: A }, probe({ 10: 'Wed Dec 99 88:77:66 2026' })), 'unknown', 'an impossible read is not proof of reuse');
+  assert.equal(readStart(10, probe({ 10: 'Wed Dec 99 88:77:66 2026' })), undefined);
+});
+
+test('identity: a ps that fails after printing a row gives no start (no partial output is evidence)', async t => {
+  const bin = runtime('ps-'); t.after(() => rmSync(bin, { recursive: true, force: true }));
+  writeFileSync(join(bin, 'ps'), `#!/bin/sh\necho "${process.pid} Tue Dec  8 01:02:03 2026"\nexit 2\n`); chmodSync(join(bin, 'ps'), 0o755);
+  const real = readStart(process.pid); const prior = process.env.PATH;
+  t.after(() => { process.env.PATH = prior; });
+  process.env.PATH = `${bin}:${prior}`;
+  assert.equal(readStart(process.pid), undefined);
+  assert.equal(observe({ pid: process.pid, start: real }), 'unknown', 'not different');
+});
+
+test('identity: a start on record in another locale layout (previous release) still matches as before; a mismatch is unknown', async t => {
+  const prior = process.env.LC_ALL;
+  t.after(() => { if (prior === undefined) delete process.env.LC_ALL; else process.env.LC_ALL = prior; });
+  process.env.LC_ALL = 'de_DE.UTF-8';
+  const legacy = execFileSync('ps', ['-o', 'lstart=', '-p', String(process.pid)], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }).trim();
+  assert.match(legacy, /Dez|Jan|Feb|Mär|Apr|Mai|Jun|Jul|Aug|Sep|Okt|Nov/, `a de_DE start: ${legacy}`); assert.equal(validStart(legacy), false);
+  assert.equal(observe({ pid: process.pid, start: legacy }), 'same');
+  assert.equal(observe({ pid: process.pid, start: legacy.replace(/\d{4}$/, '1999') }), 'unknown', 'cannot tell reuse from layout');
+  // stopTrees takes a legacy record too.
+  const child = spawn('sleep', ['30'], { stdio: 'ignore' });
+  const childLegacy = execFileSync('ps', ['-o', 'lstart=', '-p', String(child.pid)], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }).trim();
+  assert.deepEqual(await stopTrees([child.pid], systemProbe, { recorded: [{ pid: child.pid, start: childLegacy }] }), { stopped: [child.pid], alive: [], unknown: [] });
+  assert.equal(alive(child.pid), false);
 });
 
 /** A state directory holding a recorded daemon (pid, start) with one live recorded socket. */
@@ -160,9 +193,20 @@ test('stopTrees: identity rechecked before TERM and KILL; a reused pid is stoppe
   pid = await stubborn(t);
   assert.deepEqual(await stopTrees([pid], changing(pid, 1, 'unreadable')), { stopped: [], alive: [], unknown: [pid] });
   assert.equal(alive(pid), true);
+  // A root with a recorded identity that the snapshot shows as another process: neither it nor its tree is signalled.
+  pid = await stubborn(t);
+  const now = readStart(pid);
+  r = await stopTrees([pid], systemProbe, { recorded: [{ pid, start: now === B ? A : B }] });
+  assert.deepEqual(r, { stopped: [pid], alive: [], unknown: [] }, 'the recorded process is gone');
+  assert.equal(alive(pid), true, 'the process now at that pid was not signalled');
+  const quiet = spawn('sleep', ['30'], { stdio: 'ignore' });
+  r = await stopTrees([quiet.pid], systemProbe, { recorded: [{ pid: quiet.pid, start: readStart(quiet.pid) }] });
+  assert.deepEqual(r, { stopped: [quiet.pid], alive: [], unknown: [] }); assert.equal(alive(quiet.pid), false);
+  r = await stopTrees([pid], systemProbe, { recorded: [{ pid, start: null }] });
+  assert.deepEqual(r, { stopped: [], alive: [], unknown: [pid] }, 'a recorded root with no start is unknown'); assert.equal(alive(pid), true);
   // The tree itself cannot be read: every live root is unknown, a gone one is not listed, nothing is signalled.
   const gone = spawn('sleep', ['30'], { stdio: 'ignore' }); gone.kill('SIGKILL'); await new Promise(r => gone.once('exit', r));
-  r = await stopTrees([pid, gone.pid], systemProbe, () => { throw new Error('ps failed'); });
+  r = await stopTrees([pid, gone.pid], systemProbe, { read: () => { throw new Error('ps failed'); } });
   assert.deepEqual(r, { stopped: [], alive: [], unknown: [pid] });
   assert.equal(alive(pid), true);
 });

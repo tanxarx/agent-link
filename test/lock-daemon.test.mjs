@@ -4,20 +4,20 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, lstatSync, chmodSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const node = process.execPath;
-// A short base: Unix socket paths are limited to 104 bytes.
-const runtime = prefix => mkdtempSync(join(tmpdir(), `al-${prefix}`));
+// Inside the checkout, with a short name: Unix socket paths are limited to 104 bytes.
+const runtime = prefix => { mkdirSync('.build/runtime', { recursive: true, mode: 0o700 }); return mkdtempSync(resolve(`.build/runtime/${prefix}`)); };
 
 test('lock: with ps failing, a second daemon start exits with a retryable error and the first keeps its lock and sockets', async t => {
   const state = runtime('id-');
   writeFileSync(join(state, 'config.json'), JSON.stringify({ codex: false, peers: false, grok: false }));
   const bin = join(state, 'bin'); mkdirSync(bin);
   writeFileSync(join(bin, 'ps'), '#!/bin/sh\necho "ps: simulated failure" >&2\nexit 1\n'); chmodSync(join(bin, 'ps'), 0o755);
-  const env = { ...process.env, AGENT_LINK_STATE: state };
+  // Both paths pinned: an inherited AGENT_LINK_SOCKET must never point this test at another daemon.
+  const env = { ...process.env, AGENT_LINK_STATE: state, AGENT_LINK_SOCKET: join(state, 'tools.sock') };
   const first = spawn(node, ['dist/daemon.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   first.stdout.resume(); let firstErr = ''; first.stderr.on('data', d => { firstErr += d; });
   t.after(async () => { if (first.exitCode === null && first.signalCode === null) { first.kill('SIGTERM'); await new Promise(r => first.once('exit', r)); } rmSync(state, { recursive: true, force: true }); });

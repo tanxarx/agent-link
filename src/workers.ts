@@ -215,7 +215,7 @@ export class Workers {
       if (w.pid) {
         // Never signal a reused pid: the TUI must still be the process that joined.
         const seen = observe({ pid: w.pid, start: w.pid_start }, this.identity);
-        const tree = seen === 'same' ? await this.procs.stopTrees([w.pid], this.identity) : undefined;
+        const tree = seen === 'same' ? await this.procs.stopTrees([w.pid], this.identity, { recorded: [{ pid: w.pid, start: w.pid_start }] }) : undefined;
         report.tui = tree ? { pid: w.pid, ...tree, unknown: tree.unknown ?? [] }
           : seen === 'unknown' ? { pid: w.pid, stopped: [], alive: [], unknown: [w.pid], note: 'identity unreadable; left alone' }
           : { pid: w.pid, stopped: [], alive: [], unknown: [], note: 'not running' };

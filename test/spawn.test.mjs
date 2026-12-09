@@ -577,6 +577,14 @@ test('lease: a reservation whose spawner start cannot be read is refused and res
   assert.match(r.json.reason, /start time of the spawning process/);
   assert.equal((await h.owner('workers', { name: 'lease-cli' })).length, 0); assert.ok(!sessions(h).includes('al-lease-cli'));
   assert.equal((await codexProcesses(h)).length, 0, 'nothing launched');
+  // The CLI's own process-table read (its ancestry) failing: the same named refusal, before anything is reserved.
+  h.daemon.workers.identity = systemProbe;
+  const blind = await new Promise(done => execFile('/bin/sh', ['-c', 'ulimit -u 1; exec "$0" "$@"', process.execPath, 'dist/cli.js', 'spawn', 'codex', '--name', 'lease-nops', '--cwd', h.work, '--json'],
+    { env: h.env, timeout: 60_000 }, (error, stdout, stderr) => done({ code: error ? error.code ?? 1 : 0, stdout, stderr })));
+  assert.equal(blind.code, 1, blind.stdout + blind.stderr);
+  const printed = JSON.parse(blind.stdout);
+  assert.equal(printed.state, 'spawner_unknown'); assert.equal(printed.code, 'SPAWNER_UNKNOWN'); assert.match(printed.reason, /process table/);
+  assert.equal((await h.owner('workers', { name: 'lease-nops' })).length, 0, 'nothing reserved');
   h.daemon.workers.identity = systemProbe;
   const w = await reserveLease(h, 'lease-refused', spawner.pid);
   assert.equal(w.state, 'spawning');

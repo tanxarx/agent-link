@@ -2,7 +2,7 @@
 **Build**: b-20261209-process-identity-for-des-d445
 **Format**: 1
 **Started**: 2026-12-09 · **Owner's words**: "this is the agent @agent-link-ca who will do the task" … "it will do the full code and build, give it the full task, and guide it till completion." (relayed by agent-link-61: implement build 1 of docs/plan-2026-12-09-hardening.md)
-**Intent revision**: 3
+**Intent revision**: 4
 **Source**: docs/plan-2026-12-09-hardening.md (Build 1)
 
 ## Goal
@@ -32,11 +32,11 @@ lease reaper, `worker.reserve` and `stopTrees` act only on positive evidence and
 
 ## Exclusions
 - Moving the lsof socket-pair parsers together; the peers registry identity; a general cross-platform process module.
-- `worker.bind`'s pid_start capture (build 3).
+- The `worker.bind` redesign (build 3). Its `pid_start` capture alone moves to the C-layout read in this build (D3).
 
 ## Open assumptions
 - EPERM from the presence check means "not absent"; the start is still read with `ps` (ps reads other users' processes), so EPERM + matching/different start gives same/different, and a failed read gives unknown.
-- The start read keeps using `ps` from PATH (as `processStart` does today; launchd's PATH has /bin); the tree snapshot keeps `/bin/ps`. Both run with TZ=UTC and LC_ALL=C. A record written under another locale fails the start check and takes the safe "no usable start time" / unknown path.
+- The start read keeps using `ps` from PATH (as `processStart` does today; launchd's PATH has /bin); the tree snapshot keeps `/bin/ps`. Both run with TZ=UTC and LC_ALL=C. A start on record in another layout (the previous release under a non-C locale) is still compared as that release did — `ps` in the caller's locale, TZ=UTC — so a match is *same*; a mismatch is *unknown* (reuse cannot be told from layout) until the pid is absent (review F5).
 - `worker.bind`'s pid_start capture moves from `processStart` (caller locale) to the same C-layout read, a one-call change; otherwise kill's TUI check would be unknown under a non-C locale (`ex7-bind-before-fix`). The bind redesign stays in build 3. `src/peers.ts` `processStart` is untouched.
 - A *different* identity before TERM or KILL is not signalled and counts as stopped (#6); only *unknown* is reported unconfirmed.
 - Behaviour change (agreed with agent-link-61): when the `ps` tree snapshot fails, `stopTrees` reports every live root as *unknown* instead of throwing. Start times are captured in the same `ps` snapshot as the pid/ppid table.
@@ -50,10 +50,12 @@ lease reaper, `worker.reserve` and `stopTrees` act only on positive evidence and
      "D<n> (<date>, rev <N>): <owner | builder> — <what changed and why>" -->
 - D1 (2026-12-09, rev 2): agent-link-61 (plan author, for the owner) — example 3 superseded by #6: a reused pid counts as stopped, only an unreadable identity is unconfirmed (plan corrected to match).
 - D2 (2026-12-09, rev 3): builder — added #7 (locale) and #8 (spawner_unknown CLI state) from agent-link-61's review of 2abfaaa.
+- D3 (2026-12-09, rev 4): builder — Exclusions amended: `worker.bind`'s `pid_start` capture moves to the C-layout read here (review F6); without it kill's TUI check is unknown under a non-C locale (`ex7-bind-before-fix`). The bind redesign stays in build 3.
 
 ## Working notes
 - Worktree `.build/lanes/hardening`, branch `hardening/1-process-identity` from main `1876450`. The owner's untracked
   `docs/suggestions/claude-subagent-codex.md` is in the main checkout only; not here.
 - Q1–Q8 answered by agent-link-61: defaults stand except Q3 (different → stopped) and Q5 (no-start message). Also: stopLocally's printed clean-up carries unknown pids; docs/spawn.md lists the new kill report fields.
 - Baseline on the untouched tree: `baseline` check, 100/100 pass.
+- Review BLOCK (codex, 8 findings) fixes: F1 any `ps` failure gives no starts; F2 a start must be a real moment (date exists, weekday matches); F3 kill passes the TUI's recorded identity to `stopTrees` (`options.recorded`), so a replacement at its pid is never signalled; F4 the spawn CLI's own ancestry read failing prints `spawner_unknown` (tested under `ulimit -u 1`); F5 legacy-layout starts matched as before; F6 D3; F7 new tests keep state under `.build/runtime`; F8 the daemon test pins `AGENT_LINK_SOCKET`.
 - Plan: `src/identity.ts` (observe/observeAll/readStart over an injectable probe) → lock → reserve + lease reaper → stopTrees + kill report → tests.
