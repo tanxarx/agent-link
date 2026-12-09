@@ -54,10 +54,10 @@ export const PRODUCTION_RULES: Rules = {
   // src/codex.ts reads only ThreadItem agentMessage (item/completed final answer) and sends only UserInput text
   // (turn/start, turn/steer). Other variants may change; none may vanish.
   unions: { ThreadItem: 'agentMessage', UserInput: 'text' },
-  // src/workers.ts (kill): thread/read, only result.thread. Additional optional siblings are harmless.
+  // src/codex.ts (`probe`, and `stop` for a worker kill): thread/read, only result.thread. Additional optional siblings are harmless.
   readResponse: 'ThreadReadResponse',
   since: [
-    // src/workers.ts (kill, waiting-on-human): used where the release has them (0.164+); calls degrade to errors before that.
+    // src/codex.ts (`stop` for a worker kill; the waiting-on-human status): used where the release has them (0.164+); calls degrade to errors before that.
     { definitions: ['ThreadBackgroundTerminal', 'ThreadBackgroundTerminalsListParams', 'ThreadBackgroundTerminalsListResponse',
       'ThreadBackgroundTerminalsTerminateParams', 'ServerRequestResolvedNotification'],
       client: ['thread/backgroundTerminals/list', 'thread/backgroundTerminals/terminate'], notifications: ['serverRequest/resolved'] },
@@ -70,7 +70,7 @@ export const PRODUCTION_RULES: Rules = {
   ],
   // src/codex.ts: the proxy's initialize handshake.
   exact: ['InitializeParams', 'InitializeResponse'],
-  // src/codex.ts and src/workers.ts.
+  // src/codex.ts (the proxy, `probe` and `stop`).
   client: ['initialize', 'thread/start', 'thread/resume', 'thread/fork', 'thread/read', 'thread/unsubscribe', 'turn/start', 'turn/steer', 'turn/interrupt'],
   notifications: ['turn/started', 'turn/completed', 'thread/status/changed', 'item/completed'],
   // src/install.ts: the launcher.

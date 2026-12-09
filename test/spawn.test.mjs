@@ -29,7 +29,7 @@ function appServer() {
   const server = createServer(); const wss = new WebSocketServer({ server });
   const calls = [], threads = new Map(), sockets = new Map(); let serial = 0;
   // Test knobs: delays for thread/read and turn/interrupt, and what a kickoff turn does instead of answering READY.
-  const knobs = { readDelay: 0, interruptDelay: 0, kickoff: undefined, readFail: false };
+  const knobs = { readDelay: 0, interruptDelay: 0, kickoff: undefined, readFail: false, interruptRefuse: false, terminalNoPid: false, terminalCommand: undefined };
   const emit = (thread, method, params, id) => sockets.get(thread)?.send(JSON.stringify({ method, params: { threadId: thread, ...params }, ...(id !== undefined ? { id } : {}) }));
   const complete = (thread, turn, status, text) => {
     if (text !== undefined) emit(thread, 'item/completed', { turnId: turn, item: { type: 'agentMessage', text, phase: 'final_answer' } });
@@ -72,12 +72,13 @@ function appServer() {
         });
       }
       if (m.method === 'turn/interrupt') { const t = threads.get(p.threadId); if (t?.active === p.turnId) setImmediate(() => complete(p.threadId, p.turnId, 'interrupted')); }
-      if (m.method === 'thread/backgroundTerminals/list') result = { data: (threads.get(p.threadId)?.terminals ?? []).map(({ child, ...row }) => row) };
+      if (m.method === 'thread/backgroundTerminals/list') result = { data: (threads.get(p.threadId)?.terminals ?? []).map(({ child, ...row }) => ({ ...row, ...(knobs.terminalNoPid ? { osPid: null } : {}), ...(knobs.terminalCommand !== undefined ? { command: knobs.terminalCommand } : {}) })) };
       if (m.method === 'thread/backgroundTerminals/terminate') {
         const t = threads.get(p.threadId); const term = t?.terminals.find(x => x.processId === p.processId);
         term?.child.kill('SIGKILL'); t.terminals = t.terminals.filter(x => x !== term);
       }
       const delay = m.method === 'thread/read' ? knobs.readDelay : m.method === 'turn/interrupt' ? knobs.interruptDelay : 0;
+      if (m.method === 'turn/interrupt' && knobs.interruptRefuse) { ws.send(JSON.stringify({ id: m.id, error: { code: -32600, message: 'interrupt refused (test)' } })); return; }
       if (m.method === 'thread/read' && knobs.readFail) { ws.send(JSON.stringify({ id: m.id, error: { code: -32000, message: 'thread/read failed (test)' } })); return; }
       setTimeout(() => { if (ws.readyState === 1) ws.send(JSON.stringify({ id: m.id, result })); }, delay);
     });
@@ -962,4 +963,100 @@ test('daemon step: a failing drain after delivery started leaves no unhandled re
   Object.assign(r, originals);
   await sleep(100);
   assert.deepEqual(unhandled, []);
+});
+
+// Build 6: the Codex side of a kill lives in the adapter; these hold its behaviour and the report's shape.
+const KILL_KEYS = ['state', 'name', 'via', 'interrupted', 'terminals', 'errors', 'dropped', 'commands_stopped', 'commands_alive', 'commands_unknown',
+  'tui', 'pane', 'endpoint_left', 'unconfirmed', 'worker'];
+const VIEW_KEYS = ['name', 'id', 'state', 'reason', 'endpoint_id', 'thread_id', 'pid', 'pid_start', 'pid_alive', 'activity', 'busy_since',
+  'last_turn_completed_at', 'last_turn', 'kickoff', 'pending_messages', 'waiting_on_human', 'scope', 'cwd', 'worktree', 'branch', 'tmux_session',
+  'tmux_socket', 'tmux_bin', 'pane_id', 'pane_pid', 'pane_start', 'codex_bin', 'orchestrator', 'kickoff_turn_id', 'joined_ms', 'ready_ms', 'hang_minutes', 'created'];
+const holding = async (h, name) => {
+  const sender = h.daemon.store.join({ native: `sender-${name}`, harness: 'claude', name: `sender-${name}`, cwd: h.work, binding: name, seen: Date.now() });
+  const w = (await h.cli(['spawn', 'codex', '--name', name, '--cwd', h.work, '--json'])).json;
+  h.daemon.router.send(sender.id, `hold-${name}`, { to: name, kind: 'request', body: 'HOLD' });
+  const term = await until(() => h.app.threads.get(w.thread_id)?.terminals[0], 'a listed terminal');
+  return { w, term };
+};
+
+test('kill: the TUI connection dropping mid-kill finishes through the backend, as before', async t => {
+  const h = await harness(t);
+  const { w, term } = await holding(h, 'drop');
+  h.app.knobs.interruptDelay = 1500; // the TUI goes away while its interrupt is pending
+  const killing = h.cli(['kill', 'drop', '--json']);
+  await until(() => h.app.calls.some(c => c.method === 'turn/interrupt'), 'interrupt sent');
+  process.kill(w.pid, 'SIGKILL');
+  const k = await killing;
+  assert.equal(k.json.via, 'backend', JSON.stringify(k.json));
+  assert.deepEqual(k.json.terminals.map(x => [x.processId, x.terminated]), [['proc-1', true]]);
+  await until(() => !alive(term.osPid), 'the terminal stopped');
+  assert.deepEqual(Object.keys(k.json), KILL_KEYS);
+});
+
+test('kill: a native refusal on the TUI connection is that step\'s error and is not retried over the backend', async t => {
+  const h = await harness(t);
+  await holding(h, 'refuse');
+  h.app.knobs.interruptRefuse = true;
+  const before = h.app.calls.filter(c => c.method === 'turn/interrupt').length;
+  const k = await h.cli(['kill', 'refuse', '--json']);
+  assert.equal(k.json.via, 'tui'); assert.equal(k.json.interrupted, null);
+  assert.ok(k.json.errors.some(e => e.step === 'interrupt' && /interrupt refused \(test\)/.test(e.error)), JSON.stringify(k.json.errors));
+  assert.equal(h.app.calls.filter(c => c.method === 'turn/interrupt').length - before, 1, 'asked once, never again over the backend');
+  assert.deepEqual(k.json.terminals.map(x => [x.processId, x.terminated]), [['proc-1', true]], 'the terminals are still cleaned up');
+});
+
+test('kill: a background terminal with no OS pid is still terminated', async t => {
+  const h = await harness(t);
+  const { term } = await holding(h, 'nopid');
+  h.app.knobs.terminalNoPid = true;
+  const k = await h.cli(['kill', 'nopid', '--json']);
+  assert.deepEqual(k.json.terminals.map(x => [x.processId, x.osPid, x.terminated]), [['proc-1', null, true]]);
+  assert.ok(!k.json.commands_stopped.includes(term.osPid), 'no OS pid listed, so not a root for the process stop');
+  await until(() => !alive(term.osPid), 'terminated through the app-server');
+});
+
+test('workers: status is a detached snapshot, and the view keeps its keys', async t => {
+  const h = await harness(t);
+  const w = (await h.cli(['spawn', 'codex', '--name', 'snap', '--cwd', h.work, '--json'])).json;
+  const codex = h.daemon.workers.codex;
+  const first = codex.status(w.thread_id);
+  assert.ok(first?.first, 'the kickoff turn is in it');
+  const kickoff = first.first.id;
+  first.completions.push({ id: 'mine' }); first.waiting.push({ request_id: 'x' }); first.first.id = 'changed';
+  const again = codex.status(w.thread_id);
+  assert.equal(again.first.id, kickoff); assert.ok(!again.completions.some(c => c.id === 'mine')); assert.deepEqual(again.waiting, []);
+  // A later turn changes the adapter, not the snapshot taken before it.
+  const sender = h.daemon.store.join({ native: 'sender-snap', harness: 'claude', name: 'sender-snap', cwd: h.work, binding: 'snap', seen: Date.now() });
+  const kept = codex.status(w.thread_id).completions.length;
+  h.daemon.router.send(sender.id, 'later', { to: 'snap', kind: 'notification', body: 'later turn' });
+  await until(() => codex.status(w.thread_id).completions.length > kept, 'a later turn completed');
+  assert.equal(again.completions.length, kept);
+  const [view] = await h.owner('workers', { name: 'snap' });
+  assert.deepEqual(Object.keys(view), VIEW_KEYS);
+});
+
+// Review F1: a malformed terminal row from the app-server ends the terminal step with an error, never the kill.
+test('kill: a terminal row with a malformed command is a terminals error; the kill still finishes', async t => {
+  const h = await harness(t);
+  await holding(h, 'odd');
+  h.app.knobs.terminalCommand = ['sleep', '600'];
+  const k = await h.cli(['kill', 'odd', '--json']);
+  assert.ok(k.json.errors.some(e => e.step === 'terminals' && /replace is not a function/.test(e.error)), JSON.stringify(k.json.errors));
+  assert.equal(k.json.state, 'kill_unconfirmed'); assert.equal((await h.owner('workers', { name: 'odd', all: true }))[0].state, 'killed');
+  assert.deepEqual(Object.keys(k.json), KILL_KEYS);
+});
+
+// Verify F2: a very long stop result (terminals, errors) is copied into the report without a stack overflow.
+test('kill: a stop that reports 200,000 terminals and errors still finishes the kill', async t => {
+  const h = await harness(t);
+  await holding(h, 'wide');
+  const codex = h.daemon.workers.codex, real = codex.stop;
+  t.after(() => { codex.stop = real; });
+  codex.stop = async () => ({ via: 'tui', interrupted: null,
+    terminals: Array.from({ length: 200_000 }, (_, i) => ({ processId: `p${i}`, osPid: null, command: 'x', terminated: true })),
+    errors: Array.from({ length: 200_000 }, (_, i) => ({ step: 'terminals', error: `e${i}` })) });
+  const report = await h.daemon.workers.kill({ name: 'wide', state: 'killed' });
+  codex.stop = real;
+  assert.equal(report.terminals.length, 200_000); assert.equal(report.errors.length, 200_000);
+  assert.equal((await h.owner('workers', { name: 'wide', all: true }))[0].state, 'killed');
 });
