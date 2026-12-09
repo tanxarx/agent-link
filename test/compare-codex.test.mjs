@@ -89,7 +89,7 @@ test('compare-codex: an unchanged goal surface passes; a changed goal status dif
 // Subcommands removed by a release (Codex 0.175.0 dropped `apply` and `cloud`). The new release is a stub binary
 // that serves its saved surface and answers `<word> --help` with an unrecognized-subcommand error for the words in
 // `refuses`, and with the help (a prompt to the TUI) for any other word.
-async function removed(t, { beforeCmds, afterCmds, refuses, killed, stdoutRefuses, slow, split, otherWord, warns, binary = true }) {
+async function removed(t, { beforeCmds, afterCmds, refuses, killed, stdoutRefuses, slow, split, otherWord, warns, bareRefuses, binary = true }) {
   await mkdir('.build/runtime', { recursive: true, mode: 0o700 });
   const dir = await mkdtemp(resolve('.build/runtime/cmp-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -104,6 +104,7 @@ const src = ${JSON.stringify(join(dir, '9.1.0'))}, refuses = ${JSON.stringify(re
 if (a[0] === 'app-server') { cpSync(src, a[a.indexOf('--out') + 1], { recursive: true }); process.exit(0); }
 if (a[0] === '--version') { console.log('codex-cli 9.1.0'); process.exit(0); }
 if (refuses.includes(a[0])) { console.error("error: unrecognized subcommand '" + a[0] + "'"); process.exit(2); }
+if (${JSON.stringify(bareRefuses ?? [])}.includes(a[0])) { console.error("unrecognized subcommand '" + a[0] + "'"); process.exit(2); }
 if (${JSON.stringify(stdoutRefuses ?? [])}.includes(a[0])) { console.log('error: unrecognized subcommand "' + a[0] + '"'); process.exit(2); }
 if (${JSON.stringify(split ?? [])}.includes(a[0])) { console.log("'" + a[0] + "' accepted as a prompt"); process.stderr.write('renderer failed: unrecognized subcommand '); process.exit(2); }
 if (${JSON.stringify(otherWord ?? [])}.includes(a[0])) { console.error("error: unrecognized subcommand '" + a[0] + '"preview' + "'"); process.exit(2); }
@@ -175,4 +176,10 @@ test('compare-codex: a refusal of a different word (mismatched quotes) is not a 
 test('compare-codex: a warning that mentions the word is not a refusal', async t => {
   const r = await removed(t, { beforeCmds: all, afterCmds: ['resume', 'fork', 'exec', 'cloud'], refuses: [], warns: ['apply'] });
   assert.equal(r.code, 1, r.out); assert.match(r.out, /FAIL documented subcommand apply removed but 9\.1\.0 does not refuse it/);
+});
+
+// Review (rev 2) F2: a refusal without clap's `error: ` prefix, still at a line start, counts.
+test('compare-codex: a refusal line without the error prefix still counts', async t => {
+  const r = await removed(t, { beforeCmds: all, afterCmds: ['resume', 'fork', 'exec'], refuses: [], bareRefuses: ['apply', 'cloud'] });
+  assert.equal(r.code, 0, r.out); assert.match(r.out, /removed passthrough subcommand cloud: refused by 9\.1\.0/);
 });

@@ -134,10 +134,10 @@ function refused(c) {
   if (!existsSync(bin(after))) return false;
   try { execFileSync(bin(after), [c, '--help'], { stdio: 'pipe', timeout: Number(process.env.CODEX_PROBE_MS ?? 30_000) }); return false; }
   // Only the release's own exit with an error code counts (not a signal, a timeout or a spawn error), with the
-  // refusal line (clap's `error: unrecognized subcommand '<word>'`, at a line start) naming exactly this word, between
+  // refusal at a line start (clap's `error: unrecognized subcommand '<word>'`, the `error: ` optional) naming exactly this word, between
   // matching quotes, within one stream (never across stdout and stderr).
   catch (e) {
-    const word = new RegExp(`^error: unrecognized subcommand (['"])${c.replace(/[^\w-]/g, '\\$&')}\\1`, 'm');
+    const word = new RegExp(`^(?:error: )?unrecognized subcommand (['"])${c.replace(/[^\w-]/g, '\\$&')}\\1`, 'm');
     return Number.isInteger(e.status) && e.status > 0 && e.signal == null && e.code !== 'ETIMEDOUT' && !e.error
       && [e.stderr, e.stdout].some(stream => word.test(String(stream ?? '')));
   }
