@@ -55,3 +55,71 @@ for that candidate and a complete surface it has saved; anything less retries.
   - F2: option (a) per agent-link-61. `parseSurface` checks the rules' union names with the same `variants()` helper. The watcher imports the union names, never the comparison.
   - Agreed limit: anything else only the rules decide (property shapes, method contents) is not re-checked by the watcher; it is an exclusion, recorded rather than coded.
 
+
+## Finish
+**Outcome**: incomplete
+**Candidate**: dd940c07777f
+**Intent**: 340942454f42 (revision 3)
+**Run**: `cd .build/lanes/hardening && npm run build && node --test test/codex-compare.test.mjs test/compare-codex.test.mjs test/codex-watch.test.mjs`
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | No `Thread`: comparison differs naming it; watcher records needs-owner | pass | `ex1` (fails before the change: `ex1-before-fix`) |
+| 2 | Exit 0 without a verdict, or with no usable surface: retrying, nothing admitted | pass | `ex2` (fails before the change: `ex2-before-fix`, which admitted) |
+| 3 | Removed relied-upon definitions, union, `ThreadReadResponse` differ; unreadable inputs are incomplete | pass | `ex3` |
+| 4 | Pure rules on hand-written fixtures and rules | pass | `ex4` |
+| 5 | Watcher: missing, malformed, foreign or contradicted verdicts and timeouts retry; >64 KB output; real comparator as supervised child | pass | `ex5` |
+| 6 | Full suite, keeping watcher tests 55 and 129 and the 17 comparator cases | pass (check); review finding F7 open | `tests` (137/137) |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| baseline | pass | 0 | 2026-12-09T12:11:01Z | 128 | 1 | STALE 998514ceaca6 | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ npm\ test\ 2\>\&1\ \\|\ grep\ -E\ \'\^not\ ok\\|\^#\ \(tests\\|pass\\|fail\)\'` |
+| ex1-before-fix | FAIL | 1 | 2026-12-09T12:19:39Z | 0 | 1 | STALE caf76c86ddbb | `bash -o pipefail -c node\ --test\ --test-name-pattern=\'removing\ a\ relied-upon\'\ test/compare-codex.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \'\^\(not\ \)\?ok\\|#\ \(pass\\|fail\)\'` |
+| ex2-before-fix | FAIL | 1 | 2026-12-09T12:19:39Z | 1 | 1 | STALE b9396c36005d | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\;\ node\ --test\ --test-name-pattern=\'exit\ 0\ without\ a\ verdict\'\ test/codex-watch.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \'\^\(not\ \)\?ok\\|expected\\|actual\\|#\ \(pass\\|fail\)\'` |
+| ex1 | pass | 0 | 2026-12-09T12:32:49Z | 2 | 3 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ --test-name-pattern=\'removing\ a\ relied-upon\'\ test/compare-codex.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^not\ ok\\|expected\\|actual\\|#\ \(pass\\|fail\)\"\ \&\&\ node\ --test\ --test-name-pattern=\'without\ Thread\'\ test/codex-watch.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^not\ ok\\|expected\\|actual\\|#\ \(pass\\|fail\)\"` |
+| ex2 | pass | 0 | 2026-12-09T12:32:51Z | 1 | 3 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ --test-name-pattern=\'exit\ 0\ without\ a\ verdict\\|yield\ no\ surface\'\ test/codex-watch.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^not\ ok\\|expected\\|actual\\|#\ \(pass\\|fail\)\"` |
+| ex3 | pass | 0 | 2026-12-09T12:32:52Z | 5 | 3 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ --test-name-pattern=\'removing\ a\\|unreadable\,\ malformed\\|since-release\\|left\ at\ the\ target\\|writes\ a\ compatible\ verdict\\|generator\ did\ not\ write\'\ test/compare-codex.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^not\ ok\\|expected\\|actual\\|#\ \(pass\\|fail\)\"` |
+| ex4 | pass | 0 | 2026-12-09T12:32:57Z | 7 | 3 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ \!\ grep\ -n\ \'PRODUCTION_RULES\'\ test/codex-compare.test.mjs\ \&\&\ node\ --test\ test/codex-compare.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^not\ ok\\|expected\\|actual\\|#\ \(pass\\|fail\)\"\ \&\&\ node\ --test\ test/compare-codex.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^not\ ok\\|expected\\|actual\\|#\ \(pass\\|fail\)\"` |
+| ex5 | pass | 0 | 2026-12-09T12:33:05Z | 8 | 3 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ test/codex-watch.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^not\ ok\\|expected\\|actual\\|#\ \(pass\\|fail\)\"` |
+| tests | pass | 0 | 2026-12-09T12:33:12Z | 126 | 3 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ npm\ test\ 2\>\&1\ \\|\ grep\ -E\ \'\^not\ ok\\|\^#\ \(tests\\|pass\\|fail\)\'` |
+
+Source: .build/builds/b-20261209-comparator-and-watcher-v-96ce/checks.log — 9 check name(s) ran, 0 listed but not run, 3 stale. Current candidate: dd940c07777f.
+Latest output per check: /Users/tanujsharma/Projects/agent-link/.git/worktrees/hardening/build-lane/builds/b-20261209-comparator-and-watcher-v-96ce/output/<name>.log (outside the working tree, never committed).
+
+(`ex1-before-fix` and `ex2-before-fix` ran on the code before the change and FAIL, as intended. `baseline`: 116/116 on the untouched tree at this branch's start.)
+
+### Tests
+- New `test/codex-compare.test.mjs`: the rules and `parseSurface` on hand-written surfaces and rules (never `PRODUCTION_RULES`).
+- Extended `test/compare-codex.test.mjs`:
+  - the three removals, plus the since-release and goal removals;
+  - incomplete inputs;
+  - a stale verdict removed at start;
+  - a generator that omits a file.
+
+  The 17 existing cases pass unchanged.
+- Extended `test/codex-watch.test.mjs`:
+  - verdict edge cases, including a timeout;
+  - more than 64 KB of output;
+  - no surface, a save failure, and copies that are not links;
+  - the real comparator as a supervised child running only the `compare` step.
+
+  Existing assertions are unchanged; the stub changes are recorded in D1 and D2.
+- Edited `scripts/watch-e2e.mjs --differs` (F5, approved); it is a live check and was not run.
+
+### Intent changes since the brief
+- D1 (2026-12-09, rev 2): agent-link-61 (for the owner) — test 129's fake comparator writes a verdict; a case asserts that the same output with no verdict retries.
+- D2 (2026-12-09, rev 3): agent-link-61 (for the owner) — admission requires a complete saved surface in `watchOnce`; the fixture stub returns one; a case asserts that passing steps without a surface retry.
+
+### Limitations
+- Unresolved after the repair budget: F7 (regression). For a candidate surface that is broken in two ways at once (a relied-upon definition missing *and* a rule union malformed), the script now stops at the union problem during collection. It no longer also prints the `SURFACE` line and the `FAIL … absent` lines it printed before. Both revisions exit 2 with an *incomplete* verdict, and the watcher's decision is the same.
+- Agreed exclusion: the watcher does not re-check anything else that only the comparison rules decide (property shapes, method contents); it relies on the comparator's verdict for those.
+- Live checks not run (owner go-ahead needed): `check:ex5`, `check:ex6`, `scripts/watch-e2e.mjs` (including the edited `--differs` assertion).
+
+### Review
+**Open blockers**: 1 regression (F7); 0 broken-example; 0 boundary
+**Non-blocking limitations**: the F5 edit to the live script was verified by inspection only
+- `Review: BLOCK — 5 blocking finding(s)`: F1–F5 fixed in 8b07fea. F5 and the F2 approach were approved by agent-link-61.
+- `Review verify: BLOCK — 2 unresolved (F2, F6)`: F6 fixed in ea892e2; F2 fixed via option (a) in c079cd3.
+- `Review verify: BLOCK — 1 unresolved (F7)`: repair budget spent.
