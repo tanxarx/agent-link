@@ -16,6 +16,16 @@ approved the release by hand. `dist/codex-watch.js` does that approval on the sa
      A subcommand the candidate removed fails the comparison unless agent-link's launcher only passes it through
      and the candidate's binary refuses it as an unrecognized subcommand (Codex 0.175.0 removed `apply` and
      `cloud`); such a word can never reach a TUI that agent-link did not join.
+     The watcher decides from the comparator's verdict file, `<run>/compare-verdict.json` (`--verdict`), never
+     from its output: `{ format: 1, baseline, candidate, verdict, failures, notes, surface }`, where `verdict` is
+     `compatible`, `different` (a completed comparison that found a relied-upon change or removal, each named in
+     `failures`) or `incomplete` (a release could not be read: no binary and no saved snapshot, an unreadable or
+     malformed file). The script removes any verdict at that path when it starts and writes its own last, so a
+     run that crashes or times out leaves none. The step passes only on a `compatible` verdict for exactly this
+     baseline and candidate with exit 0, and immediately copies the verdict's `surface` into `<run>/surface`
+     (all seven files present and readable). A `different` verdict with exit 1 and at least one failure is a
+     difference; anything else (no verdict, a malformed one, one for another comparison, an exit code that
+     contradicts it, a timeout) is retried. The rules themselves are `src/codex-compare.ts`.
    - `steady` (only for the managed daemon's release): `scripts/tui-steady.mjs --joins`, a real TUI on the
      owner's running app-server through an isolated proxy that admits the candidate.
    - `lifecycle` and `resume-fork`: `scripts/live-codex.mjs`, with the candidate as the isolated app-server
@@ -25,7 +35,7 @@ approved the release by hand. `dist/codex-watch.js` does that approval on the sa
 
 | Outcome | What happens |
 |---|---|
-| all steps pass | The release is added to `<state>/codex-admitted.json` and its surface snapshot is saved. The running daemon re-reads the file within about 2 s: new sessions join, and open sessions refused for that version join without reconnecting (activity shows "unknown" until Codex's next status event). `hello.tested.codex` reports the newest admitted release. Notification: "Codex X admitted". |
+| all steps pass, with a complete surface | The surface snapshot is saved to `<state>/codex-surface/<version>/` and the release is added to `<state>/codex-admitted.json`; without a complete surface it can save, nothing is admitted (`retrying`). The running daemon re-reads the file within about 2 s: new sessions join, and open sessions refused for that version join without reconnecting (activity shows "unknown" until Codex's next status event). `hello.tested.codex` reports the newest admitted release. Notification: "Codex X admitted". |
 | `compare` finds a difference | Nothing is admitted and no live check runs. Status `needs-owner`, notification "Codex X needs your review", once. The watcher never loosens the comparison rules; a person decides (as for 0.164) and then runs `node dist/codex-watch.js --reset X`. |
 | anything else fails (Superset closed, flake, timeout, missing binary) | Status `retrying`; the next run tries again. Notification only on the 3rd consecutive failure. |
 

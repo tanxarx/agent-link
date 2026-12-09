@@ -2,14 +2,24 @@
 // with the real-binary checks replaced by scripted steps. scripts/watch-e2e.mjs runs the real steps.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile, symlink, readFile } from 'node:fs/promises';
-import { existsSync, readdirSync } from 'node:fs';
+import { chmod, mkdtemp, mkdir, rm, writeFile, symlink, readFile } from 'node:fs/promises';
+import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { resolve, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+
+const SURFACE_FILES = ['codex_app_server_protocol.v2.schemas.json', 'codex_app_server_protocol.schemas.json',
+  'ClientRequest.json', 'ServerNotification.json', 'ServerRequest.json', 'help.txt', 'version.txt'];
 import { watchOnce, readStatus, baselineFor, NOTIFY_AFTER, lock, defaultSteps } from '../dist/codex-watch.js';
 import { readAdmitted } from '../dist/admitted.js';
 
+/** The smallest surface the comparator can read as a baseline (definitions, method lists, a Commands: block, version). */
+async function usableSurface(dir) {
+  await mkdir(dir, { recursive: true });
+  const methods = JSON.stringify({ oneOf: [{ properties: { method: { enum: ['initialize'] } } }] });
+  for (const file of SURFACE_FILES) await writeFile(join(dir, file), file.endsWith('schemas.json') ? '{"definitions":{}}'
+    : file.endsWith('.json') ? methods : file === 'help.txt' ? 'Usage: codex\n\nCommands:\n  resume  resume\n\n' : 'codex-cli 0.165.0\n');
+}
 async function fixture(t, { daemon = '0.165.0', standalone = '0.164.0' } = {}) {
   await mkdir('.build/runtime', { recursive: true, mode: 0o700 });
   const dir = await mkdtemp(resolve('.build/runtime/cw-'));
@@ -21,9 +31,12 @@ async function fixture(t, { daemon = '0.165.0', standalone = '0.164.0' } = {}) {
     await rm(join(packages, kind, 'current'), { force: true }); await symlink(release, join(packages, kind, 'current'));
   };
   await install('app-server-daemon', daemon); await install('standalone', standalone);
+  // A complete surface, as a passing comparison yields one: admission requires it.
+  const surface = join(dir, 'surface'); await mkdir(surface);
+  await usableSurface(surface);
   const f = { dir, packages, state, install, notes: [], ran: [], live: 'fail', compare: 'pass' };
   const steps = [
-    { name: 'compare', run: async c => { f.ran.push(['compare', c.version]); return f.compare === 'differs' ? { ok: false, differs: true, detail: 'differs from 0.164.0:\nFAIL Thread changed' } : { ok: true, detail: 'unchanged' }; } },
+    { name: 'compare', run: async c => { f.ran.push(['compare', c.version]); return f.compare === 'differs' ? { ok: false, differs: true, detail: 'differs from 0.164.0:\nFAIL Thread changed' } : { ok: true, detail: 'unchanged', surface }; } },
     { name: 'lifecycle', run: async c => { f.ran.push(['lifecycle', c.version]); if (f.slow) await sleep(f.slow); return f.live === 'pass' ? { ok: true, detail: 'live passed' } : { ok: false, detail: 'superset unavailable' }; } },
   ];
   f.once = (extra = {}) => watchOnce({ state, packages, root: process.cwd(), steps, settleMs: 0, notify: (title, body) => { f.notes.push(title); }, ...extra });
@@ -134,6 +147,185 @@ test('watcher: a comparison that crashes is retried, not sent to the owner', asy
   const c = { version: '0.165.0', binary: '', daemon: true };
   await writeFile(join(root, 'scripts', 'compare-codex.mjs'), "throw new Error('schema generation crashed')");
   let r = await compare.run(c, ctx); assert.equal(r.ok, false); assert.notEqual(r.differs, true);
-  await writeFile(join(root, 'scripts', 'compare-codex.mjs'), "console.log('FAIL Thread changed'); console.log('RESULT: differs'); process.exit(1)");
+  // The comparator's contract is its verdict file (passed as --verdict); this fake writes a completed difference.
+  await writeFile(join(root, 'scripts', 'compare-codex.mjs'), `const a = process.argv.slice(2), file = a[a.indexOf('--verdict') + 1];
+    process.getBuiltinModule('node:fs').writeFileSync(file, JSON.stringify({ format: 1, baseline: a[0], candidate: a[1], verdict: 'different', failures: ['Thread changed'], notes: [], surface: null }));
+    console.log('FAIL Thread changed'); console.log('RESULT: differs'); process.exit(1)`);
   r = await compare.run(c, ctx); assert.equal(r.differs, true); assert.match(r.detail, /^differs from 0\.164\.0: Thread changed/);
+});
+
+// Build 2: the watcher decides from the comparator's verdict file, never its output, and admits only with a complete
+// surface it has saved. These run watchOnce with ONLY the `compare` step (from defaultSteps); `steady`, `lifecycle` and
+// `resume-fork` open real TUIs on the owner's screen and must never run from the test suite.
+const compareStep = defaultSteps.find(s => s.name === 'compare');
+/** A stand-in comparator at <root>/scripts/compare-codex.mjs: prints `output`; writes to its --verdict path a format-1
+ * verdict for the argv baseline and candidate with `verdict`'s fields over it (no file when `verdict` is undefined, the
+ * `raw` text when given); waits `sleep` ms; exits `code`. */
+async function fakeComparator(f, { code = 0, verdict, output = '', sleep: wait = 0, raw }) {
+  const root = join(f.dir, `root-${Math.random().toString(36).slice(2)}`); await mkdir(join(root, 'scripts'), { recursive: true });
+  await writeFile(join(root, 'scripts', 'compare-codex.mjs'), `const a = process.argv.slice(2), file = a[a.indexOf('--verdict') + 1];
+    const fs = process.getBuiltinModule('node:fs'), over = ${JSON.stringify(verdict ?? null)}, raw = ${JSON.stringify(raw ?? null)};
+    if (raw !== null) fs.writeFileSync(file, raw);
+    else if (over) fs.writeFileSync(file, JSON.stringify({ format: 1, baseline: a[0], candidate: a[1], verdict: 'compatible', failures: [], notes: [], surface: null, ...over }));
+    process.stdout.write(${JSON.stringify(output)});
+    setTimeout(() => process.exit(${code}), ${wait});`);
+  return root;
+}
+async function onlyCompare(f, root, extra = {}) {
+  await f.once({ root, steps: [compareStep], baseline: '0.164.0', ...extra });
+  return { status: readStatus(f.state)['0.165.0'], admitted: readAdmitted(join(f.state, 'codex-admitted.json')).map(a => a.version) };
+}
+
+test('watcher: exit 0 without a verdict, or with a verdict but no usable surface, retries and admits nothing', async t => {
+  const f = await fixture(t);
+  const partial = join(f.dir, 'partial'); await mkdir(partial);
+  await writeFile(join(partial, 'help.txt'), 'Commands:\n'); // six files missing
+  const shapeless = join(f.dir, 'shapeless'); await mkdir(shapeless); // all seven files, none shaped as the comparator reads them
+  for (const file of SURFACE_FILES) await writeFile(join(shapeless, file), file.endsWith('.json') ? '{}' : 'text\n');
+  const badUnion = join(f.dir, 'bad-union'); await usableSurface(badUnion); // readable, but ThreadItem is no union of typed variants
+  await writeFile(join(badUnion, 'codex_app_server_protocol.v2.schemas.json'), JSON.stringify({ definitions: { ThreadItem: { oneOf: [{}] } } }));
+  for (const [name, options] of [
+    ['no verdict', { code: 0, output: 'RESULT: relied-upon surface unchanged\nSURFACE /somewhere\n' }],
+    ['no surface', { code: 0, verdict: {} }],
+    ['incomplete surface', { code: 0, verdict: { surface: partial } }],
+    ['surface the comparator cannot read', { code: 0, verdict: { surface: shapeless } }],
+    ['surface with a union the rules cannot read', { code: 0, verdict: { surface: badUnion } }],
+  ]) {
+    const { status, admitted } = await onlyCompare(f, await fakeComparator(f, options));
+    assert.equal(status.state, 'retrying', name); assert.deepEqual(admitted, [], name);
+    assert.match(status.reason, name === 'no verdict' ? /^compare: comparison gave no readable verdict/ : /^compare: comparison verdict has no complete surface/, `${name}: ${status.reason}`);
+  }
+  assert.deepEqual(f.notes, ['Codex 0.165.0 checks keep failing'], 'only the third retry notifies');
+});
+
+test('watcher: a malformed verdict, one for another comparison, one the exit code contradicts, or a timeout retries', async t => {
+  const f = await fixture(t);
+  const cases = [
+    ['malformed', { code: 0, raw: '{ "format": 1, "verdict": "compat' }],
+    ['other candidate', { code: 0, verdict: { candidate: '0.166.0', surface: '$SURFACE' } }],
+    ['other baseline', { code: 0, verdict: { baseline: '0.150.0', surface: '$SURFACE' } }],
+    ['other format', { code: 0, verdict: { format: 2, surface: '$SURFACE' } }],
+    ['different but exit 0', { code: 0, verdict: { verdict: 'different', failures: ['Thread changed'] } }],
+    ['compatible but exit 1', { code: 1, verdict: { surface: '$SURFACE' } }],
+    ['different without failures', { code: 1, verdict: { verdict: 'different', failures: [] } }],
+    ['incomplete', { code: 2, verdict: { verdict: 'incomplete', failures: ['no binary'] } }],
+    ['compatible listing a failure', { code: 0, verdict: { failures: ['Thread changed'], surface: '$SURFACE' } }],
+  ];
+  for (const [name, options] of cases) {
+    // Otherwise valid: a complete surface, so only the named defect stands between it and admission.
+    if (options.verdict?.surface === '$SURFACE') options.verdict.surface = join(f.dir, 'surface');
+    const { status, admitted } = await onlyCompare(f, await fakeComparator(f, options));
+    assert.equal(status.state, 'retrying', name); assert.deepEqual(admitted, [], name);
+    if (name !== 'malformed') assert.doesNotMatch(status.reason, /no readable verdict/, `${name} was read: ${status.reason}`);
+  }
+  const slow = await fakeComparator(f, { code: 0, verdict: { surface: join(f.dir, 'surface') }, sleep: 5000 });
+  const { status } = await onlyCompare(f, slow, { timeouts: { compare: 500 } });
+  assert.equal(status.state, 'retrying'); assert.match(status.reason, /timed out/);
+  // The same comparator with a valid verdict, in time, admits: each case above failed for its defect alone.
+  assert.equal((await onlyCompare(f, await fakeComparator(f, { code: 0, verdict: { surface: join(f.dir, 'surface') } }))).status.state, 'admitted');
+});
+
+test('watcher: the old stdout contract (FAIL lines and RESULT: differs, exit 1) without a verdict retries, not needs-owner', async t => {
+  const f = await fixture(t);
+  const { status } = await onlyCompare(f, await fakeComparator(f, { code: 1, output: 'FAIL Thread changed\nRESULT: differs\n' }));
+  assert.equal(status.state, 'retrying'); assert.deepEqual(f.notes, []);
+});
+
+test('watcher: more than 64 KB of comparator output still admits with the verdict surface saved', async t => {
+  const f = await fixture(t);
+  const source = join(f.dir, 'surface'); // the fixture's complete surface
+  const root = await fakeComparator(f, { code: 0, output: 'x'.repeat(100 * 1024) + '\n', verdict: { surface: source } });
+  const { status, admitted } = await onlyCompare(f, root);
+  assert.equal(status.state, 'admitted', status.reason); assert.deepEqual(admitted, ['0.165.0']);
+  for (const file of SURFACE_FILES) assert.ok(existsSync(join(f.state, 'codex-surface', '0.165.0', file)), `${file} saved`);
+  assert.ok(existsSync(join(status.evidence, 'surface', 'version.txt')), 'the run kept its own copy');
+});
+
+test('watcher: steps that all pass but yield no surface end as retrying and admit nothing', async t => {
+  const f = await fixture(t);
+  await f.once({ steps: [{ name: 'compare', run: async () => ({ ok: true, detail: 'unchanged' }) }] });
+  const s = readStatus(f.state)['0.165.0'];
+  assert.equal(s.state, 'retrying'); assert.match(s.reason, /^surface: no complete surface/);
+  assert.deepEqual(readAdmitted(join(f.state, 'codex-admitted.json')), []);
+});
+
+// The real scripts/compare-codex.mjs as the watcher's supervised child, on synthetic surfaces: the baseline saved,
+// the candidate served by a stub `codex` binary. Only the `compare` step runs (see above).
+const relied = ['Thread', 'ThreadStatus', 'ThreadSource', 'ThreadStartResponse', 'ThreadResumeResponse', 'ThreadForkResponse',
+  'ThreadReadParams', 'TurnStartParams', 'TurnStartResponse', 'Turn', 'TurnStatus', 'TurnStartedNotification',
+  'TurnCompletedNotification', 'ThreadStatusChangedNotification', 'ItemCompletedNotification', 'MessagePhase',
+  'ThreadUnsubscribeParams', 'TurnSteerParams', 'TurnSteerResponse', 'TurnInterruptParams'];
+async function syntheticSurface(dir, version, drop = []) {
+  await mkdir(dir, { recursive: true });
+  const variant = (type, props) => ({ type: 'object', properties: { type: { type: 'string', enum: [type] }, ...props } });
+  const v2 = { UserInput: { oneOf: [variant('text', { text: { type: 'string' } })] }, ThreadItem: { oneOf: [variant('agentMessage', { text: { type: 'string' } })] },
+    ThreadReadResponse: { properties: { thread: { $ref: '#/definitions/Thread' } }, required: ['thread'] } };
+  for (const k of relied) v2[k] = { type: 'object', properties: { id: { type: 'string' } } };
+  for (const k of drop) delete v2[k];
+  const methods = ms => JSON.stringify({ oneOf: ms.map(m => ({ properties: { method: { enum: [m] } } })) });
+  await writeFile(join(dir, 'codex_app_server_protocol.v2.schemas.json'), JSON.stringify({ definitions: v2 }));
+  await writeFile(join(dir, 'codex_app_server_protocol.schemas.json'), JSON.stringify({ definitions: { InitializeParams: {}, InitializeResponse: {} } }));
+  await writeFile(join(dir, 'ClientRequest.json'), methods(['initialize', 'thread/start', 'thread/resume', 'thread/fork', 'thread/read', 'thread/unsubscribe', 'turn/start', 'turn/steer', 'turn/interrupt']));
+  await writeFile(join(dir, 'ServerNotification.json'), methods(['turn/started', 'turn/completed', 'thread/status/changed', 'item/completed']));
+  await writeFile(join(dir, 'ServerRequest.json'), methods(['item/tool/requestUserInput']));
+  await writeFile(join(dir, 'help.txt'), 'Usage: codex\n\nCommands:\n  resume  resume\n  fork  fork\n\nOptions:\n');
+  await writeFile(join(dir, 'version.txt'), `codex-cli ${version}`);
+}
+async function realComparator(t, drop) {
+  await mkdir('.build/runtime', { recursive: true, mode: 0o700 });
+  const dir = await mkdtemp(resolve('.build/runtime/cwr-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  const state = join(dir, 'state'), packages = join(dir, 'packages'), source = join(dir, 'source-9.9.0');
+  await syntheticSurface(join(state, 'codex-surface', '9.8.0'), '9.8.0');
+  await syntheticSurface(source, '9.9.0', drop);
+  const release = join(packages, 'app-server-daemon', 'releases', `9.9.0-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}-apple-darwin`);
+  await mkdir(join(release, 'bin'), { recursive: true });
+  await writeFile(join(release, 'bin', 'codex'), `#!${process.execPath}
+const { cpSync, readFileSync } = process.getBuiltinModule('node:fs'); const { join } = process.getBuiltinModule('node:path');
+const a = process.argv.slice(2), src = ${JSON.stringify(source)};
+if (a[0] === 'app-server') cpSync(src, a[a.indexOf('--out') + 1], { recursive: true });
+else if (a[0] === '--version') console.log('codex-cli 9.9.0');
+else process.stdout.write(readFileSync(join(src, 'help.txt'), 'utf8'));
+`);
+  await chmod(join(release, 'bin', 'codex'), 0o755);
+  await symlink(release, join(packages, 'app-server-daemon', 'current'));
+  const notes = [];
+  await watchOnce({ state, packages, root: process.cwd(), steps: [compareStep], baseline: '9.8.0', settleMs: 0, notify: title => { notes.push(title); } });
+  return { state, notes, status: readStatus(state)['9.9.0'], admitted: readAdmitted(join(state, 'codex-admitted.json')).map(a => a.version) };
+}
+
+test('watcher: the real comparator as a supervised child admits an unchanged release and saves its surface', async t => {
+  const r = await realComparator(t, []);
+  assert.equal(r.status.state, 'admitted', r.status.reason); assert.deepEqual(r.admitted, ['9.9.0']);
+  for (const file of SURFACE_FILES) assert.ok(existsSync(join(r.state, 'codex-surface', '9.9.0', file)), `${file} saved`);
+  const verdict = JSON.parse(await readFile(join(r.status.evidence, 'compare-verdict.json'), 'utf8'));
+  assert.equal(verdict.verdict, 'compatible'); assert.equal(verdict.candidate, '9.9.0');
+});
+
+test('watcher: the real comparator reports a release without Thread as a difference naming it; the watcher records needs-owner', async t => {
+  const r = await realComparator(t, ['Thread']);
+  assert.equal(r.status.state, 'needs-owner', r.status.reason); assert.match(r.status.reason, /Thread absent in 9\.9\.0/);
+  assert.deepEqual(r.admitted, []); assert.deepEqual(r.notes, ['Codex 9.9.0 needs your review']);
+});
+
+test('watcher: a surface that cannot be saved ends as retrying with its status written', async t => {
+  const f = await fixture(t); f.live = 'pass';
+  await mkdir(f.state, { recursive: true }); await writeFile(join(f.state, 'codex-surface'), 'not a directory');
+  await f.once();
+  const s = readStatus(f.state)['0.165.0'];
+  assert.equal(s.state, 'retrying'); assert.match(s.reason, /^surface: surface could not be saved/);
+  assert.deepEqual(readAdmitted(join(f.state, 'codex-admitted.json')), []);
+});
+
+test('watcher: surface copies hold the files, not links: changing the comparator\'s source later changes neither copy', async t => {
+  const f = await fixture(t);
+  const source = join(f.dir, 'linked'); await usableSurface(source);
+  const real = join(f.dir, 'help-real.txt');
+  await writeFile(real, 'Usage: codex\n\nCommands:\n  resume  resume\n\n'); await rm(join(source, 'help.txt')); await symlink(real, join(source, 'help.txt'));
+  const { status, admitted } = await onlyCompare(f, await fakeComparator(f, { code: 0, verdict: { surface: source } }));
+  assert.equal(status.state, 'admitted', status.reason); assert.deepEqual(admitted, ['0.165.0']);
+  await rm(real);
+  for (const copy of [join(f.state, 'codex-surface', '0.165.0'), join(status.evidence, 'surface')]) {
+    assert.equal(lstatSync(join(copy, 'help.txt')).isSymbolicLink(), false, copy);
+    assert.match(readFileSync(join(copy, 'help.txt'), 'utf8'), /Commands:/, copy);
+  }
 });
