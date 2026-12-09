@@ -7,12 +7,14 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync, openSync, closeSync
 import { resolve, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import assert from 'node:assert/strict';
+import { prepareAdmission } from './live-admit.mjs';
 const root = process.cwd();
 const state = resolve('.build/live', `spawn-${Date.now()}`); mkdirSync(state, { recursive: true, mode: 0o700 });
 const backend = join(state, 'up.sock'), tmuxSocket = join(state, 'tmux.sock'), scopes = join(state, 'scopes'), ticks = join(state, 'ticks.txt');
 mkdirSync(scopes, { mode: 0o700 });
 writeFileSync(join(scopes, 'live.md'), `This is an agent-link test run. You may run shell commands that write only to ${ticks}. Do not edit any other file.\n`, { mode: 0o600 });
 writeFileSync(join(state, 'config.json'), JSON.stringify({ codex: { backend }, peers: false, grok: false, scopes, workers: { notify_owner: false } }));
+prepareAdmission(state); // before AGENT_LINK_STATE points here: reads the live install's admissions (scripts/live-admit.mjs)
 process.env.AGENT_LINK_STATE = state; process.env.AGENT_LINK_SOCKET = join(state, 'tools.sock');
 const env = { ...process.env, AGENT_LINK_TMUX: tmuxSocket };
 const fd = openSync(join(state, 'runtime.log'), 'a');

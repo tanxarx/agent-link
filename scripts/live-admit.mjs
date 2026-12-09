@@ -1,0 +1,40 @@
+// Which Codex releases a live script's isolated daemon admits beyond the built-in range (src/admitted.ts).
+// AGENT_LINK_QUALIFY=<version>: the watcher is qualifying that release, so only it is admitted.
+// Otherwise the owner's live install's watcher admissions are copied, so a check run by hand admits what the
+// owner's daemon admits. The live state is only read.
+import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { readAdmitted, admittedFile, codexAdmitted, admittedRange } from '../dist/admitted.js';
+
+/** The owner's live state, read before a script points AGENT_LINK_STATE at its own. */
+export const liveState = (env = process.env) => env.AGENT_LINK_STATE ?? join(homedir(), '.local', 'state', 'agent-link');
+
+export function isolatedAdmissions(env = process.env) {
+  if (env.AGENT_LINK_QUALIFY) return [{ version: env.AGENT_LINK_QUALIFY, admitted_at: new Date().toISOString(), evidence: 'qualifying' }];
+  return readAdmitted(admittedFile(liveState(env)));
+}
+
+/** Writes <state>/codex-admitted.json; returns its path, or undefined when only the built-in range applies. */
+export function admitInto(state, versions) {
+  if (!versions.length) return undefined;
+  const file = admittedFile(state);
+  writeFileSync(file, JSON.stringify({ versions }), { mode: 0o600 });
+  return file;
+}
+
+/** Call before opening panes or an app-server: a refused Codex otherwise only shows as a join timeout. */
+export function requireAdmitted(versions, codex = 'codex') {
+  const version = execFileSync(codex, ['--version'], { encoding: 'utf8' }).trim().split(/\s+/).pop();
+  if (!codexAdmitted(version, versions)) throw new Error(`Codex ${version} is not admitted (admitted: ${admittedRange(versions)}). ` +
+    `Admit it through the watcher, or qualify it for this run with AGENT_LINK_QUALIFY=${version}.`);
+  return version;
+}
+
+/** The usual sequence: what to admit, refuse early if the installed Codex is outside it, then write it. */
+export function prepareAdmission(state, { env = process.env, codex = 'codex', check = true } = {}) {
+  const versions = isolatedAdmissions(env);
+  const version = check ? requireAdmitted(versions, codex) : undefined;
+  return { versions, version, file: admitInto(state, versions) };
+}

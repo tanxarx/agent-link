@@ -6,7 +6,7 @@
 //   open their thread on the first message, so this mode sends one short read-only message (one model turn on the
 //   owner's app-server) and archives that test thread afterwards, so it does not stay in the owner's Codex history.
 import { spawn } from 'node:child_process';
-import { mkdirSync, rmSync, existsSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { homedir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -15,6 +15,7 @@ import WebSocket from 'ws';
 import { Store } from '../dist/store.js';
 import { Router } from '../dist/router.js';
 import { Codex } from '../dist/codex.js';
+import { prepareAdmission } from './live-admit.mjs';
 
 const backend = process.env.AGENT_LINK_CODEX_BACKEND ?? join(homedir(), '.codex', 'app-server-control', 'app-server-control.sock');
 assert.ok(existsSync(backend), `no running Codex app-server at ${backend} (run: codex app-server daemon start)`);
@@ -22,10 +23,12 @@ assert.ok(existsSync(backend), `no running Codex app-server at ${backend} (run: 
 const dir = resolve('.build/t', `ts-${Date.now()}`); mkdirSync(dir, { recursive: true, mode: 0o700 });
 process.on('exit', () => rmSync(dir, { recursive: true, force: true })); // also after a failed assertion
 const store = new Store(join(dir, 'mail.sqlite')); const router = new Router(store);
-// AGENT_LINK_QUALIFY=<version>: the watcher is qualifying that release, so this isolated proxy admits it.
-const qualify = process.env.AGENT_LINK_QUALIFY;
-if (qualify) writeFileSync(join(dir, 'codex-admitted.json'), JSON.stringify({ versions: [{ version: qualify, admitted_at: new Date().toISOString(), evidence: 'qualifying' }] }));
-const proxy = new Codex(store, router, join(dir, 'proxy.sock'), backend, () => {}, qualify ? join(dir, 'codex-admitted.json') : undefined);
+const codex = existsSync(join(homedir(), '.local/bin/codex')) ? join(homedir(), '.local/bin/codex') : 'codex';
+const joins = process.argv.includes('--joins');
+// The isolated proxy admits the qualifying release, else the live install's admissions (scripts/live-admit.mjs).
+// Only --joins needs the TUI to join, so only it refuses early on a Codex outside them.
+const { file: admitted } = prepareAdmission(dir, { codex, check: joins });
+const proxy = new Codex(store, router, join(dir, 'proxy.sock'), backend, () => {}, admitted);
 await proxy.start(); router.adapters.set('codex', proxy);
 const done = async code => { await proxy.close(); store.close(); process.exit(code); };
 
@@ -91,8 +94,6 @@ while True:
     p, st = os.waitpid(pid, os.WNOHANG)
     if p: sys.exit(os.waitstatus_to_exitcode(st))
 `;
-const codex = existsSync(join(homedir(), '.local/bin/codex')) ? join(homedir(), '.local/bin/codex') : 'codex';
-const joins = process.argv.includes('--joins');
 // Per-run overrides only: a pending Codex update holds the TUI on its update prompt before it connects. Over
 // --remote the hooks come from the owner's app-server, so a new or changed hook in the owner's hooks.json holds the
 // TUI on "Hooks need review" before it opens its thread; the check answers that dialog with Esc ("skip"), which
