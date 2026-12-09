@@ -93,3 +93,59 @@ Review: BLOCK — 3 blocking finding(s) (codex, base 3314fde)
 Review verify: BLOCK — 1 unresolved (F4, new from the fixes: the built-in admission test inherited a shell AGENT_LINK_QUALIFY)
 - F4 [regression]: the test passes an explicit env (`f4-repro` failed 9/10 with AGENT_LINK_QUALIFY=0.175.0 before, 10/10 after).
 Review verify: PASS (4 of 4 finding(s) fixed; 0 broken-example, 0 regression, 0 boundary; ids: none; 1 limitation(s); codex, latest fixes 69e00d6..3187be1)
+
+## Finish
+**Outcome**: ready with limitations
+**Candidate**: ede2201af264
+**Intent**: 3d8ed94a6ca2 (revision 1)
+**Run**: `npm run check:ex6`
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | `npm run check:ex6` as written, Codex 0.175.0 admitted only by the live install | pass | `ex1`: resume/fork PASS, no AGENT_LINK_QUALIFY |
+| 2 | `npm run check:ex5` as written: node tests + Codex lifecycle PASS, stops only on Grok 1.0.106 | pass | `ex2`: 14/14, lifecycle PASS, grok-ex5.json "Grok 1.0.106 not validated" |
+| 3 | Unadmitted Codex: live scripts stop at once, naming version + AGENT_LINK_QUALIFY | pass | `ex3` (fake codex: live-codex ×2, live-peers, live-steer, live-spawn ran only `--version`; fake backends: tui-steady refuses an unadmitted backend release, prerelease kept whole), `ex3-tui` (real backend 0.175.0 refused in 0 s; no backend: the missing app-server plus the version and qualify hint) |
+| 4 | AGENT_LINK_QUALIFY admits exactly that release, as before | pass | `ex4`: unit tests (standalone CLI never asked, backend never probed) + tui-steady qualifying run reaches the backend check with no refusal |
+| 5 | Live state only read | pass | `ex5`: live codex-admitted.json byte-identical after the ex1/ex2 runs; fixture comparisons in unit tests |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| unit-admit | pass | 0 | 2026-12-09T20:14:45Z | 1 | 7 | current | `node --test test/live-admit.test.mjs` |
+| ex3 | pass | 0 | 2026-12-09T20:14:45Z | 1 | 5 | current | `node --test --test-name-pattern=admitted\ nowhere\\|backend.s\ release\\|prerelease test/live-admit.test.mjs` |
+| ex4 | pass | 0 | 2026-12-09T20:14:46Z | 0 | 5 | current | `bash -c node\ --test\ --test-name-pattern=\"AGENT_LINK_QUALIFY\ admits\ only\\|qualifying\ run\ is\ not\ checked\\|qualifying\ run\ does\ not\ probe\"\ test/live-admit.test.mjs\ \>\ /private/tmp/claude-501/s/910966572019/scratchpad/ts-5cMX/u\ 2\>\&1\ \\|\\|\ \{\ cat\ /private/tmp/claude-501/s/910966572019/scratchpad/ts-5cMX/u\;\ exit\ 1\;\ \}\;\ grep\ -E\ \"\^ok\"\ /private/tmp/claude-501/s/910966572019/scratchpad/ts-5cMX/u\;\ AGENT_LINK_QUALIFY=0.999.0\ AGENT_LINK_STATE=/private/tmp/claude-501/s/910966572019/scratchpad/ts-5cMX\ AGENT_LINK_CODEX_BACKEND=/nonexistent/app-server.sock\ node\ scripts/tui-steady.mjs\ --joins\ \>\ /private/tmp/claude-501/s/910966572019/scratchpad/ts-5cMX/q\ 2\>\&1\;\ rc=\$\?\;\ grep\ -m1\ -E\ \"Error\\|no\ running\"\ /private/tmp/claude-501/s/910966572019/scratchpad/ts-5cMX/q\;\ \[\ \$rc\ -ne\ 0\ \]\ \&\&\ grep\ -q\ \"no\ running\ Codex\ app-server\"\ /private/tmp/claude-501/s/910966572019/scratchpad/ts-5cMX/q\ \&\&\ \!\ grep\ -q\ \"not\ admitted\"\ /private/tmp/claude-501/s/910966572019/scratchpad/ts-5cMX/q` |
+| ex3-tui | pass | 0 | 2026-12-09T20:14:46Z | 0 | 6 | current | `bash -c unset\ AGENT_LINK_QUALIFY\;\ before=\$\(ls\ .build/t\ 2\>/dev/null\)\;\ s=\$\(date\ +%s\)\;\ AGENT_LINK_STATE=/private/tmp/claude-501/s/910966572019/scratchpad/ts-5cMX\ node\ scripts/tui-steady.mjs\ --joins\ \>\ /private/tmp/claude-501/s/910966572019/scratchpad/ts-5cMX/out\ 2\>\&1\;\ rc=\$\?\;\ e=\$\(\(\ \$\(date\ +%s\)\ -\ s\ \)\)\;\ grep\ -m1\ \"\^Error\"\ /private/tmp/claude-501/s/910966572019/scratchpad/ts-5cMX/out\;\ echo\ \"real\ backend\ rc=\$rc\ after\ \$\{e\}s\"\;\ \[\ \$rc\ -ne\ 0\ \]\ \&\&\ \[\ \$e\ -lt\ 15\ \]\ \&\&\ grep\ -q\ \"Codex\ 0\\.175\\.0\ is\ not\ admitted\ .\*AGENT_LINK_QUALIFY=0\\.175\\.0\"\ /private/tmp/claude-501/s/910966572019/scratchpad/ts-5cMX/out\ \\|\\|\ exit\ 1\;\ AGENT_LINK_CODEX_BACKEND=/nonexistent/app-server.sock\ AGENT_LINK_STATE=/private/tmp/claude-501/s/910966572019/scratchpad/ts-5cMX\ node\ scripts/tui-steady.mjs\ --joins\ \>\ /private/tmp/claude-501/s/910966572019/scratchpad/ts-5cMX/out2\ 2\>\&1\;\ rc=\$\?\;\ grep\ -m1\ \"no\ running\"\ /private/tmp/claude-501/s/910966572019/scratchpad/ts-5cMX/out2\;\ \[\ \$rc\ -ne\ 0\ \]\ \&\&\ grep\ -q\ \"no\ running\ Codex\ app-server.\*Codex\ 0\\.175\\.0\ is\ not\ admitted\ .\*AGENT_LINK_QUALIFY=0\\.175\\.0\"\ /private/tmp/claude-501/s/910966572019/scratchpad/ts-5cMX/out2\ \&\&\ \[\ \"\$\(ls\ .build/t\ 2\>/dev/null\)\"\ =\ \"\$before\"\ \]` |
+| tests | pass | 0 | 2026-12-09T20:14:47Z | 306 | 5 | current | `npm test` |
+| ex1 | pass | 0 | 2026-12-09T20:19:54Z | 22 | 5 | current | `bash -o pipefail -c unset\ AGENT_LINK_QUALIFY\;\ npm\ run\ check:ex6\ 2\>\&1\ \\|\ tee\ /private/tmp/claude-501/s/910966572019/scratchpad/g-ex1.out\;\ grep\ -q\ \"\^PASS\ \"\ /private/tmp/claude-501/s/910966572019/scratchpad/g-ex1.out` |
+| ex2 | pass | 0 | 2026-12-09T20:20:16Z | 160 | 5 | current | `bash -c unset\ AGENT_LINK_QUALIFY\;\ npm\ run\ check:ex5\ \>\ /private/tmp/claude-501/s/910966572019/scratchpad/g-ex2.out\ 2\>\&1\;\ rc=\$\?\;\ cat\ /private/tmp/claude-501/s/910966572019/scratchpad/g-ex2.out\;\ echo\ \"check:ex5\ exit=\$rc\"\;\ \[\ \$rc\ -ne\ 0\ \]\ \&\&\ grep\ -q\ \"\^#\ fail\ 0\"\ /private/tmp/claude-501/s/910966572019/scratchpad/g-ex2.out\ \&\&\ \!\ grep\ -q\ \"\^not\ ok\"\ /private/tmp/claude-501/s/910966572019/scratchpad/g-ex2.out\ \&\&\ grep\ -q\ \"\^PASS\ \{\\\"contract\\\":\\\"Real\ native\ approval\"\ /private/tmp/claude-501/s/910966572019/scratchpad/g-ex2.out\ \&\&\ grep\ -q\ \"Grok\ \[0-9.\]\*\ not\ validated\;\ native\ joining\ refused\"\ .build/live/grok-ex5.json\ \&\&\ grep\ -q\ \"timed\ out\ waiting\ for\ D\ joined\"\ .build/live/grok-ex5.json` |
+| ex5 | pass | 0 | 2026-12-09T20:22:56Z | 0 | 5 | current | `bash -c cmp\ /private/tmp/claude-501/s/910966572019/scratchpad/live-admitted-before.json\ ~/.local/state/agent-link/codex-admitted.json\ \&\&\ echo\ \"live\ codex-admitted.json\ byte-identical\ after\ the\ runs\"\ \&\&\ node\ --test\ --test-name-pattern=\"exactly\ the\ live\ install\\|admits\ only\ the\ qualifying\"\ test/live-admit.test.mjs\ \>\ /private/tmp/claude-501/s/910966572019/scratchpad/ts-5cMX/v\ 2\>\&1\ \&\&\ grep\ -E\ \"\^ok\"\ /private/tmp/claude-501/s/910966572019/scratchpad/ts-5cMX/v` |
+| f4-repro | pass | 0 | 2026-12-09T20:14:44Z | 0 | 5 | current | `env AGENT_LINK_QUALIFY=0.175.0 node --test test/live-admit.test.mjs` |
+
+Source: .build/builds/b-20261209-live-checks-admit-what-t-30f9/checks.log — 9 check name(s) ran, 0 listed but not run, 0 stale. Current candidate: ede2201af264.
+Latest output per check: /Users/tanujsharma/Projects/agent-link/.git/build-lane/builds/b-20261209-live-checks-admit-what-t-30f9/output/<name>.log (outside the working tree, never committed).
+
+### Tests
+- `test/live-admit.test.mjs` (14 tests): admission cases, qualifying runs (no standalone check, no backend probe), refusal message, each live script refusing before it starts anything, and tui-steady checked against a fake backend's release (PR #12 review), prerelease included.
+- Reused `npm test` (201/201) and the live checks themselves for examples 1–2.
+
+### Intent changes since the brief
+none
+
+### Limitations
+- Live scripts leak their isolated `codex app-server` when `codex` on PATH is Superset's wrapper (it runs the real binary as a child, not exec). Pre-existing; every orphan from these runs was killed by hand. Worth its own fix.
+- The positive (live) path of live-peers, live-steer, live-spawn and tui-steady --joins was not run; their refusal path is tested and they share the helper with live-codex, whose live runs pass.
+- Open assumption kept for the scripts that start their own app-server: the early check reads `codex --version` from PATH; a pane on another binary still falls back to the join timeout. tui-steady now checks the backend's own release.
+- `check:ex5` still exits 1 on this Mac because of Grok 1.0.106 (excluded).
+- The review's note that the full-suite and live results predated 967cf88 is out of date: every check above ran on the final candidate (all `current`).
+
+### Review
+**Open blockers**: none
+**Non-blocking limitations**: 1 (verify had only the earlier full-suite/live results; since re-run, all current)
+Earlier review (2026-12-09): BLOCK F1–F3, verify BLOCK F4, verify PASS (see Earlier finish).
+PR #12 review (Codex connector, P2 on scripts/tui-steady.mjs:25): tui-steady now checks the backend's release from its initialize userAgent.
+Review verify: BLOCK — 3 unresolved (F2 reopened, F5, F6; latest fixes 3187be1..ed00d8b)
+- F5 [boundary]: a qualifying run skips the backend probe (`requireBackendAdmitted`).
+- F6 [broken-example #3]: the userAgent parser keeps the whole release token (0.175.0-alpha.1).
+- F2 [broken-example #3]: with no backend, the error also names the standalone release and AGENT_LINK_QUALIFY.
+Review verify: PASS (6 of 6 finding(s) fixed; 0 broken-example, 0 regression, 0 boundary; ids: none; 1 limitation(s); codex, latest fixes ed00d8b..967cf88)
