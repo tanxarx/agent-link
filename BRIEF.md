@@ -43,3 +43,47 @@ word can never open an unjoined TUI), and still fails for anything else. The wat
 - Evidence of the refusal: `~/.local/state/agent-link/codex-watch/runs/0.175.0-2026-12-09T02-39-18-206Z/compare.log` (`subcommands {"removed":["apply","cloud"]}`, `FAIL documented subcommands removed`). 0.175.0 `codex apply|a|cloud|cloud-tasks --help` → `error: unrecognized subcommand`.
 - After Finish, making the owner's live session join needs `node dist/codex-watch.js --reset 0.175.0` then a watcher run on the owner's state: outside this directory, so ask the owner.
 - Plan: ex1-before-fix → compare rule + stub-binary tests → ex1/ex2 → docs (codex-watch.md, install.ts comment) → ex3 live → ex4 → review.
+
+## Finish
+**Outcome**: incomplete
+**Candidate**: d764eeb64b42
+**Intent**: f37c3f57c899 (revision 1)
+**Run**: `npm run build && node scripts/compare-codex.mjs 0.174.0 0.175.0`  (prints `RESULT: relied-upon surface unchanged`; admitting on the owner's real state is `node dist/codex-watch.js --reset 0.175.0 && node dist/codex-watch.js`, ~1.5 min, not run: owner's state)
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | Real compare 0.174.0 → 0.175.0 passes; apply, cloud reported refused | pass | `ex1`; fails before (`ex1-before-fix`) |
+| 2 | Removed subcommand passes only when passthrough and refused; fails otherwise | pass, with review F4/F5 open | `ex2` (13 tests); the review found two crafted outputs the matcher misreads as a refusal |
+| 3 | Real watcher admits 0.175.0 against 0.174.0, every step passing (isolated state) | pass | `ex3` |
+| 4 | Full suite passes | pass | `ex4` (96 tests) |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| ex1-before-fix | FAIL | 1 | 2026-12-09T08:39:41Z | 1 | 1 | STALE c712773b7f13 | `node scripts/compare-codex.mjs 0.174.0 0.175.0` |
+| ex2 | pass | 0 | 2026-12-09T08:49:31Z | 2 | 7 | current | `node --test test/compare-codex.test.mjs` |
+| ex1 | pass | 0 | 2026-12-09T08:49:33Z | 1 | 4 | current | `bash -o pipefail -c out=\$\(node\ scripts/compare-codex.mjs\ 0.174.0\ 0.175.0\)\;\ echo\ \"\$out\"\;\ echo\ \"\$out\"\ \\|\ grep\ -q\ \"removed\ passthrough\ subcommand\ apply:\ refused\ by\ 0.175.0\"\ \&\&\ echo\ \"\$out\"\ \\|\ grep\ -q\ \"removed\ passthrough\ subcommand\ cloud:\ refused\ by\ 0.175.0\"\ \&\&\ echo\ \"\$out\"\ \\|\ grep\ -q\ \"RESULT:\ relied-upon\ surface\ unchanged\"` |
+| ex4 | pass | 0 | 2026-12-09T08:49:34Z | 80 | 3 | current | `bash -o pipefail -c npm\ run\ build\ \&\&\ npm\ test` |
+| ex3 | pass | 0 | 2026-12-09T08:50:55Z | 66 | 3 | current | `node scripts/watch-e2e.mjs --candidate 0.175.0 --baseline 0.174.0` |
+
+Source: .build/builds/b-20261209-admit-codex-0-175-0-ccd6/checks.log — 5 check name(s) ran, 0 listed but not run, 1 stale. Current candidate: d764eeb64b42.
+Latest output per check: /Users/tanujsharma/Projects/agent-link/.git/build-lane/builds/b-20261209-admit-codex-0-175-0-ccd6/output/<name>.log (outside the working tree, never committed).
+
+### Tests
+- Extended `test/compare-codex.test.mjs` with a stub release binary: removed passthrough words refused (pass), taken as a prompt (fail), a removed TUI word (fail), no binary to ask (fail), a signal-killed probe (fail, F1), a refusal on stdout with double quotes (pass, F2), a timed-out probe (fail, F3; mutation-checked).
+
+### Intent changes since the brief
+none
+
+### Limitations
+- Review findings F4 and F5 (broken-example #2) are unresolved after the repair budget: the refusal matcher joins stderr and stdout, so text split across the two streams can look like a refusal (F4); and `['"]` lets a mismatched quote (`'apply"preview'`) count as refusing `apply` (F5). Both need a release binary that prints crafted output and exits non-zero; Codex 0.175.0 prints `error: unrecognized subcommand 'apply'` on stderr. Fix: test each stream on its own and require matching quotes.
+- 0.175.0 is admitted only in the checks' isolated state. The owner's watcher still holds 0.175.0 at `needs-owner` until `node dist/codex-watch.js --reset 0.175.0` and a watcher run (owner's state, not touched by this build).
+- The probe asks about documented names only; the removed aliases `a` and `cloud-tasks` were checked by hand (0.175.0 refuses both).
+
+### Review
+**Open blockers**: 2 broken-example (F4, F5); 0 regression; 0 boundary
+**Non-blocking limitations**: none
+Review: BLOCK — 1 blocking finding(s) (F1)
+Review verify: BLOCK — F1 fixed (probe must exit with an error code, no signal); new F2 (regression: stdout/double quotes rejected), F3 (timeout counted as refusal)
+Review verify: BLOCK — F2 fixed (either stream, either quote), F3 fixed (ETIMEDOUT/spawn error not a refusal); new F4, F5 open
