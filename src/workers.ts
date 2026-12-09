@@ -10,7 +10,7 @@ import { Router } from './router.js';
 import type { Codex } from './codex.js';
 import { RPC, NativeError } from './rpc.js';
 import * as procs from './procs.js';
-import { observe, readStart, systemProbe, type Probe } from './identity.js';
+import { judge, observe, readStart, systemProbe, type Probe } from './identity.js';
 import { APIError } from './errors.js';
 
 const version: string = createRequire(import.meta.url)('../package.json').version;
@@ -158,10 +158,11 @@ export class Workers {
       throw new APIError('NAME_TAKEN', `the name ${w.name} was taken while spawning`);
     if (!e.pid) refuse('the endpoint has no process id yet');
     if (!w.pane_pid || !w.pane_start) refuse('its pane start is unknown (the pane was not recorded with its start)');
-    const pane = observe({ pid: w.pane_pid!, start: w.pane_start }, this.identity);
-    if (pane !== 'same') refuse(pane === 'unknown' ? `its pane process ${w.pane_pid} could not be confirmed` : `its pane process ${w.pane_pid} is gone or replaced`);
+    // One snapshot decides both: the pane pid is still the recorded process in it, and the tree is read from it.
     let table: ReturnType<typeof procs.snapshot> | undefined;
     try { table = this.procs.snapshot(); } catch { refuse('the process table could not be read'); }
+    const seen = table!.starts.has(w.pane_pid!) ? judge(table!.starts.get(w.pane_pid!)!, w.pane_start) : 'gone';
+    if (seen !== 'same') refuse(seen === 'unknown' ? `its pane process ${w.pane_pid} could not be confirmed` : `its pane process ${w.pane_pid} is gone or replaced`);
     const tree = new Set([w.pane_pid!, ...procs.descendants(w.pane_pid!, table!.parents)]);
     if (!tree.has(e.pid!)) refuse(`endpoint pid ${e.pid} is not the pane process ${w.pane_pid} or its descendant`);
     const inPane = this.store.endpoints().filter(o => o.joined && o.harness === 'codex' && o.pid && tree.has(o.pid));

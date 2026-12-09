@@ -780,3 +780,55 @@ test('kill: with thread/read failing, listed background terminals are still term
   assert.deepEqual(k.json.terminals.map(x => [x.processId, x.terminated]), [['proc-1', true]]);
   await until(() => !alive(term.osPid), 'the listed terminal\'s process is gone');
 });
+
+// Review F1: the fallback's re-check and its kill target the session by its tmux id, so a same-named replacement that
+// appears between them is never killed. A tmux wrapper swaps the session at exactly that moment.
+test('spawn robust: a replacement that takes the session name between the tag re-check and the kill is never killed', async t => {
+  const h = await harness(t);
+  const real = execFileSync('which', ['tmux'], { encoding: 'utf8' }).trim();
+  const wrap = join(h.dir, 'tmux-wrap'), count = join(h.dir, 'show-count');
+  await writeFile(wrap, `#!/bin/sh
+if [ "$3" = "show-environment" ]; then
+  n=$(( $(cat ${JSON.stringify(count)} 2>/dev/null || echo 0) + 1 )); echo $n > ${JSON.stringify(count)}
+  if [ $n -eq 2 ]; then ${JSON.stringify(real)} -S "$2" kill-session -t =al-race; ${JSON.stringify(real)} -S "$2" new-session -d -s al-race sleep 600; fi
+fi
+exec ${JSON.stringify(real)} "$@"
+`); await chmod(wrap, 0o755);
+  const child = h.start(['spawn', 'codex', '--name', 'race', '--cwd', h.work, '--timeout', '6s', '--env', 'FAKE_CODEX_MODE=silent', '--env', 'FAKE_CODEX_STAY=1', '--json'], { AGENT_LINK_TMUX_BIN: wrap });
+  const done = finished(child);
+  await until(async () => { const [x] = await h.owner('workers', { name: 'race' }); return x?.state === 'starting' && x.pid && x; }, 'joined');
+  await h.daemon.close();
+  const r = await done;
+  assert.equal(r.code, 1, r.stdout);
+  assert.equal(Number(await readFile(count, 'utf8')), 2, 'the fallback read the tag twice');
+  assert.ok(sessions(h).includes('al-race'), 'the replacement that took the name is still there');
+  const replacement = Number(h.tmux('display-message', '-p', '-t', '=al-race:', '#{pane_pid}'));
+  assert.equal(alive(replacement), true);
+});
+
+// Review F3: a session the CLI cannot reach (its socket refuses this user) is never reported gone.
+test('spawn robust: daemon gone and the tmux socket unreachable; the CLI leaves the session and does not call it gone', async t => {
+  const h = await harness(t);
+  const child = h.start(['spawn', 'codex', '--name', 'shut', '--cwd', h.work, '--timeout', '6s', '--env', 'FAKE_CODEX_MODE=silent', '--env', 'FAKE_CODEX_STAY=1', '--json']);
+  const done = finished(child);
+  await until(async () => { const [x] = await h.owner('workers', { name: 'shut' }); return x?.state === 'starting' && x.pid && x; }, 'joined');
+  await h.daemon.close();
+  await chmod(h.tmuxSocket, 0o000); t.after(() => chmod(h.tmuxSocket, 0o700).catch(() => {}));
+  const r = await done;
+  await chmod(h.tmuxSocket, 0o700);
+  assert.equal(r.code, 1, r.stdout);
+  assert.equal(r.json.cleanup.pane.gone, false, JSON.stringify(r.json.cleanup));
+  assert.ok(r.json.cleanup.unconfirmed.some(u => /could not be inspected/.test(u)), JSON.stringify(r.json.cleanup));
+  assert.ok(sessions(h).includes('al-shut'), 'the session was left alone');
+});
+
+// Review F2: the pane's identity is judged in the same snapshot its tree is read from; a pane pid that no longer is the
+// recorded process refuses the bind even when the endpoint sits in that pid's tree.
+test('bind: a pane pid whose start no longer matches the recorded one is refused, with the endpoint inside its tree', async t => {
+  const h = await harness(t);
+  const a = await boundPane(h, 'bd-reuse');
+  const other = a.w.pane_start === 'Mon Jan  1 00:00:00 2024' ? 'Tue Jan  2 00:00:00 2024' : 'Mon Jan  1 00:00:00 2024';
+  h.daemon.store.db.prepare('UPDATE workers SET pane_start=? WHERE id=?').run(other, a.w.id);
+  await refused(h.owner('worker.bind', { id: a.w.id, endpoint_id: codexEndpoint(h, a.child).id }), /is gone or replaced/);
+  assert.equal((await h.owner('workers', { name: 'bd-reuse' }))[0].endpoint_id, null);
+});

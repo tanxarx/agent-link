@@ -47,3 +47,8 @@ process tree. A kill still terminates background terminals when `thread/read` fa
   - The CLI loop is unchanged; its join_timeout message carries the last bind refusal.
   - `stopLocally` checks the tag, stops the pane tree, re-checks the tag, then kills the session; an untagged or uninspectable session is left alone and reported.
   - `native()` carries on to the terminals after `thread/read` fails.
+- Review BLOCK (3) fixes:
+  - F1: the CLI fallback resolves the session to its tmux id once; both tag reads and the kill target the id. Tested with a tmux wrapper that swaps in a replacement at the re-check.
+  - F2: bind judges the pane's recorded start in the same snapshot its tree comes from.
+  - F3: "gone" only when tmux says so (no session or server, socket missing or refused); anything else is reported and left alone.
+
