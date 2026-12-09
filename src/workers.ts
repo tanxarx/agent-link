@@ -11,6 +11,7 @@ import type { Codex } from './codex.js';
 import { RPC, NativeError } from './rpc.js';
 import * as procs from './procs.js';
 import { processStart } from './peers.js';
+import { observe, readStart, systemProbe, type Probe } from './identity.js';
 import { APIError } from './errors.js';
 
 const version: string = createRequire(import.meta.url)('../package.json').version;
@@ -53,6 +54,10 @@ export class Workers {
   private last = 0; private leases = 0;
   /** Process control, replaceable in tests (a process that survives SIGKILL can't be made on demand). */
   procs = procs;
+  /** The process observation for leases and the TUI stop; replaceable in tests, like `procs`. */
+  identity: Probe = systemProbe;
+  /** Consecutive unknown lease observations per worker; reported once when they persist. */
+  private undecided = new Map<string, number>();
   constructor(readonly store: Store, readonly router: Router, readonly codex: Codex | undefined, readonly service: Endpoint,
     readonly options: WorkerOptions = {}, readonly backend?: string, readonly notify: (title: string, text: string) => void = macNotification) {}
   scopes() { return resolve(this.options.scopes ?? join(homedir(), '.config', 'agent-link', 'scopes')); }
@@ -117,6 +122,10 @@ export class Workers {
       for (const pid of r.ancestors) { orchestrator = peers.find(e => e.pid === pid); if (orchestrator) break; }
     }
     const spawner = Number.isSafeInteger(r.spawner_pid) && r.spawner_pid > 0 ? r.spawner_pid as number : null;
+    // A lease needs a baseline: without the spawner's start the reaper could never tell its exit from a reused pid.
+    const spawnerStart = spawner ? readStart(spawner, this.identity) : undefined;
+    if (spawner && !spawnerStart)
+      throw new APIError('SPAWNER_UNKNOWN', `could not read the start time of the spawning process (pid ${spawner}); nothing was reserved, try again`);
     const now = Date.now();
     const w: Worker = { id: uid('wk'), name: r.name, request_id: requestId,
       state: 'spawning', reason: null, created: now, updated: now, cwd: r.cwd, worktree: r.worktree ?? null, branch: r.branch ?? null,
@@ -124,7 +133,7 @@ export class Workers {
       endpoint_id: null, thread_id: null, pid: null, pid_start: null, tmux_session: null, tmux_socket: null, pane_id: null, pane_pid: null,
       codex_bin: typeof r.codex_bin === 'string' ? r.codex_bin : null, kickoff_turn: null, joined_ms: null, ready_ms: null,
       tmux_bin: typeof r.tmux_bin === 'string' && r.tmux_bin.startsWith('/') ? r.tmux_bin : null,
-      spawner_pid: spawner, spawner_start: spawner ? processStart(spawner) ?? null : null };
+      spawner_pid: spawner, spawner_start: spawnerStart ?? null };
     this.store.insertWorker(w);
     return { existing: false, worker: this.view(w), kickoff: kickoff(w, orchestrator, scope) };
   }
@@ -200,14 +209,19 @@ export class Workers {
       if (w.thread_id) await this.native(w.thread_id, report);
       if (report.errors.length) unconfirmed.push(...report.errors.map((e: any) => `${e.step}: ${e.error}`));
       const roots = [...new Set([...report.terminals.map((t: any) => t.osPid).filter(Boolean), ...(w.thread_id ? this.procs.threadProcesses(w.thread_id) : [])])];
-      const commands = await this.procs.stopTrees(roots);
-      report.commands_stopped = commands.stopped; report.commands_alive = commands.alive;
+      const commands = await this.procs.stopTrees(roots, this.identity);
+      report.commands_stopped = commands.stopped; report.commands_alive = commands.alive; report.commands_unknown = commands.unknown ?? [];
       if (commands.alive.length) unconfirmed.push(`commands still alive: ${commands.alive.join(', ')}`);
+      if (report.commands_unknown.length) unconfirmed.push(`commands not confirmed stopped (identity unreadable): ${report.commands_unknown.join(', ')}`);
       if (w.pid) {
         // Never signal a reused pid: the TUI must still be the process that joined.
-        const same = w.pid_start && processStart(w.pid) === w.pid_start;
-        report.tui = same ? { pid: w.pid, ...(await this.procs.stopTrees([w.pid])) } : { pid: w.pid, stopped: [], alive: [], note: 'not running' };
+        const seen = observe({ pid: w.pid, start: w.pid_start }, this.identity);
+        const tree = seen === 'same' ? await this.procs.stopTrees([w.pid], this.identity) : undefined;
+        report.tui = tree ? { pid: w.pid, ...tree, unknown: tree.unknown ?? [] }
+          : seen === 'unknown' ? { pid: w.pid, stopped: [], alive: [], unknown: [w.pid], note: 'identity unreadable; left alone' }
+          : { pid: w.pid, stopped: [], alive: [], unknown: [], note: 'not running' };
         if (report.tui.alive.length) unconfirmed.push(`TUI processes still alive: ${report.tui.alive.join(', ')}`);
+        if (report.tui.unknown?.length) unconfirmed.push(`TUI processes not confirmed stopped (identity unreadable): ${report.tui.unknown.join(', ')}`);
       }
       report.pane = null;
       if (w.tmux_session) {
@@ -217,19 +231,20 @@ export class Workers {
         if (!bin) unconfirmed.push(`pane: no tmux binary found to stop session ${session}`);
         else {
           const tmux = procs.tmux(bin, w.tmux_socket);
-          if ((await tmux('has-session', '-t', `=${session}`)).code !== 0) report.pane = { session, gone: true, processes_stopped: [], processes_alive: [] };
+          if ((await tmux('has-session', '-t', `=${session}`)).code !== 0) report.pane = { session, gone: true, processes_stopped: [], processes_alive: [], processes_unknown: [] };
           else if (!await this.owns(tmux, w)) {
             report.pane = { session, gone: false, note: 'not this worker\'s session; left alone' };
             unconfirmed.push(`pane: a tmux session ${session} exists but carries neither this worker's AGENT_LINK_WORKER tag nor its recorded pane; left alone`);
           } else {
             const panes = await tmux('list-panes', '-s', '-t', `=${session}`, '-F', '#{pane_pid}');
             const pids = panes.code === 0 ? panes.stdout.split('\n').map(Number).filter(Boolean) : [];
-            const leftovers = await this.procs.stopTrees(pids);
+            const leftovers = await this.procs.stopTrees(pids, this.identity);
             await tmux('kill-session', '-t', `=${session}`);
             const gone = (await tmux('has-session', '-t', `=${session}`)).code !== 0;
-            report.pane = { session, gone, processes_stopped: leftovers.stopped, processes_alive: leftovers.alive };
+            report.pane = { session, gone, processes_stopped: leftovers.stopped, processes_alive: leftovers.alive, processes_unknown: leftovers.unknown ?? [] };
             if (!gone) unconfirmed.push(`pane: tmux session ${session} is still there`);
             if (leftovers.alive.length) unconfirmed.push(`pane processes still alive: ${leftovers.alive.join(', ')}`);
+            if (report.pane.processes_unknown.length) unconfirmed.push(`pane processes not confirmed stopped (identity unreadable): ${report.pane.processes_unknown.join(', ')}`);
           }
         }
       }
@@ -364,10 +379,23 @@ export class Workers {
     const leases = now - this.leases >= 2000; if (leases) this.leases = now;
     for (const w of this.store.workers().filter(w => w.state === 'spawning' || w.state === 'starting')) {
       if (!leases || !w.spawner_pid || this.killing.has(w.id)) continue;
-      if (alive(w.spawner_pid) && processStart(w.spawner_pid) === w.spawner_start) continue;
+      // Only positive evidence reaps: the spawner's pid is free or belongs to another process. A row from before
+      // spawner_start was recorded can still be found absent; a live pid with no baseline stays unknown.
+      const seen = observe({ pid: w.spawner_pid, start: w.spawner_start }, this.identity);
+      if (seen === 'same') { this.undecided.delete(w.id); continue; }
+      if (seen === 'unknown') {
+        const n = (this.undecided.get(w.id) ?? 0) + 1; this.undecided.set(w.id, n);
+        if (n === 5) console.error(`spawn ${w.name}: cannot tell whether its spawn command (pid ${w.spawner_pid}) is still running (ps failed or no recorded start); left alone, still checking`);
+        continue;
+      }
+      this.undecided.delete(w.id);
+      // A fresh read: the same lease on a worker that is still spawning or starting, and no kill already running.
+      const fresh = this.store.workers().find(x => x.id === w.id);
+      if (!fresh || !['spawning', 'starting'].includes(fresh.state) || fresh.spawner_pid !== w.spawner_pid || fresh.spawner_start !== w.spawner_start || this.killing.has(w.id)) continue;
       void this.kill({ id: w.id, state: 'failed', reason: `spawn_abandoned: the spawn command (pid ${w.spawner_pid}) exited before the worker was ready` })
         .catch(error => console.error(`abandoned spawn ${w.name}: ${String(error)}`));
     }
+    for (const id of this.undecided.keys()) if (!this.store.workers().some(w => w.id === id && (w.state === 'spawning' || w.state === 'starting'))) this.undecided.delete(id);
     for (const w of this.store.workers().filter(w => w.state === 'starting' || w.state === 'ready')) {
       if (this.killing.has(w.id)) continue;
       const track = w.thread_id ? this.codex?.tracks.get(w.thread_id) : undefined;

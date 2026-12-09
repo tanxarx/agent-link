@@ -1,18 +1,30 @@
 import { lstat, readFile, writeFile, unlink, rename } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { processStart } from './peers.js';
+import { observe, readStart, systemProbe, validStart, type Probe } from './identity.js';
 import { removeOwnedSocket } from './ipc.js';
 
-/** Recovery only removes exact recorded socket inodes owned by a proven-dead daemon. */
-export async function acquireLock(dir: string) {
+/** Recovery only removes exact recorded socket inodes owned by a daemon proven gone: its pid is free (ESRCH) or now
+ * belongs to another process. A record whose daemon cannot be confirmed gone is left untouched. */
+export async function acquireLock(dir: string, probe: Probe = systemProbe) {
   const path = join(dir, 'daemon.json');
+  // This daemon's own start comes first: without it there is no record to write, so nothing stale is touched either.
+  const start = readStart(process.pid, probe);
+  if (!start) throw new Error('agent-linkd could not read its own process start time (ps failed); nothing was changed, try again');
   const prior = await lstat(path).catch(e => { if (e.code === 'ENOENT') return; throw e; });
   if (prior) {
     if (!prior.isFile() || prior.isSymbolicLink() || prior.uid !== process.getuid?.()) throw new Error('unsafe daemon ownership record');
     const record = JSON.parse(await readFile(path, 'utf8'));
-    if (!Number.isSafeInteger(record.pid) || typeof record.start !== 'string' || !record.owner) throw new Error('invalid daemon ownership record; inspect manually');
-    if (processStart(record.pid) === record.start) throw new Error('agent-linkd is already running');
+    // A record with no start came from a daemon that started while `ps` was failing (JSON drops an undefined start).
+    if (!Number.isSafeInteger(record.pid) || (record.start !== undefined && record.start !== null && typeof record.start !== 'string') || !record.owner)
+      throw new Error('invalid daemon ownership record; inspect manually');
+    const seen = observe({ pid: record.pid, start: record.start }, probe);
+    if (seen === 'same') throw new Error('agent-linkd is already running');
+    if (seen === 'unknown') {
+      if (!validStart(record.start))
+        throw new Error(`the daemon record ${path} has no usable start time and its pid ${record.pid} is still running, so agent-linkd cannot tell whether that process is a daemon; check pid ${record.pid}, and remove ${path} if it is not agent-linkd`);
+      throw new Error(`agent-linkd could not confirm whether the recorded daemon (pid ${record.pid}) is still running (ps failed or gave no usable start time); its lock and sockets were left alone, try again`);
+    }
     for (const entry of record.sockets ?? []) {
       if (dirname(entry.path) !== dir || !Number.isSafeInteger(entry.inode)) throw new Error('invalid recorded socket');
       await removeOwnedSocket(entry.path, entry.inode);
@@ -21,7 +33,7 @@ export async function acquireLock(dir: string) {
     if (current.ino !== prior.ino) throw new Error('daemon record changed concurrently');
     await unlink(path);
   }
-  const record = { pid: process.pid, start: processStart(process.pid)!, owner: randomUUID(), sockets: [] as { path: string; inode: number }[] };
+  const record = { pid: process.pid, start, owner: randomUUID(), sockets: [] as { path: string; inode: number }[] };
   await writeFile(path, JSON.stringify(record), { flag: 'wx', mode: 0o600 });
   return {
     async socket(socket: string) {

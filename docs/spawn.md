@@ -148,9 +148,15 @@ leave it half-done, and a second kill of the same worker joins the first. The or
 6. Worktree: kept by default. `--remove-worktree` removes it only if `git status` is clean.
 
 It prints what it confirmed: `interrupted`, `terminals`, `commands_stopped`, `commands_alive`,
-`tui`, `pane`, `endpoint_left`, `dropped`, `worktree`, plus `unconfirmed`, one line per step it
-could not show finished. Examples: an app-server it couldn't reach (`interrupt: …`, `terminals: …`),
-a process or session still alive. With anything unconfirmed, `state` is `kill_unconfirmed` and the
+`commands_unknown`, `tui` (with `stopped`, `alive`, `unknown`), `pane` (with `processes_stopped`,
+`processes_alive`, `processes_unknown`), `endpoint_left`, `dropped`, `worktree`, plus `unconfirmed`, one
+line per step it could not show finished. Examples: an app-server it couldn't reach (`interrupt: …`,
+`terminals: …`), a process or session still alive, a process whose identity it could not read.
+
+Every process is identified by its pid and start time, captured with the tree and checked again right
+before TERM and before KILL. A pid that now belongs to another process is not signalled and counts as
+stopped (the captured process is gone). A pid whose identity cannot be read (`ps` failed) is not
+signalled and is listed under `…_unknown` and in `unconfirmed`, never as stopped. With anything unconfirmed, `state` is `kill_unconfirmed` and the
 exit code is 1.
 
 ## Not included
