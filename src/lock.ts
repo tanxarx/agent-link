@@ -18,9 +18,9 @@ export async function acquireLock(dir: string, probe: Probe = systemProbe) {
     // A record with no start came from a daemon that started while `ps` was failing (JSON drops an undefined start).
     if (!Number.isSafeInteger(record.pid) || (record.start !== undefined && record.start !== null && typeof record.start !== 'string') || !record.owner)
       throw new Error('invalid daemon ownership record; inspect manually');
-    // A record carrying this daemon's own pid: its start was just read, so it is decided without a second read. Only this
-    // process's own start makes it the same process; otherwise the recorded process is gone and its pid is now ours.
-    const seen = record.pid === process.pid ? (judge(start, record.start) === 'same' ? 'same' : 'different') : observe({ pid: record.pid, start: record.start }, probe);
+    // A record carrying this daemon's own pid: its start was just read, so it is judged without a second read. A record
+    // with no usable start has no baseline even then (unknown), like any other.
+    const seen = record.pid === process.pid ? judge(start, record.start) : observe({ pid: record.pid, start: record.start }, probe);
     if (seen === 'same') throw new Error('agent-linkd is already running');
     if (seen === 'unknown') {
       // Decided from the record alone: with a valid start, unknown can only mean a read failed now; without one, the

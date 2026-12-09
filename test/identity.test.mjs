@@ -157,12 +157,16 @@ test('lock: only absent or different recovers; same and unknown leave the lock a
   assert.equal(reads, 1, 'no reread');
   s.untouched();
   // A stale record whose pid is now this daemon's own: decided from the one self read, never read again.
-  for (const [record, expect] of [[{ pid: process.pid, start: B }, 'recover'], [{ pid: process.pid }, 'recover'], [{ pid: process.pid, start: 'garbage' }, 'recover'], [{ pid: process.pid, start: A }, 'running']]) {
+  // A different valid start recovers; this process's own start is already running; no usable start has no baseline.
+  for (const [record, expect] of [[{ pid: process.pid, start: B }, 'recover'], [{ pid: process.pid }, 'no baseline'], [{ pid: process.pid, start: 'garbage' }, 'no baseline'], [{ pid: process.pid, start: A }, 'running']]) {
     s = await recorded(t, record);
     let selfReads = 0; const base = probe(self);
     const once = { ...base, starts: pids => { if (pids.includes(process.pid) && ++selfReads > 1) return new Map(); return base.starts(pids); } };
     if (expect === 'running') { await assert.rejects(acquireLock(s.dir, once), /already running/); s.untouched(); }
-    else { await (await acquireLock(s.dir, once)).release(); assert.equal(existsSync(s.sock), false, `recovered: ${JSON.stringify(record)}`); }
+    else if (expect === 'no baseline') {
+      await assert.rejects(acquireLock(s.dir, once), e => { assert.match(e.message, /has no usable start time/); assert.match(e.message, new RegExp(`pid ${process.pid}`)); assert.doesNotMatch(e.message, /try again/); return true; });
+      s.untouched();
+    } else { await (await acquireLock(s.dir, once)).release(); assert.equal(existsSync(s.sock), false, `recovered: ${JSON.stringify(record)}`); }
     assert.equal(selfReads, 1, 'one read of its own pid');
   }
   // A previous release's non-C record whose daemon is gone: recovered like any absent one.
