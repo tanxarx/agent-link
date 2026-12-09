@@ -61,3 +61,70 @@ lease reaper, `worker.reserve` and `stopTrees` act only on positive evidence and
 - Second full review (intent changed by D3) BLOCK, 7 findings, fixed: F1 starts compared as UTC moments, not text; F2 a legacy match needs `ps` in the caller's locale to print exactly the record and that text to carry the C read's time and year; F3 `threadProcesses` reads ancestry inside its best-effort guard; F4 only a record with no start at all gets the manual message; F5 the spawn CLI checks its ancestry and its own start before starting or asking a daemon; F6 the persistent-unknown report is once per worker; F7 test teardown signals through the ChildProcess only. Review limitation noted: a direct `worker.reserve` without `spawner_pid` makes a lease-less row (pre-existing; the CLI always sends it).
 - Verify BLOCK (F2 not fixed; F8–F10 new), last repair: F2/F8 a legacy record matches only if `ps` in the caller's locale prints it exactly and its numbers carry the C read's year, h-m-s in order and day (works for de, en_GB, fr, ko, ja, zh layouts); F9 the CLI's own-start pre-check runs only when no daemon answers, so a replayed request id reaches the daemon; F10 "try again" only when a read failed (the pid's C read, or a legacy read), otherwise the owner message quotes the unusable start.
 - Plan: `src/identity.ts` (observe/observeAll/readStart over an injectable probe) → lock → reserve + lease reaper → stopTrees + kill report → tests.
+
+## Finish
+**Outcome**: incomplete
+**Candidate**: 0b18b528cb80
+**Intent**: 88af14b39e55 (revision 4)
+**Run**: `cd .build/lanes/hardening && npm run build && node --test test/identity.test.mjs test/lock-daemon.test.mjs`
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | Second daemon with `ps` failing exits retryable; first keeps lock and sockets | pass | `ex1` (fails before the change: `ex1-before-fix`, the old second daemon took over and kept running) |
+| 2 | Spawning worker not reaped while `ps` fails; reaped once its CLI is gone | pass | `ex2` |
+| 3 | Changed identity between TERM and KILL is not confirmed | superseded → #6 | agent-link-61 for the owner, 2026-12-09 (D1) |
+| 4 | Observation's four answers; lock and lease act on each | pass (check); review findings F2, F4 open | `ex4` |
+| 5 | Full suite passes, incl. cli clean restart and the two abandon tests | pass (check); review finding F12 open | `tests` (116/116) |
+| 6 | Identity change between TERM and KILL: no KILL; reused pid stopped, unreadable unknown | pass | `ex6` |
+| 7 | Same C-layout start under en_GB/de_DE callers; de_DE spawn+kill confirmed | pass | `ex7` (fails before: `ex7-before-fix`, `ex7-bind-before-fix`) |
+| 8 | `spawner_unknown` JSON from the spawn CLI, nothing reserved | pass (check); review finding F11 open | `ex8` (fails before: `ex8-before-fix`) |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| baseline | pass | 0 | 2026-12-09T11:06:22Z | 80 | 1 | STALE eea0d6aa2892 | `bash -o pipefail -c npm\ run\ build\ \&\&\ npm\ test\ 2\>\&1\ \\|\ tail\ -25` |
+| ex1-before-fix | FAIL | 1 | 2026-12-09T11:16:53Z | 15 | 2 | STALE f8813f18a58c | `bash -o pipefail -c cd\ .build/t/before\ \&\&\ node\ --test\ test/lock-daemon.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|expected\\|actual\\|#\ \(pass\\|fail\)\"` |
+| ex1 | pass | 0 | 2026-12-09T11:47:32Z | 16 | 5 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ test/lock-daemon.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|expected\\|actual\\|#\ \(pass\\|fail\)\"` |
+| ex2 | pass | 0 | 2026-12-09T11:47:48Z | 32 | 5 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ --test-name-pattern=\'\^lease:\ with\ ps\ failing\'\ test/spawn.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|expected\\|actual\\|#\ \(pass\\|fail\)\"` |
+| ex6 | pass | 0 | 2026-12-09T11:49:03Z | 11 | 5 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ --test-name-pattern=\'\^stopTrees\'\ test/identity.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|expected\\|actual\\|#\ \(pass\\|fail\)\"` |
+| ex4 | pass | 0 | 2026-12-09T11:48:21Z | 42 | 5 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ --test-name-pattern=\'\^\(identity\\|lock\\|procs\):\'\ test/identity.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|expected\\|actual\\|#\ \(pass\\|fail\)\"\ \&\&\ node\ --test\ --test-name-pattern=\'\^\(lease\\|kill:\ with\ ps\ failing\)\'\ test/spawn.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|expected\\|actual\\|#\ \(pass\\|fail\)\"` |
+| tests | pass | 0 | 2026-12-09T11:49:18Z | 120 | 5 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ npm\ test\ 2\>\&1\ \\|\ grep\ -E\ \'\^not\ ok\\|\^#\ \(tests\\|pass\\|fail\)\'` |
+| ex7-before-fix | FAIL | 1 | 2026-12-09T11:22:21Z | 1 | 1 | STALE 4f072601c1fe | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ --test-name-pattern=\"any\ locale\"\ test/identity.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|expected\\|actual\\|#\ \(pass\\|fail\)\"` |
+| ex8-before-fix | FAIL | 1 | 2026-12-09T11:22:22Z | 1 | 1 | STALE 4f072601c1fe | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ --test-name-pattern=\"cannot\ be\ read\ is\ refused\"\ test/spawn.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|expected\\|actual\\|#\ \(pass\\|fail\)\"` |
+| ex7 | pass | 0 | 2026-12-09T11:49:13Z | 3 | 5 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ --test-name-pattern=\'any\ locale\\|another\ locale\ layout\'\ test/identity.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|expected\\|actual\\|#\ \(pass\\|fail\)\"\ \&\&\ node\ --test\ --test-name-pattern=\'non-C\ locale\'\ test/spawn.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|expected\\|actual\\|#\ \(pass\\|fail\)\"` |
+| ex8 | pass | 0 | 2026-12-09T11:49:16Z | 2 | 5 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ --test-name-pattern=\'cannot\ be\ read\ is\ refused\'\ test/spawn.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|expected\\|actual\\|#\ \(pass\\|fail\)\"` |
+| ex7-bind-before-fix | FAIL | 1 | 2026-12-09T11:23:05Z | 2 | 1 | STALE 892323496494 | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ --test-name-pattern=\"non-C\ locale\"\ test/spawn.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|expected\\|actual\\|#\ \(pass\\|fail\)\"` |
+| ex3 | not run | — | — | — | 0 | — | — |
+
+Source: .build/builds/b-20261209-process-identity-for-des-d445/checks.log — 12 check name(s) ran, 1 listed but not run, 5 stale. Current candidate: 0b18b528cb80.
+Latest output per check: /Users/tanujsharma/Projects/agent-link/.git/worktrees/hardening/build-lane/builds/b-20261209-process-identity-for-des-d445/output/<name>.log (outside the working tree, never committed).
+
+(`ex3` is superseded by #6 and was never run. Before-fix runs: `ex1-before-fix`, `ex7-before-fix`, `ex7-bind-before-fix` and `ex8-before-fix` all FAIL on the code before their fix, as intended. `baseline`: 100/100 on the untouched tree.)
+
+### Tests
+- Added `test/identity.test.mjs`: the observation (four answers, impossible starts, failed `ps`, moments not text, locale pinning, legacy layouts), lock consumer cases, and `stopTrees` re-checks with a probe that changes identity between TERM and KILL.
+- Added `test/lock-daemon.test.mjs`: real daemon processes, a failing `ps` first on PATH for the second.
+- Extended `test/spawn.test.mjs`: lease cases (ps failing, reused pid, old row with no start, reservation refusal through the daemon and the CLI incl. cold start and replay), kill with unreadable identity, and a de_DE spawn + kill. Existing tests unchanged; `cli.test.mjs` clean restart and the two abandon tests pass.
+
+### Intent changes since the brief
+- D1 (2026-12-09, rev 2): agent-link-61 (plan author, for the owner) — example 3 superseded by #6: a reused pid counts as stopped, only an unreadable identity is unconfirmed (plan corrected to match).
+- D2 (2026-12-09, rev 3): builder — added #7 (locale) and #8 (spawner_unknown CLI state) from agent-link-61's review of 2abfaaa.
+- D3 (2026-12-09, rev 4): builder — Exclusions amended: `worker.bind`'s `pid_start` capture moves to the C-layout read here (review F6); the bind redesign stays in build 3.
+
+### Limitations
+- Unresolved after the repair budget (all broken-example; none signals or removes anything on its own):
+  - F2 (#4): a legacy-layout start (previous release, non-C locale) is matched when `ps` in the caller's locale prints exactly the record and its numbers carry the C read's year, h-m-s and day. Contrived text such as `9 widgets 05 g 05 h 42 i 2026` printed by `ps` would still pass; requiring a month would need per-locale month names.
+  - F4 (#4): if the recorded pid's first read fails and an immediate reread succeeds, the lock's message tells the owner to check the pid instead of "try again". Nothing is removed either way.
+  - F11 (#8): if the daemon exits between the CLI's status call and `ensureDaemon()`, a caller with failing `ps` gets `Codex proxy unavailable` on stderr instead of `spawner_unknown` JSON.
+  - F12 (#5): `test/identity.test.mjs` replaces the literal year `2026` to fake a mismatch; in 2027 that substitution is a no-op and the test fails. One-line fix: replace the 4-digit year found in the text.
+- Pre-existing, noted by the review: a direct `worker.reserve` without `spawner_pid` creates a lease-less `spawning` row (the CLI always sends it).
+- Live checks (`check:ex1/5/6`, `scripts/live-*`) not run: they need the owner's go-ahead.
+
+### Review
+**Open blockers**: 4 broken-example (F2, F4, F11, F12); 0 regression; 0 boundary
+**Non-blocking limitations**: 1 (direct `worker.reserve` without `spawner_pid`, pre-existing)
+- `Review: BLOCK — 8 blocking finding(s)` (base 7064bc2): F1–F8 fixed in 0bf19c5.
+- Full review again (required: the intent changed by D3) `Review: BLOCK — 7 blocking finding(s)`: F1–F7 fixed in a7aedb3.
+- `Review verify: BLOCK — 4 unresolved (F2, F8, F9, F10)`: fixed F8–F10 and tightened F2 in 0e9fcd2.
+- `Review verify: BLOCK — 4 unresolved (2 not fixed, 2 new from the fixes; ids: F2, F4, F11, F12)`: repair budget spent.
