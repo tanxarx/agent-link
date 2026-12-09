@@ -89,7 +89,7 @@ test('compare-codex: an unchanged goal surface passes; a changed goal status dif
 // Subcommands removed by a release (Codex 0.175.0 dropped `apply` and `cloud`). The new release is a stub binary
 // that serves its saved surface and answers `<word> --help` with an unrecognized-subcommand error for the words in
 // `refuses`, and with the help (a prompt to the TUI) for any other word.
-async function removed(t, { beforeCmds, afterCmds, refuses, killed, stdoutRefuses, slow, binary = true }) {
+async function removed(t, { beforeCmds, afterCmds, refuses, killed, stdoutRefuses, slow, split, otherWord, binary = true }) {
   await mkdir('.build/runtime', { recursive: true, mode: 0o700 });
   const dir = await mkdtemp(resolve('.build/runtime/cmp-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -105,6 +105,8 @@ if (a[0] === 'app-server') { cpSync(src, a[a.indexOf('--out') + 1], { recursive:
 if (a[0] === '--version') { console.log('codex-cli 9.1.0'); process.exit(0); }
 if (refuses.includes(a[0])) { console.error("error: unrecognized subcommand '" + a[0] + "'"); process.exit(2); }
 if (${JSON.stringify(stdoutRefuses ?? [])}.includes(a[0])) { console.log('error: unrecognized subcommand "' + a[0] + '"'); process.exit(2); }
+if (${JSON.stringify(split ?? [])}.includes(a[0])) { console.log("'" + a[0] + "' accepted as a prompt"); process.stderr.write('renderer failed: unrecognized subcommand '); process.exit(2); }
+if (${JSON.stringify(otherWord ?? [])}.includes(a[0])) { console.error("error: unrecognized subcommand '" + a[0] + '"preview' + "'"); process.exit(2); }
 if (${JSON.stringify(slow ?? [])}.includes(a[0])) { process.on('SIGTERM', () => process.exit(2)); console.error("checking unrecognized subcommand '" + a[0] + "'");
   setTimeout(() => { process.stdout.write(readFileSync(join(src, 'help.txt'), 'utf8')); process.exit(0); }, 5000); }
 else if (${JSON.stringify(killed ?? [])}.includes(a[0])) { console.error("error: unrecognized subcommand '" + a[0] + "'"); process.kill(process.pid, 'SIGTERM'); }
@@ -154,5 +156,16 @@ test('compare-codex: a refusal on stdout or with double quotes still counts', as
 
 test('compare-codex: a probe that times out is not a refusal, even if it then exits with an error', async t => {
   const r = await removed(t, { beforeCmds: all, afterCmds: ['resume', 'fork', 'exec', 'cloud'], refuses: [], slow: ['apply'] });
+  assert.equal(r.code, 1, r.out); assert.match(r.out, /FAIL documented subcommand apply removed but 9\.1\.0 does not refuse it/);
+});
+
+// Review F4, F5: a refusal is read within one stream and names exactly this word.
+test('compare-codex: text split across stdout and stderr is not a refusal', async t => {
+  const r = await removed(t, { beforeCmds: all, afterCmds: ['resume', 'fork', 'exec', 'cloud'], refuses: [], split: ['apply'] });
+  assert.equal(r.code, 1, r.out); assert.match(r.out, /FAIL documented subcommand apply removed but 9\.1\.0 does not refuse it/);
+});
+
+test('compare-codex: a refusal of a different word (mismatched quotes) is not a refusal of this one', async t => {
+  const r = await removed(t, { beforeCmds: all, afterCmds: ['resume', 'fork', 'exec', 'cloud'], refuses: [], otherWord: ['apply'] });
   assert.equal(r.code, 1, r.out); assert.match(r.out, /FAIL documented subcommand apply removed but 9\.1\.0 does not refuse it/);
 });
