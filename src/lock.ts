@@ -1,7 +1,7 @@
 import { lstat, readFile, writeFile, unlink, rename } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { observe, readStart, systemProbe, validStart, type Probe } from './identity.js';
+import { judge, observe, readStart, systemProbe, validStart, type Probe } from './identity.js';
 import { removeOwnedSocket } from './ipc.js';
 
 /** Recovery only removes exact recorded socket inodes owned by a daemon proven gone: its pid is free (ESRCH) or now
@@ -18,7 +18,9 @@ export async function acquireLock(dir: string, probe: Probe = systemProbe) {
     // A record with no start came from a daemon that started while `ps` was failing (JSON drops an undefined start).
     if (!Number.isSafeInteger(record.pid) || (record.start !== undefined && record.start !== null && typeof record.start !== 'string') || !record.owner)
       throw new Error('invalid daemon ownership record; inspect manually');
-    const seen = observe({ pid: record.pid, start: record.start }, probe);
+    // A record carrying this daemon's own pid: its start was just read, so it is decided without a second read. Only this
+    // process's own start makes it the same process; otherwise the recorded process is gone and its pid is now ours.
+    const seen = record.pid === process.pid ? (judge(start, record.start) === 'same' ? 'same' : 'different') : observe({ pid: record.pid, start: record.start }, probe);
     if (seen === 'same') throw new Error('agent-linkd is already running');
     if (seen === 'unknown') {
       // Decided from the record alone: with a valid start, unknown can only mean a read failed now; without one, the

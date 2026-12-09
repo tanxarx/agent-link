@@ -156,6 +156,15 @@ test('lock: only absent or different recovers; same and unknown leave the lock a
   await assert.rejects(acquireLock(s.dir, { ...failing, starts: pids => { if (pids.includes(old)) reads++; return failing.starts(pids); } }), /try again/);
   assert.equal(reads, 1, 'no reread');
   s.untouched();
+  // A stale record whose pid is now this daemon's own: decided from the one self read, never read again.
+  for (const [record, expect] of [[{ pid: process.pid, start: B }, 'recover'], [{ pid: process.pid }, 'recover'], [{ pid: process.pid, start: 'garbage' }, 'recover'], [{ pid: process.pid, start: A }, 'running']]) {
+    s = await recorded(t, record);
+    let selfReads = 0; const base = probe(self);
+    const once = { ...base, starts: pids => { if (pids.includes(process.pid) && ++selfReads > 1) return new Map(); return base.starts(pids); } };
+    if (expect === 'running') { await assert.rejects(acquireLock(s.dir, once), /already running/); s.untouched(); }
+    else { await (await acquireLock(s.dir, once)).release(); assert.equal(existsSync(s.sock), false, `recovered: ${JSON.stringify(record)}`); }
+    assert.equal(selfReads, 1, 'one read of its own pid');
+  }
   // A previous release's non-C record whose daemon is gone: recovered like any absent one.
   s = await recorded(t, { pid: old, start: 'Mi.  9 Dez. 06:00:00 2026' });
   await (await acquireLock(s.dir, probe(self, { [old]: 'absent' }))).release();
