@@ -89,3 +89,53 @@ none
 Review: BLOCK — 1 blocking finding(s) (F1)
 Review verify: BLOCK — F1 fixed (probe must exit with an error code, no signal); new F2 (regression: stdout/double quotes rejected), F3 (timeout counted as refusal)
 Review verify: BLOCK — F2 fixed (either stream, either quote), F3 fixed (ETIMEDOUT/spawn error not a refusal); new F4, F5 open
+
+## Finish
+**Outcome**: incomplete
+**Candidate**: bbfe7c92bc53
+**Intent**: 0135713c99de (revision 2)
+**Run**: `node dist/cli.js hello`  (`"tested": { "codex": "0.175.0" }`: the owner's daemon admits 0.175.0 sessions now)
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | Real compare 0.174.0 → 0.175.0 passes; apply, cloud reported refused | pass | `ex1`; fails before (`ex1-before-fix`) |
+| 2 | Removed subcommand passes only when passthrough and refused; fails otherwise | pass, with review F3 open | `ex2` (17 tests); the review found one more crafted line the matcher misreads |
+| 3 | Real watcher admits 0.175.0 against 0.174.0, every step passing (isolated state) | pass | `ex3` |
+| 4 | Full suite passes | pass | `ex4` (100 tests) |
+| 5 | Owner's watcher state: reset, run, 0.175.0 admitted, daemon reports it | pass | `ex5`: admitted 2026-12-09T09:06:00Z, all four step logs, `hello.tested.codex` = 0.175.0 |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| ex1-before-fix | FAIL | 1 | 2026-12-09T08:39:41Z | 1 | 1 | STALE c712773b7f13 | `node scripts/compare-codex.mjs 0.174.0 0.175.0` |
+| ex2 | pass | 0 | 2026-12-09T09:11:40Z | 4 | 10 | current | `node --test test/compare-codex.test.mjs` |
+| ex1 | pass | 0 | 2026-12-09T09:11:43Z | 1 | 7 | current | `bash -o pipefail -c out=\$\(node\ scripts/compare-codex.mjs\ 0.174.0\ 0.175.0\)\;\ echo\ \"\$out\"\;\ echo\ \"\$out\"\ \\|\ grep\ -q\ \"removed\ passthrough\ subcommand\ apply:\ refused\ by\ 0.175.0\"\ \&\&\ echo\ \"\$out\"\ \\|\ grep\ -q\ \"removed\ passthrough\ subcommand\ cloud:\ refused\ by\ 0.175.0\"\ \&\&\ echo\ \"\$out\"\ \\|\ grep\ -q\ \"RESULT:\ relied-upon\ surface\ unchanged\"` |
+| ex4 | pass | 0 | 2026-12-09T09:11:44Z | 79 | 7 | current | `bash -o pipefail -c npm\ run\ build\ \&\&\ npm\ test` |
+| ex3 | pass | 0 | 2026-12-09T09:13:04Z | 81 | 6 | current | `node scripts/watch-e2e.mjs --candidate 0.175.0 --baseline 0.174.0` |
+| owner-api-flake | pass | 0 | 2026-12-09T09:03:20Z | 12 | 3 | STALE 24010f4d2607 | `node --test --test-name-pattern=subscription:\ ordered\ replay test/owner-api.test.mjs` |
+| ex5 | pass | 0 | 2026-12-09T09:14:25Z | 0 | 4 | current | `node --input-type=module -e $'\nimport { readFileSync, existsSync } from "node:fs"; import { execFileSync } from "node:child_process"; import assert from "node:assert/strict";\nconst S = process.env.HOME + "/.local/state/agent-link";\nconst w = JSON.parse(readFileSync(S + "/codex-watch.json", "utf8")).versions["0.175.0"];\nassert.equal(w.state, "admitted", w.reason);\nconst a = JSON.parse(readFileSync(S + "/codex-admitted.json", "utf8")).versions.find(v => v.version === "0.175.0");\nassert.ok(a && a.evidence === w.evidence);\nfor (const step of ["compare", "steady", "lifecycle", "resume-fork"]) assert.ok(existsSync(a.evidence + "/" + step + ".log"), step);\nassert.match(readFileSync(a.evidence + "/compare.log", "utf8"), /RESULT: relied-upon surface unchanged/);\nconst hello = JSON.parse(execFileSync(process.execPath, ["dist/cli.js", "hello"], { encoding: "utf8" }));\nassert.equal(hello.tested.codex, "0.175.0");\nconsole.log("OWNER-STATE OK", a.version, a.admitted_at, JSON.stringify(hello.tested));'` |
+
+Source: .build/builds/b-20261209-admit-codex-0-175-0-ccd6/checks.log — 7 check name(s) ran, 0 listed but not run, 2 stale. Current candidate: bbfe7c92bc53.
+Latest output per check: /Users/tanujsharma/Projects/agent-link/.git/build-lane/builds/b-20261209-admit-codex-0-175-0-ccd6/output/<name>.log (outside the working tree, never committed).
+
+### Tests
+- Extended `test/compare-codex.test.mjs` (4 → 17 tests here, 10 → 17 overall) with a stub release binary: removed passthrough words refused (pass), taken as a prompt (fail), a removed TUI word (fail), no binary (fail), a signal-killed probe (fail), a timed-out probe (fail), a refusal on stdout / in double quotes / without `error: ` (pass), text split across streams (fail), a mismatched-quote word (fail), a warning that mentions the phrase (fail). Each review-driven test was checked to fail on the code before its fix.
+
+### Intent changes since the brief
+- D1 (2026-12-09, rev 2): owner — "keep going": authorized resetting 0.175.0 and running the watcher on the owner's state; builder added example 5 (admission on the owner's state), implied by the goal. Fresh repair budget for F4, F5.
+
+### Limitations
+- Review finding F3 (broken-example #2) is unresolved after the second repair budget: a line starting `unrecognized subcommand 'apply', treating it as a prompt` followed by a non-zero exit counts as a refusal, because the matcher stops at the closing quote. Fix: require the quoted word to end the line. Codex 0.175.0 prints `error: unrecognized subcommand 'apply'` alone on its line. Each review round has turned up a new crafted diagnostic (F1–F5, then F1–F3 here), so text matching may never fully close.
+- The owner-state admission (ex5) ran its compare with the matcher as of the F4/F5 fix. The final matcher gives the same verdict on 0.175.0 (`ex1`).
+- One ex4 run (09:01Z) failed `owner-api` "slow client resync" on a timeout; it passed 3 times alone (`owner-api-flake`) and in every other suite run. It is unrelated to this change, and the timing flake is still there.
+- The probe asks only about documented names; the removed aliases `a` and `cloud-tasks` were checked by hand (0.175.0 refuses both).
+- The Not Joined session in the screenshot (pid 21272) had exited before admission, so its join was not observed; no Codex session is refused now.
+
+### Review
+**Open blockers**: 1 broken-example (F3); 0 regression; 0 boundary
+**Non-blocking limitations**: none
+Earlier budget (rev 1): Review BLOCK (F1) → verify BLOCK (F1 fixed; F2, F3 new) → verify BLOCK (F2, F3 fixed; F4, F5 new); F4, F5 fixed after "keep going" (per-stream match, matching quotes).
+Review: BLOCK — 1 blocking finding(s) (F1: a warning mentioning the phrase counted as a refusal)
+Review verify: BLOCK — F1 fixed (refusal only on an `error:` line); new F2 (regression: bare refusal rejected)
+Review verify: BLOCK — F2 fixed (line start, `error: ` optional); new F3 open
