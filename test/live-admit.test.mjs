@@ -62,7 +62,8 @@ test('live-admit: no live admissions leaves only the built-in range, and writes 
   assert.deepEqual(isolatedAdmissions({ AGENT_LINK_STATE: f.liveState }), []);
   assert.equal(admitInto(f.state, []), undefined);
   assert.equal(existsSync(join(f.state, 'codex-admitted.json')), false);
-  assert.equal(requireAdmitted([], f.codex), '0.173.2', 'a built-in release needs no admission file');
+  // An explicit env: the shell running the suite may itself set AGENT_LINK_QUALIFY.
+  assert.equal(requireAdmitted([], f.codex, {}), '0.173.2', 'a built-in release needs no admission file');
 });
 
 test('live-admit: a Codex admitted nowhere is refused, naming the version and how to qualify it', async t => {
