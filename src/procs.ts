@@ -2,7 +2,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { accessSync, constants, statSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { observeAll, systemProbe, validStart, type Probe } from './identity.js';
+import { observeAll, psEnv, systemProbe, validStart, type Probe } from './identity.js';
 
 /** Process and tmux helpers shared by the spawn CLI and the daemon (whose launchd PATH is minimal: absolute paths only). */
 export type Run = { code: number; stdout: string; stderr: string };
@@ -28,7 +28,7 @@ export function processes() { return snapshot().parents; }
 /** pid -> parent pid and pid -> start (UTC, as `identity` reads it) for every process, from one `ps` snapshot. Throws if `ps` fails. */
 export function snapshot() {
   const parents = new Map<number, number>(); const starts = new Map<number, string>();
-  for (const line of execFileSync(PS, ['-A', '-o', 'pid=,ppid=,lstart='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, TZ: 'UTC' } }).split('\n')) {
+  for (const line of execFileSync(PS, ['-A', '-o', 'pid=,ppid=,lstart='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: psEnv() }).split('\n')) {
     const m = /^\s*(\d+)\s+(\d+)\s+(.*?)\s*$/.exec(line);
     if (!m) continue;
     const pid = Number(m[1]); if (!pid) continue;

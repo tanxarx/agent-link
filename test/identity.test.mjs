@@ -58,6 +58,26 @@ test('identity: the real probe reads this process and a gone child', async () =>
   assert.equal(readStart(process.pid, failingPs), undefined, 'a failed ps gives no start');
 });
 
+test('identity: start times read the same under any locale of the caller (en_GB, de_DE print day and month differently)', async t => {
+  const prior = { LC_ALL: process.env.LC_ALL, LANG: process.env.LANG, LC_TIME: process.env.LC_TIME };
+  t.after(() => { for (const [k, v] of Object.entries(prior)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+  delete process.env.LC_ALL; delete process.env.LC_TIME; delete process.env.LANG;
+  const reference = readStart(process.pid);
+  assert.ok(reference);
+  for (const locale of ['en_GB.UTF-8', 'de_DE.UTF-8']) {
+    for (const key of ['LC_ALL', 'LANG', 'LC_TIME']) {
+      delete process.env.LC_ALL; delete process.env.LANG; delete process.env.LC_TIME; process.env[key] = locale;
+      assert.equal(readStart(process.pid), reference, `${key}=${locale}: the start read`);
+      assert.equal(snapshot().starts.get(process.pid), reference, `${key}=${locale}: the tree snapshot`);
+      assert.equal(observe({ pid: process.pid, start: reference }), 'same', `${key}=${locale}`);
+    }
+  }
+  // And a tree can still be stopped from such a caller.
+  process.env.LC_ALL = 'en_GB.UTF-8';
+  const child = spawn('sleep', ['30'], { stdio: 'ignore' });
+  assert.deepEqual(await stopTrees([child.pid]), { stopped: [child.pid], alive: [], unknown: [] });
+});
+
 /** A state directory holding a recorded daemon (pid, start) with one live recorded socket. */
 async function recorded(t, record) {
   const dir = runtime('lk-');

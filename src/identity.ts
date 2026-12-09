@@ -17,8 +17,11 @@ export type Probe = {
 };
 
 const START = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ \d]\d \d\d:\d\d:\d\d \d{4}$/;
-/** A start as `ps -o lstart=` prints it under TZ=UTC, e.g. "Wed Dec  9 05:05:42 2026". */
+/** A start as `ps -o lstart=` prints it under TZ=UTC and LC_ALL=C, e.g. "Wed Dec  9 05:05:42 2026". */
 export const validStart = (start: unknown): start is string => typeof start === 'string' && START.test(start);
+/** `ps` prints lstart in the caller's time zone and locale (en_GB "Wed  9 Dec …", de_DE "Mi.  9 Dez. …"): pin both, so
+ * every read gives the one layout already on record (C / en_US under UTC). */
+export const psEnv = () => ({ ...process.env, TZ: 'UTC', LC_ALL: 'C' });
 const validPid = (pid: unknown): pid is number => Number.isSafeInteger(pid) && (pid as number) > 0;
 
 /** Parse `pid lstart` lines. */
@@ -43,7 +46,7 @@ export const systemProbe: Probe = {
     if (!pids.length) return new Map();
     // `ps` from PATH, as the start strings already on record were read; launchd's minimal PATH has /bin.
     let text: string;
-    try { text = execFileSync('ps', ['-o', 'pid=,lstart=', '-p', pids.join(',')], { encoding: 'utf8', timeout: 10_000, env: { ...process.env, TZ: 'UTC' } }); }
+    try { text = execFileSync('ps', ['-o', 'pid=,lstart=', '-p', pids.join(',')], { encoding: 'utf8', timeout: 10_000, env: psEnv() }); }
     catch (e) { text = String((e as any)?.stdout ?? ''); } // exit 1 also means "some pid not listed"; keep what it printed
     return parseStarts(text);
   },

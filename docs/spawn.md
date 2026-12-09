@@ -24,7 +24,9 @@ The steps, in order:
 
 1. **Reserve** (daemon): validate the name (`a-z 0-9 -`, up to 32), refuse a name used by a live
    worker or a joined session (`name_taken`), refuse a 9th live worker (`max_workers`; `workers.max`
-   in `config.json`), resolve the scope (below), and work out the orchestrator. A repeated
+   in `config.json`), refuse when the spawn command's own start time cannot be read
+   (`spawner_unknown`; the daemon could not later tell its exit from a reused pid; try again), resolve
+   the scope (below), and work out the orchestrator. A repeated
    `--request-id` returns the existing worker and never starts a second one.
 2. **Worktree** (optional): `--worktree <path>` uses that path as the cwd. A missing path is created
    with `git worktree add -b al/<name>`. Codex asks to trust every fresh worktree path, so expect
@@ -73,7 +75,7 @@ the same request id waits for the first one and prints the same result.
 | `ready_timeout` | Joined, but no `READY <name>` answer within `--timeout`; `last_turn` shows what it said. |
 | `kickoff_not_acknowledged` | The kickoff turn ended without answering exactly `READY <name>`; `kickoff` shows what it said. |
 | `launch_failed` | tmux is missing (refused before anything is reserved), or `git worktree`, `codex app-server daemon start` or `tmux new-session` failed, or Codex exited. |
-| `name_taken`, `max_workers`, `scope_refused` | Refused before anything was launched. |
+| `name_taken`, `max_workers`, `scope_refused`, `spawner_unknown` | Refused before anything was launched. |
 
 ## Owner scope files
 

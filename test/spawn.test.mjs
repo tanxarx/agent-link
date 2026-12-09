@@ -440,6 +440,20 @@ test('kill: with ps failing, the TUI and pane trees are not signalled and are re
   assert.deepEqual(k.json.commands_unknown, []);
 });
 
+test('kill: a worker spawned and killed under a non-C locale (de_DE) has its TUI stopped and confirmed', async t => {
+  const prior = process.env.LC_ALL;
+  t.after(() => { if (prior === undefined) delete process.env.LC_ALL; else process.env.LC_ALL = prior; });
+  process.env.LC_ALL = 'de_DE.UTF-8'; // the in-process daemon's environment, as ensureDaemon() passes the caller's
+  const h = await harness(t);
+  const w = (await h.cli(['spawn', 'codex', '--name', 'gruss', '--cwd', h.work, '--json'], { LC_ALL: 'de_DE.UTF-8' })).json;
+  assert.equal(w.state, 'ready');
+  assert.match(h.daemon.store.workers().find(x => x.name === 'gruss').pid_start, /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) /, 'recorded in the C layout');
+  const k = await h.cli(['kill', 'gruss', '--json'], { LC_ALL: 'de_DE.UTF-8' });
+  assert.equal(k.code, 0, k.stdout + k.stderr); assert.equal(k.json.state, 'killed', JSON.stringify(k.json.unconfirmed));
+  assert.ok(k.json.tui.stopped.includes(w.pid)); assert.deepEqual(k.json.tui.unknown, []);
+  assert.equal(alive(w.pid), false);
+});
+
 test('worker events: pane loss with a surviving TUI exits once; pane_alive follows the pane, not the session', async t => {
   const h = await harness(t);
   const orch = h.daemon.store.join({ native: 'claude-orch', harness: 'claude', name: 'orch', cwd: h.work, binding: 'b', seen: Date.now(), pid: process.pid });
@@ -556,6 +570,13 @@ test('lease: a reservation whose spawner start cannot be read is refused and res
   h.daemon.workers.identity = failingPs;
   await assert.rejects(reserveLease(h, 'lease-refused', spawner.pid), e => e.code === 'SPAWNER_UNKNOWN' && /pid \d+/.test(e.message));
   assert.equal((await h.owner('workers', { name: 'lease-refused' })).length, 0, 'nothing reserved');
+  // Through the spawn CLI: a named state on stdout as JSON, like the other pre-launch refusals, and nothing launched.
+  const r = await h.cli(['spawn', 'codex', '--name', 'lease-cli', '--cwd', h.work, '--json']);
+  assert.equal(r.code, 1, r.stdout + r.stderr);
+  assert.equal(r.json?.state, 'spawner_unknown', r.stdout + r.stderr); assert.equal(r.json.code, 'SPAWNER_UNKNOWN'); assert.equal(r.json.name, 'lease-cli');
+  assert.match(r.json.reason, /start time of the spawning process/);
+  assert.equal((await h.owner('workers', { name: 'lease-cli' })).length, 0); assert.ok(!sessions(h).includes('al-lease-cli'));
+  assert.equal((await codexProcesses(h)).length, 0, 'nothing launched');
   h.daemon.workers.identity = systemProbe;
   const w = await reserveLease(h, 'lease-refused', spawner.pid);
   assert.equal(w.state, 'spawning');

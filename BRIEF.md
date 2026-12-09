@@ -2,7 +2,7 @@
 **Build**: b-20261209-process-identity-for-des-d445
 **Format**: 1
 **Started**: 2026-12-09 · **Owner's words**: "this is the agent @agent-link-ca who will do the task" … "it will do the full code and build, give it the full task, and guide it till completion." (relayed by agent-link-61: implement build 1 of docs/plan-2026-12-09-hardening.md)
-**Intent revision**: 2
+**Intent revision**: 3
 **Source**: docs/plan-2026-12-09-hardening.md (Build 1)
 
 ## Goal
@@ -20,6 +20,8 @@ lease reaper, `worker.reserve` and `stopTrees` act only on positive evidence and
 4. Given the observation, when it is asked about a live matching process, a reused pid, a gone pid, a failed `ps`, an unparseable start and a missing expected start, then it answers same, different, absent, unknown, unknown and unknown (absent if the pid is gone); and the lock and the lease reaper act on each answer as the plan says, including a failed self-start capture and an old worker row with a null start. Check: `ex4`.
 5. Given the change, when the full suite runs, then it passes, including `test/cli.test.mjs` (clean restart) and the two abandon tests in `test/spawn.test.mjs`. Check: `tests` (`npm run build && npm test`).
 6. Given a process tree being stopped, when a pid's identity changes between TERM and KILL, then it is not sent KILL; it is reported as stopped when the pid verifiably belongs to another process now (the captured process is gone), and as not confirmed (*unknown*) when its identity cannot be read. Check: `ex6`. (replaces #3, 2026-12-09)
+7. Given a daemon or caller whose locale prints `ps` start times differently (en_GB "Wed  9 Dec …", de_DE "Mi.  9 Dez. …"), when it reads its own start, a spawner's start or a process tree, and records and later checks a worker TUI's start, then every read gives the same C-layout start: the daemon starts, spawns are reserved, trees are stopped, and a worker spawned and killed under de_DE is stopped and confirmed. Check: `ex7` (fails before the fix: `ex7-before-fix`, `ex7-bind-before-fix`). (added 2026-12-09: agent-link-61's review found the locale regression; implied by the goal — a working `ps` must not be read as unknown)
+8. Given a spawner whose start cannot be read, when `agent-link spawn codex --json` runs, then it prints JSON with `state: spawner_unknown` and `code: SPAWNER_UNKNOWN` like the other pre-launch refusals, exits 1, and nothing is reserved or launched. Check: `ex8` (fails before the fix: `ex8-before-fix`). (added 2026-12-09: agent-link-61's review; the spawn command's contract is a named state as JSON)
 
 ## Constraints
 - Work only in this worktree with its own `dist/`; never build in the main checkout, never touch the owner's live daemon or state (`~/.local/state/agent-link`, `~/.codex`, `~/.grok`, `~/.claude/sessions`), no `launchctl`.
@@ -34,7 +36,8 @@ lease reaper, `worker.reserve` and `stopTrees` act only on positive evidence and
 
 ## Open assumptions
 - EPERM from the presence check means "not absent"; the start is still read with `ps` (ps reads other users' processes), so EPERM + matching/different start gives same/different, and a failed read gives unknown.
-- The start read keeps using `ps` from PATH (as `processStart` does today; launchd's PATH has /bin); the tree snapshot keeps `/bin/ps`.
+- The start read keeps using `ps` from PATH (as `processStart` does today; launchd's PATH has /bin); the tree snapshot keeps `/bin/ps`. Both run with TZ=UTC and LC_ALL=C. A record written under another locale fails the start check and takes the safe "no usable start time" / unknown path.
+- `worker.bind`'s pid_start capture moves from `processStart` (caller locale) to the same C-layout read, a one-call change; otherwise kill's TUI check would be unknown under a non-C locale (`ex7-bind-before-fix`). The bind redesign stays in build 3. `src/peers.ts` `processStart` is untouched.
 - A *different* identity before TERM or KILL is not signalled and counts as stopped (#6); only *unknown* is reported unconfirmed.
 - Behaviour change (agreed with agent-link-61): when the `ps` tree snapshot fails, `stopTrees` reports every live root as *unknown* instead of throwing. Start times are captured in the same `ps` snapshot as the pid/ppid table.
 - An old `daemon.json` with no `start` is treated as an expected start of null: absent → recover; a live pid → refused with a message that names the pid and the file and says the record has no start time (retrying cannot resolve it). "Try again" is only for a baseline whose read failed.
@@ -46,6 +49,7 @@ lease reaper, `worker.reserve` and `stopTrees` act only on positive evidence and
 <!-- append-only: one line per change to Goal, Success examples, Constraints or Exclusions:
      "D<n> (<date>, rev <N>): <owner | builder> — <what changed and why>" -->
 - D1 (2026-12-09, rev 2): agent-link-61 (plan author, for the owner) — example 3 superseded by #6: a reused pid counts as stopped, only an unreadable identity is unconfirmed (plan corrected to match).
+- D2 (2026-12-09, rev 3): builder — added #7 (locale) and #8 (spawner_unknown CLI state) from agent-link-61's review of 2abfaaa.
 
 ## Working notes
 - Worktree `.build/lanes/hardening`, branch `hardening/1-process-identity` from main `1876450`. The owner's untracked

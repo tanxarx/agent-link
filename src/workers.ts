@@ -10,7 +10,6 @@ import { Router } from './router.js';
 import type { Codex } from './codex.js';
 import { RPC, NativeError } from './rpc.js';
 import * as procs from './procs.js';
-import { processStart } from './peers.js';
 import { observe, readStart, systemProbe, type Probe } from './identity.js';
 import { APIError } from './errors.js';
 
@@ -150,7 +149,7 @@ export class Workers {
     this.store.transaction(() => {
       this.store.rename(e.id, w.name);
       this.store.updateWorker(w.id, { state: 'starting', endpoint_id: e.id, thread_id: e.native, pid: e.pid ?? null,
-        pid_start: e.pid ? processStart(e.pid) ?? null : null, joined_ms: Date.now() - w.created });
+        pid_start: e.pid ? readStart(e.pid, this.identity) ?? null : null, joined_ms: Date.now() - w.created });
     });
     return this.view(this.worker(w.id));
   }

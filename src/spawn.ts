@@ -100,7 +100,8 @@ async function spawnCodex(argv: string[]) {
   } catch (error) {
     // Refused before anything was launched: nothing to clean up.
     const code = String((error as any).code ?? '');
-    const state = code === 'NAME_TAKEN' ? 'name_taken' : code === 'MAX_WORKERS' ? 'max_workers' : code.startsWith('SCOPE_') ? 'scope_refused' : undefined;
+    const state = code === 'NAME_TAKEN' ? 'name_taken' : code === 'MAX_WORKERS' ? 'max_workers' : code.startsWith('SCOPE_') ? 'scope_refused'
+      : code === 'SPAWNER_UNKNOWN' ? 'spawner_unknown' : undefined;
     if (!state) throw error;
     print({ state, name: o.name, code, reason: (error as Error).message }); return 1;
   }
