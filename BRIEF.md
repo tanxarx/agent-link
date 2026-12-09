@@ -31,7 +31,7 @@ report and the `workers` view keep their shapes exactly.
 - Shared turn attribution for Codex and Grok; declaring the relied-upon surface beside the adapter (deferred).
 
 ## Open assumptions
-- Q1–Q8 sent to agent-link-61 with defaults (2026-12-09); see Working notes.
+- Q1–Q8 approved by agent-link-61 (2026-12-09). Addition: the `PRODUCTION_RULES` comments that named src/workers.ts now name src/codex.ts (comments only).
 
 ## Decisions
 <!-- append-only: one line per change to Goal, Success examples, Constraints or Exclusions:
@@ -42,3 +42,6 @@ report and the `workers` view keep their shapes exactly.
 - `codex.status(thread)`: a detached snapshot. `codex.stop(thread)`: `{ via, interrupted, terminals, errors }`, today's `native()` moved as it is. `codex.disconnect(thread)`.
 - Workers without a Codex adapter records the same two errors as today. The backend parameter is dropped from Workers.
 - Shared decoding: `needsHuman(method)` and `finalAnswer(item)` only. The turn-id precedence and the owned-turn binding stay separate.
+- Review F1: a terminal's command is formatted inside the stop's terminal step, so a malformed row is a terminals error, as before. The test passes on the pre-move code too (`ex3-old-same`).
+- Verify F2: the stop result is copied one row at a time; the pre-existing `unconfirmed.push(...errors)` spread in the kill is replaced the same way. A stop reporting 200,000 terminals and errors completes.
+

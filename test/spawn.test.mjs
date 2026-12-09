@@ -1045,3 +1045,18 @@ test('kill: a terminal row with a malformed command is a terminals error; the ki
   assert.equal(k.json.state, 'kill_unconfirmed'); assert.equal((await h.owner('workers', { name: 'odd', all: true }))[0].state, 'killed');
   assert.deepEqual(Object.keys(k.json), KILL_KEYS);
 });
+
+// Verify F2: a very long stop result (terminals, errors) is copied into the report without a stack overflow.
+test('kill: a stop that reports 200,000 terminals and errors still finishes the kill', async t => {
+  const h = await harness(t);
+  await holding(h, 'wide');
+  const codex = h.daemon.workers.codex, real = codex.stop;
+  t.after(() => { codex.stop = real; });
+  codex.stop = async () => ({ via: 'tui', interrupted: null,
+    terminals: Array.from({ length: 200_000 }, (_, i) => ({ processId: `p${i}`, osPid: null, command: 'x', terminated: true })),
+    errors: Array.from({ length: 200_000 }, (_, i) => ({ step: 'terminals', error: `e${i}` })) });
+  const report = await h.daemon.workers.kill({ name: 'wide', state: 'killed' });
+  codex.stop = real;
+  assert.equal(report.terminals.length, 200_000); assert.equal(report.errors.length, 200_000);
+  assert.equal((await h.owner('workers', { name: 'wide', all: true }))[0].state, 'killed');
+});

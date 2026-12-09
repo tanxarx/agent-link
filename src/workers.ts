@@ -231,7 +231,7 @@ export class Workers {
       if (w.endpoint_id) for (const id of this.store.closeMailbox(w.endpoint_id, { reason: 'worker killed by owner',
         queuedNotice: `worker ${w.name} killed before delivery` })) report.dropped.push(id);
       if (w.thread_id) await this.native(w.thread_id, report);
-      if (report.errors.length) unconfirmed.push(...report.errors.map((e: any) => `${e.step}: ${e.error}`));
+      for (const e of report.errors) unconfirmed.push(`${e.step}: ${e.error}`);
       const roots = [...new Set([...report.terminals.map((t: any) => t.osPid).filter(Boolean), ...(w.thread_id ? this.procs.threadProcesses(w.thread_id) : [])])];
       const commands = await this.procs.stopTrees(roots, this.identity);
       report.commands_stopped = commands.stopped; report.commands_alive = commands.alive; report.commands_unknown = commands.unknown ?? [];
@@ -293,8 +293,9 @@ export class Workers {
     }
     const stopped = await this.codex.stop(thread);
     report.via = stopped.via; report.interrupted = stopped.interrupted;
-    report.terminals.push(...stopped.terminals);
-    report.errors.push(...stopped.errors);
+    // One row at a time: a long list never becomes a call's argument list.
+    for (const row of stopped.terminals) report.terminals.push(row);
+    for (const error of stopped.errors) report.errors.push(error);
   }
   view(w: Worker) {
     const e = w.endpoint_id ? this.store.endpoints().find(e => e.id === w.endpoint_id) : undefined;
