@@ -2,7 +2,7 @@
 **Build**: b-20261209-comparator-and-watcher-v-96ce
 **Format**: 1
 **Started**: 2026-12-09 · **Owner's words**: "this is the agent @agent-link-ca who will do the task" … "it will do the full code and build, give it the full task, and guide it till completion." (relayed by agent-link-61: implement build 2 of docs/plan-2026-12-09-hardening.md)
-**Intent revision**: 1
+**Intent revision**: 2
 **Source**: docs/plan-2026-12-09-hardening.md (Build 2)
 
 ## Goal
@@ -33,12 +33,13 @@ for that candidate and a complete surface it has saved; anything less retries.
 - Declaring the relied-upon surface once beside the adapter code (build 6).
 
 ## Open assumptions
-- Pending agent-link-61's answers to Q1–Q10 (sent 2026-12-09); defaults recorded in Working notes.
+- agent-link-61 approved Q1–Q10 (2026-12-09) with additions: keep the source-file comments beside the names in `PRODUCTION_RULES`; the since-release groups (kill / waiting-on-human, goal) also end as a named difference when present before and changed or removed, and no rule reads a property of a possibly missing definition; the script removes any verdict at its target path at start; the watcher uses the verdict's `surface`, never the printed SURFACE line; the real-comparator watcher test takes only the `compare` step from `defaultSteps` (steady, lifecycle, resume-fork open real TUIs and never run from the suite); all 17 existing compare-codex cases pass with no assertion changed.
+- Admission requires a surface in `watchOnce` itself (option (a), asked 2026-12-09); the fixture's stub compare returns a small complete surface.
 
 ## Decisions
 <!-- append-only: one line per change to Goal, Success examples, Constraints or Exclusions:
      "D<n> (<date>, rev <N>): <owner | builder> — <what changed and why>" -->
-- none
+- D1 (2026-12-09, rev 2): agent-link-61 (for the owner) — `test/codex-watch.test.mjs:129`'s fake comparator also writes a *different* verdict to its `--verdict` path (assertions unchanged), and a new case asserts the same output with no verdict retries: the comparator–watcher contract is what this build changes.
 
 ## Working notes
 - Defaults sent: rules in `src/codex-compare.ts` (`compareSurfaces(before, after, probes, rules)`, `PRODUCTION_RULES`); collection + probes stay in the script; `--verdict <file>` (default `.build/schema-cmp/<old>-<new>.verdict.json`), written atomically last; watcher passes `<runDir>/compare-verdict.json`, checks file + baseline/candidate + exit-code agreement, copies the surface into `<runDir>/surface` at once and verifies it; `Options.timeouts`; test 129's fake comparator writes a verdict (asked, Q6).
