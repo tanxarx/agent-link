@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { call, privateDirectory } from './ipc.js';
 import { stateDir, toolSocket } from './paths.js';
 import { ensureDaemon } from './ensure.js';
+import { readStart } from './identity.js';
 import { run, which, executable, descendants, ancestors, stopTrees, tmux, paneAlive } from './procs.js';
 
 /** A named spawn failure: printed as `{state: <name>, ...}`, after everything the spawn started is stopped. */
@@ -90,9 +91,8 @@ async function spawnCodex(argv: string[]) {
   if (!tmuxBin) { print({ state: 'launch_failed', name: o.name, reason: 'tmux is not on PATH (or AGENT_LINK_TMUX_BIN is not an absolute executable)' }); return 1; }
   const worktree = o.worktree ? resolve(base, o.worktree) : undefined;
   const cwd = worktree ?? base;
-  const proxy = await ensureDaemon();
-  const status = await owner('status');
-  // The spawning session is found by process ancestry; without the process table there is no lineage to send.
+  // Before any daemon is started or asked: the spawning session is found by process ancestry, and the daemon will hold
+  // this process's start as the spawn's lease. Without either there is nothing safe to reserve.
   let lineage: number[] | undefined;
   try { lineage = o.orchestrator ? undefined : ancestors(); }
   catch (error) {
@@ -100,6 +100,13 @@ async function spawnCodex(argv: string[]) {
       reason: `could not read the process table to identify the spawning session (${String((error as Error).message ?? error).split('\n')[0]}); nothing was reserved, try again` });
     return 1;
   }
+  if (!readStart(process.pid)) {
+    print({ state: 'spawner_unknown', name: o.name, code: 'SPAWNER_UNKNOWN',
+      reason: `could not read the start time of the spawning process (pid ${process.pid}; ps failed); nothing was reserved, try again` });
+    return 1;
+  }
+  const proxy = await ensureDaemon();
+  const status = await owner('status');
   let reserved;
   try {
     reserved = await owner('worker.reserve', { name: o.name, request_id: o['request-id'], cwd, worktree, scope: o.scope,

@@ -55,8 +55,8 @@ export class Workers {
   procs = procs;
   /** The process observation for leases and the TUI stop; replaceable in tests, like `procs`. */
   identity: Probe = systemProbe;
-  /** Consecutive unknown lease observations per worker; reported once when they persist. */
-  private undecided = new Map<string, number>();
+  /** Consecutive unknown lease observations per worker, and whether that worker was already reported (once per worker). */
+  private undecided = new Map<string, { n: number; reported: boolean }>();
   constructor(readonly store: Store, readonly router: Router, readonly codex: Codex | undefined, readonly service: Endpoint,
     readonly options: WorkerOptions = {}, readonly backend?: string, readonly notify: (title: string, text: string) => void = macNotification) {}
   scopes() { return resolve(this.options.scopes ?? join(homedir(), '.config', 'agent-link', 'scopes')); }
@@ -381,13 +381,15 @@ export class Workers {
       // Only positive evidence reaps: the spawner's pid is free or belongs to another process. A row from before
       // spawner_start was recorded can still be found absent; a live pid with no baseline stays unknown.
       const seen = observe({ pid: w.spawner_pid, start: w.spawner_start }, this.identity);
-      if (seen === 'same') { this.undecided.delete(w.id); continue; }
+      const undecided = this.undecided.get(w.id) ?? { n: 0, reported: false }; this.undecided.set(w.id, undecided);
+      if (seen === 'same') { undecided.n = 0; continue; }
       if (seen === 'unknown') {
-        const n = (this.undecided.get(w.id) ?? 0) + 1; this.undecided.set(w.id, n);
-        if (n === 5) console.error(`spawn ${w.name}: cannot tell whether its spawn command (pid ${w.spawner_pid}) is still running (ps failed or no recorded start); left alone, still checking`);
+        if (++undecided.n >= 5 && !undecided.reported) {
+          undecided.reported = true;
+          console.error(`spawn ${w.name}: cannot tell whether its spawn command (pid ${w.spawner_pid}) is still running (ps failed or no recorded start); left alone, still checking`);
+        }
         continue;
       }
-      this.undecided.delete(w.id);
       // A fresh read: the same lease on a worker that is still spawning or starting, and no kill already running.
       const fresh = this.store.workers().find(x => x.id === w.id);
       if (!fresh || !['spawning', 'starting'].includes(fresh.state) || fresh.spawner_pid !== w.spawner_pid || fresh.spawner_start !== w.spawner_start || this.killing.has(w.id)) continue;

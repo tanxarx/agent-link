@@ -24,15 +24,19 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 const START = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ([ \d]\d) (\d\d):(\d\d):(\d\d) (\d{4})$/;
 /** A start as `ps -o lstart=` prints it under TZ=UTC and LC_ALL=C, e.g. "Wed Dec  9 05:05:42 2026", and a real moment:
  * the date exists and its weekday matches. Anything else is not evidence. */
-export const validStart = (start: unknown): start is string => {
+export const validStart = (start: unknown): start is string => moment(start) !== undefined;
+/** The start as UTC milliseconds, or undefined unless it is a valid C-layout start. Starts are compared as moments, so
+ * a change in padding ("Dec  9" / "Dec 09") is never read as another process. */
+export function moment(start: unknown): number | undefined {
   const m = typeof start === 'string' ? START.exec(start) : null;
-  if (!m) return false;
+  if (!m) return;
   const [, weekday, month, day, hours, minutes, seconds, year] = m;
   const fields = [Number(year), MONTHS.indexOf(month), Number(day), Number(hours), Number(minutes), Number(seconds)] as const;
   const at = new Date(Date.UTC(...fields));
-  return at.getUTCFullYear() === fields[0] && at.getUTCMonth() === fields[1] && at.getUTCDate() === fields[2] &&
+  const real = at.getUTCFullYear() === fields[0] && at.getUTCMonth() === fields[1] && at.getUTCDate() === fields[2] &&
     at.getUTCHours() === fields[3] && at.getUTCMinutes() === fields[4] && at.getUTCSeconds() === fields[5] && DAYS[at.getUTCDay()] === weekday;
-};
+  return real ? at.getTime() : undefined;
+}
 /** `ps` prints lstart in the caller's time zone and locale (en_GB "Wed  9 Dec …", de_DE "Mi.  9 Dez. …"): pin both, so
  * every read gives the one layout already on record (C / en_US under UTC). */
 export const psEnv = () => ({ ...process.env, TZ: 'UTC', LC_ALL: 'C' });
@@ -72,10 +76,19 @@ export const systemProbe: Probe = {
 /** Judge a start read from `ps` against the one on record. A record in another layout (written by the previous release
  * under a non-C locale) matches only as that release compared it; a mismatch there cannot tell reuse from layout. */
 export function judge(pid: number, read: string, expected: string | null | undefined, probe: Probe): 'same' | 'different' | 'unknown' {
-  if (!validStart(read)) return 'unknown';
-  if (validStart(expected)) return read === expected ? 'same' : 'different';
-  if (typeof expected === 'string' && expected && probe.legacyStart?.(pid) === expected) return 'same';
-  return 'unknown';
+  const now = moment(read);
+  if (now === undefined) return 'unknown';
+  const then = moment(expected);
+  if (then !== undefined) return now === then ? 'same' : 'different';
+  return legacyMatch(read, expected, probe.legacyStart?.(pid)) ? 'same' : 'unknown';
+}
+/** A previous-release start matches only if `ps` in the caller's locale prints exactly it now, and it carries the same
+ * time of day and year as the C-layout read (every locale's lstart does): equal text alone is not a start. */
+export function legacyMatch(read: string, expected: unknown, legacy: string | undefined) {
+  const m = START.exec(read);
+  if (!m || typeof expected !== 'string' || !expected || legacy !== expected) return false;
+  const [, , , , hours, minutes, seconds, year] = m;
+  return new RegExp(`(^|\\D)${hours}:${minutes}:${seconds}(\\D|$)`).test(expected) && new RegExp(`(^|\\D)${year}(\\D|$)`).test(expected);
 }
 
 /** Observe each expected identity with one `ps` run. A live pid alone never proves it is the recorded process:

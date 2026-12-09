@@ -535,6 +535,10 @@ test('lease: with ps failing, a spawning worker is not reaped (reported once); o
   await until(() => unsure().length === 1, 'the unknown lease is reported', 20_000);
   await sleep(4500); // two more lease checks
   assert.equal(unsure().length, 1, 'reported once');
+  // Readable for a check, then unknown again for longer than the threshold: still once per worker.
+  h.daemon.workers.identity = systemProbe; await sleep(2500);
+  h.daemon.workers.identity = failingPs; await sleep(12_000);
+  assert.equal(unsure().length, 1, 'still reported once');
   assert.equal((await stateOf(h, 'lease-ps')).state, 'spawning', 'not reaped while its spawner cannot be read');
   spawner.kill('SIGKILL');
   const ended = await until(async () => { const x = await stateOf(h, 'lease-ps'); return x.state === 'failed' && x; }, 'reaped once the spawner is gone', 10_000);
@@ -585,6 +589,14 @@ test('lease: a reservation whose spawner start cannot be read is refused and res
   const printed = JSON.parse(blind.stdout);
   assert.equal(printed.state, 'spawner_unknown'); assert.equal(printed.code, 'SPAWNER_UNKNOWN'); assert.match(printed.reason, /process table/);
   assert.equal((await h.owner('workers', { name: 'lease-nops' })).length, 0, 'nothing reserved');
+  // A cold start (no daemon yet) with `ps` failing: refused before any daemon is started.
+  const cold = join(h.dir, 'cold'); await mkdir(cold, { mode: 0o700 });
+  const fakeBin = join(h.dir, 'fakeps'); await mkdir(fakeBin); await writeFile(join(fakeBin, 'ps'), '#!/bin/sh\nexit 1\n'); await chmod(join(fakeBin, 'ps'), 0o755);
+  const coldRun = await h.cli(['spawn', 'codex', '--name', 'lease-cold', '--cwd', h.work, '--json'],
+    { AGENT_LINK_STATE: cold, AGENT_LINK_SOCKET: join(cold, 'tools.sock'), PATH: `${fakeBin}:${h.env.PATH}` });
+  assert.equal(coldRun.code, 1, coldRun.stdout + coldRun.stderr);
+  assert.equal(coldRun.json?.state, 'spawner_unknown', coldRun.stdout + coldRun.stderr); assert.equal(coldRun.json.code, 'SPAWNER_UNKNOWN');
+  assert.deepEqual(await readdir(cold), [], 'no daemon was started for it');
   h.daemon.workers.identity = systemProbe;
   const w = await reserveLease(h, 'lease-refused', spawner.pid);
   assert.equal(w.state, 'spawning');

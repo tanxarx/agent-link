@@ -9,7 +9,7 @@ import { createServer } from 'node:net';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, lstatSync, existsSync, chmodSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { observe, observeAll, readStart, systemProbe, validStart } from '../dist/identity.js';
+import { observe, observeAll, readStart, systemProbe, validStart, legacyMatch } from '../dist/identity.js';
 import { acquireLock } from '../dist/lock.js';
 import { stopTrees, snapshot } from '../dist/procs.js';
 
@@ -86,6 +86,17 @@ test('identity: only a real moment in the C layout is a start; anything else is 
   assert.equal(readStart(10, probe({ 10: 'Wed Dec 99 88:77:66 2026' })), undefined);
 });
 
+test('identity: starts are compared as moments; a legacy record matches only real lstart text for that moment', () => {
+  assert.equal(observe({ pid: 10, start: 'Wed Dec  9 05:05:42 2026' }, probe({ 10: 'Wed Dec 09 05:05:42 2026' })), 'same', 'padding is not another process');
+  assert.equal(observe({ pid: 10, start: 'Wed Dec 09 05:05:42 2026' }, probe({ 10: 'Wed Dec  9 05:05:43 2026' })), 'different');
+  const legacy = (read, value) => ({ ...probe({ 10: read }), legacyStart: () => value });
+  assert.equal(observe({ pid: 10, start: 'garbage' }, legacy(A, 'garbage')), 'unknown', 'equal text alone is not a start');
+  assert.equal(observe({ pid: 10, start: 'Mi.  9 Dez. 05:05:42 2026' }, legacy(A, 'Mi.  9 Dez. 05:05:42 2026')), 'same');
+  assert.equal(observe({ pid: 10, start: 'Mi.  9 Dez. 05:05:42 2026' }, legacy(B, 'Mi.  9 Dez. 05:05:42 2026')), 'unknown', 'the C read is another moment');
+  assert.equal(observe({ pid: 10, start: 'Mi.  9 Dez. 05:05:42 2026' }, legacy(A, undefined)), 'unknown', 'legacy read failed');
+  assert.equal(legacyMatch(A, 'x05:05:42 2026', 'x05:05:42 2026'), true); assert.equal(legacyMatch(A, '105:05:42 2026', '105:05:42 2026'), false);
+});
+
 test('identity: a ps that fails after printing a row gives no start (no partial output is evidence)', async t => {
   const bin = runtime('ps-'); t.after(() => rmSync(bin, { recursive: true, force: true }));
   writeFileSync(join(bin, 'ps'), `#!/bin/sh\necho "${process.pid} Tue Dec  8 01:02:03 2026"\nexit 2\n`); chmodSync(join(bin, 'ps'), 0o755);
@@ -109,6 +120,13 @@ test('identity: a start on record in another locale layout (previous release) st
   const childLegacy = execFileSync('ps', ['-o', 'lstart=', '-p', String(child.pid)], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }).trim();
   assert.deepEqual(await stopTrees([child.pid], systemProbe, { recorded: [{ pid: child.pid, start: childLegacy }] }), { stopped: [child.pid], alive: [], unknown: [] });
   assert.equal(alive(child.pid), false);
+});
+
+test('procs: the thread-process scan is best effort when ps cannot run, and never throws (kill and the reaper go on)', () => {
+  // `ulimit -u 1`: this child cannot fork, so every `ps` it runs fails (EAGAIN), with no switch in the code under test.
+  const script = "import('./dist/procs.js').then(p => { const out = p.threadProcesses('t-1'); console.log(JSON.stringify(out)); })";
+  const out = execFileSync('/bin/sh', ['-c', 'ulimit -u 1; exec "$0" "$@"', node, '--input-type=module', '-e', script], { encoding: 'utf8' });
+  assert.equal(out.trim(), '[]');
 });
 
 /** A state directory holding a recorded daemon (pid, start) with one live recorded socket. */
@@ -136,10 +154,14 @@ test('lock: only absent or different recovers; same and unknown leave the lock a
   s = await recorded(t, { pid: old, start: B });
   await assert.rejects(acquireLock(s.dir, probe(self)), /could not confirm whether the recorded daemon \(pid 4242\).*left alone, try again/);
   s.untouched();
+  // A legacy-layout start whose read fails now: retryable too, not the manual path.
+  s = await recorded(t, { pid: old, start: 'Mi.  9 Dez. 06:00:00 2026' });
+  await assert.rejects(acquireLock(s.dir, { ...probe(self), legacyStart: () => undefined }), /could not confirm whether the recorded daemon \(pid 4242\).*try again/);
+  s.untouched();
   // unknown without a baseline (a record from a daemon that started while ps failed): says so, names pid and file.
   s = await recorded(t, { pid: old });
   await assert.rejects(acquireLock(s.dir, probe({ ...self, [old]: B })), e => {
-    assert.match(e.message, /has no usable start time/); assert.match(e.message, /pid 4242/); assert.ok(e.message.includes(join(s.dir, 'daemon.json')));
+    assert.match(e.message, /has no start time/); assert.match(e.message, /pid 4242/); assert.ok(e.message.includes(join(s.dir, 'daemon.json')));
     assert.doesNotMatch(e.message, /try again/); return true;
   });
   s.untouched();
@@ -158,7 +180,7 @@ test('lock: only absent or different recovers; same and unknown leave the lock a
 async function stubborn(t) {
   const child = spawn(node, ['-e', "process.on('SIGTERM', () => {}); console.log('up'); setInterval(() => {}, 1000)"], { stdio: ['ignore', 'pipe', 'ignore'] });
   await new Promise(r => child.stdout.once('data', r));
-  t.after(() => { try { process.kill(child.pid, 'SIGKILL'); } catch {} });
+  t.after(() => child.kill('SIGKILL')); // through the ChildProcess: a no-op once it has exited, never a reused pid
   return child.pid;
 }
 /** The system probe, except that from the `from`-th start read on, `pid` reads as `answer` ('different' or 'unreadable'). */

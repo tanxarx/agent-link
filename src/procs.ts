@@ -55,8 +55,9 @@ export const alive = (pid: number | null | undefined) => {
 };
 /** Commands Codex ran for this thread carry CODEX_THREAD_ID; `ps -E` shows it for non-platform binaries only. */
 export function threadProcesses(thread: string) {
-  const out: number[] = []; const mark = `CODEX_THREAD_ID=${thread}`; const self = new Set([process.pid, ...ancestors()]);
+  const out: number[] = []; const mark = `CODEX_THREAD_ID=${thread}`;
   try {
+    const self = new Set([process.pid, ...ancestors()]);
     for (const line of execFileSync(PS, ['-A', '-E', '-ww', '-o', 'pid=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\n')) {
       const at = line.indexOf(mark);
       if (at < 0 || !/^(\s|$)/.test(line.slice(at + mark.length))) continue;
