@@ -4,7 +4,9 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 /** Codex subcommands (and aliases) that never open the interactive TUI, as of Codex 0.162.1
  * (unchanged in 0.163.0; 0.164.0 adds `migrate-nfs-db`; compared by scripts/compare-codex.mjs):
  * the documented list plus the hidden `responses-api-proxy`, `stdio-to-uds`, `execpolicy` and the
- * `cloud-tasks` alias. The launcher passes these through unchanged. `resume` and `fork` are TUI. */
+ * `cloud-tasks` alias. The launcher passes these through unchanged. `resume` and `fork` are TUI.
+ * Codex 0.175.0 removed `apply`/`a` and `cloud`/`cloud-tasks` and refuses them as unrecognized subcommands, so they
+ * stay here for older releases (scripts/compare-codex.mjs checks that a removed word is refused). */
 export const codexPassthrough = [
   'agents', 'exec', 'e', 'review', 'login', 'logout', 'mcp', 'plugin', 'app-server', 'remote-control',
   'app', 'completion', 'update', 'doctor', 'sandbox', 'debug', 'apply', 'a', 'queue', 'archive', 'delete',

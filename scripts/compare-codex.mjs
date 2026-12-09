@@ -126,9 +126,21 @@ function subcommands(help) {
 }
 const sa = subcommands(a.help), sb = subcommands(b.help);
 console.log('subcommands', JSON.stringify(diffList(sa, sb)));
-// A new subcommand is allowed only once the launcher classifies it (checked below); a removed one fails.
-if (sa.some(c => !sb.includes(c))) fail('documented subcommands removed');
+// A new subcommand is allowed only once the launcher classifies it (checked below). A removed one fails unless the
+// launcher passes it through and the new release refuses it as an unrecognized subcommand: then the word still never
+// reaches a TUI. A release that took the word as a prompt would print the help for `<word> --help` and exit 0.
 const tui = ['resume', 'fork'];
+function refused(c) {
+  if (!existsSync(bin(after))) return false;
+  try { execFileSync(bin(after), [c, '--help'], { stdio: 'pipe' }); return false; }
+  catch (e) { return /unrecognized subcommand/.test(String(e.stderr) + String(e.stdout)); }
+}
+for (const c of sa.filter(c => !sb.includes(c))) {
+  if (!codexPassthrough.includes(c)) fail(`documented subcommand ${c} removed (not passthrough)`);
+  else if (!existsSync(bin(after))) fail(`documented subcommand ${c} removed (no ${after} binary to ask)`);
+  else if (!refused(c)) fail(`documented subcommand ${c} removed but ${after} does not refuse it`);
+  else console.log(`removed passthrough subcommand ${c}: refused by ${after}`);
+}
 for (const c of sb) if (!tui.includes(c) && !codexPassthrough.includes(c)) fail(`subcommand ${c} is neither TUI nor passthrough`);
 for (const c of ['responses-api-proxy', 'stdio-to-uds', 'execpolicy']) {
   if (!existsSync(bin(after))) { console.log(`hidden subcommand ${c}: not checked (no ${after} binary)`); continue; }

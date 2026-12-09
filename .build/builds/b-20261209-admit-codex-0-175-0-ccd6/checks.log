@@ -1,0 +1,6 @@
+# time	name	exit	seconds	cmd	candidate	cwd
+2026-12-09T08:39:41Z	ex1-before-fix	1	1	node scripts/compare-codex.mjs 0.174.0 0.175.0	c712773b7f13	.
+2026-12-09T08:40:13Z	ex2	1	1	node --test test/compare-codex.test.mjs	94be0b04658f	.
+2026-12-09T08:40:23Z	ex2	1	1	node --test test/compare-codex.test.mjs	57e4a6f1dc5e	.
+2026-12-09T08:40:31Z	ex2	0	1	node --test test/compare-codex.test.mjs	837d1309479d	.
+2026-12-09T08:40:32Z	ex1	0	1	bash -o pipefail -c out=\$\(node\ scripts/compare-codex.mjs\ 0.174.0\ 0.175.0\)\;\ echo\ \"\$out\"\;\ echo\ \"\$out\"\ \|\ grep\ -q\ \"removed\ passthrough\ subcommand\ apply:\ refused\ by\ 0.175.0\"\ \&\&\ echo\ \"\$out\"\ \|\ grep\ -q\ \"removed\ passthrough\ subcommand\ cloud:\ refused\ by\ 0.175.0\"\ \&\&\ echo\ \"\$out\"\ \|\ grep\ -q\ \"RESULT:\ relied-upon\ surface\ unchanged\"	837d1309479d	.

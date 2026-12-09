@@ -2,7 +2,7 @@
 // (UserInput text sent, ThreadItem agentMessage read), on synthetic saved surfaces (no Codex binary).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { resolve, join } from 'node:path';
 
@@ -19,7 +19,7 @@ const base = () => ({
 });
 const methods = ms => ({ oneOf: ms.map(m => ({ properties: { method: { enum: [m] } } })) });
 
-async function surface(root, version, unions) {
+async function surface(root, version, unions, commands = ['resume', 'fork']) {
   const dir = join(root, version); await mkdir(dir, { recursive: true });
   const v2 = { ...unions, ThreadReadResponse: { properties: { thread: { $ref: '#/definitions/Thread' } }, required: ['thread'] } };
   for (const k of relied) v2[k] = { type: 'object', properties: { id: str } };
@@ -29,7 +29,7 @@ async function surface(root, version, unions) {
     'thread/read', 'thread/unsubscribe', 'turn/start', 'turn/steer', 'turn/interrupt'])));
   await writeFile(join(dir, 'ServerNotification.json'), JSON.stringify(methods(['turn/started', 'turn/completed', 'thread/status/changed', 'item/completed'])));
   await writeFile(join(dir, 'ServerRequest.json'), JSON.stringify(methods(['item/tool/requestUserInput'])));
-  await writeFile(join(dir, 'help.txt'), 'Usage: codex\n\nCommands:\n  resume  Resume\n  fork    Fork\n\nOptions:\n');
+  await writeFile(join(dir, 'help.txt'), `Usage: codex\n\nCommands:\n${commands.map(c => `  ${c}  ${c}\n`).join('')}\nOptions:\n`);
   await writeFile(join(dir, 'version.txt'), `codex-cli ${version}`);
 }
 
@@ -84,4 +84,56 @@ test('compare-codex: an unchanged goal surface passes; a changed goal status dif
   assert.equal(changed.code, 1, changed.out); assert.match(changed.out, /FAIL ThreadGoalStatus changed or removed/);
   const removed = await compare(t, u => { delete u.ThreadGoal; }, goals);
   assert.equal(removed.code, 1, removed.out); assert.match(removed.out, /FAIL ThreadGoal changed or removed/);
+});
+
+// Subcommands removed by a release (Codex 0.175.0 dropped `apply` and `cloud`). The new release is a stub binary
+// that serves its saved surface and answers `<word> --help` with an unrecognized-subcommand error for the words in
+// `refuses`, and with the help (a prompt to the TUI) for any other word.
+async function removed(t, { beforeCmds, afterCmds, refuses, binary = true }) {
+  await mkdir('.build/runtime', { recursive: true, mode: 0o700 });
+  const dir = await mkdtemp(resolve('.build/runtime/cmp-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await surface(dir, '9.0.0', base(), beforeCmds); await surface(dir, '9.1.0', base(), afterCmds);
+  const packages = join(dir, 'packages');
+  if (binary) {
+    const bin = join(packages, 'standalone', 'releases', `9.1.0-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}-apple-darwin`, 'bin');
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(bin, 'codex'), `#!${process.execPath}
+const { cpSync, readFileSync } = process.getBuiltinModule('node:fs'); const { join } = process.getBuiltinModule('node:path');
+const src = ${JSON.stringify(join(dir, '9.1.0'))}, refuses = ${JSON.stringify(refuses)}, a = process.argv.slice(2);
+if (a[0] === 'app-server') { cpSync(src, a[a.indexOf('--out') + 1], { recursive: true }); process.exit(0); }
+if (a[0] === '--version') { console.log('codex-cli 9.1.0'); process.exit(0); }
+if (refuses.includes(a[0])) { console.error("error: unrecognized subcommand '" + a[0] + "'"); process.exit(2); }
+process.stdout.write(readFileSync(join(src, 'help.txt'), 'utf8'));
+`);
+    await chmod(join(bin, 'codex'), 0o755);
+  }
+  try {
+    const out = execFileSync(process.execPath, [resolve('scripts/compare-codex.mjs'), '9.0.0', '9.1.0'], { cwd: dir, encoding: 'utf8',
+      env: { ...process.env, AGENT_LINK_SURFACES: dir, CODEX_PACKAGES: packages } });
+    return { code: 0, out };
+  } catch (e) { return { code: e.status, out: String(e.stdout) }; }
+}
+const all = ['resume', 'fork', 'apply', 'cloud', 'exec'];
+
+test('compare-codex: removed passthrough subcommands the new release refuses pass (Codex 0.175.0 apply, cloud)', async t => {
+  const r = await removed(t, { beforeCmds: all, afterCmds: ['resume', 'fork', 'exec'], refuses: ['apply', 'cloud'] });
+  assert.equal(r.code, 0, r.out); assert.match(r.out, /RESULT: relied-upon surface unchanged/);
+  assert.match(r.out, /removed passthrough subcommand apply: refused by 9\.1\.0/);
+  assert.match(r.out, /removed passthrough subcommand cloud: refused by 9\.1\.0/);
+});
+
+test('compare-codex: a removed passthrough subcommand the new release takes as a prompt differs', async t => {
+  const r = await removed(t, { beforeCmds: all, afterCmds: ['resume', 'fork', 'exec', 'cloud'], refuses: [] });
+  assert.equal(r.code, 1, r.out); assert.match(r.out, /FAIL documented subcommand apply removed but 9\.1\.0 does not refuse it/);
+});
+
+test('compare-codex: a removed TUI subcommand differs even when refused', async t => {
+  const r = await removed(t, { beforeCmds: all, afterCmds: ['fork', 'apply', 'cloud', 'exec'], refuses: ['resume'] });
+  assert.equal(r.code, 1, r.out); assert.match(r.out, /FAIL documented subcommand resume removed \(not passthrough\)/);
+});
+
+test('compare-codex: a removed subcommand with no new binary to ask differs', async t => {
+  const r = await removed(t, { beforeCmds: all, afterCmds: ['resume', 'fork', 'apply', 'exec'], refuses: ['cloud'], binary: false });
+  assert.equal(r.code, 1, r.out); assert.match(r.out, /FAIL documented subcommand cloud removed \(no 9\.1\.0 binary to ask\)/);
 });

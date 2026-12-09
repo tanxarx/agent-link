@@ -13,6 +13,9 @@ approved the release by hand. `dist/codex-watch.js` does that approval on the sa
 2. For each candidate, stops at the first failing step:
    - `compare`: `scripts/compare-codex.mjs <baseline> <candidate>`. The baseline is the newest admitted release
      below the candidate, from disk or from the snapshot saved when it was admitted (`<state>/codex-surface/`).
+     A subcommand the candidate removed fails the comparison unless agent-link's launcher only passes it through
+     and the candidate's binary refuses it as an unrecognized subcommand (Codex 0.175.0 removed `apply` and
+     `cloud`); such a word can never reach a TUI that agent-link did not join.
    - `steady` (only for the managed daemon's release): `scripts/tui-steady.mjs --joins`, a real TUI on the
      owner's running app-server through an isolated proxy that admits the candidate.
    - `lifecycle` and `resume-fork`: `scripts/live-codex.mjs`, with the candidate as the isolated app-server
