@@ -264,3 +264,26 @@ test('compare-codex: a verdict left at the target path is removed at start, so a
     { cwd: dir, env: { ...process.env, AGENT_LINK_SURFACES: dir, CODEX_PACKAGES: join(dir, 'packages') }, timeout: 3000, killSignal: 'SIGKILL', stdio: 'pipe' }));
   await assert.rejects(readFile(verdict, 'utf8'), { code: 'ENOENT' }, 'the earlier verdict is gone');
 });
+
+test('compare-codex: a file the release\'s generator did not write is incomplete, and the message keeps the cause and the path', async t => {
+  await mkdir('.build/runtime', { recursive: true, mode: 0o700 });
+  const dir = await mkdtemp(resolve('.build/runtime/cmg-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  await surface(dir, '9.0.0', base()); await surface(dir, '9.1.0-src', base());
+  const bin = join(dir, 'packages', 'standalone', 'releases', `9.1.0-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}-apple-darwin`, 'bin');
+  await mkdir(bin, { recursive: true });
+  await writeFile(join(bin, 'codex'), `#!${process.execPath}
+const { cpSync, rmSync, readFileSync } = process.getBuiltinModule('node:fs'); const { join } = process.getBuiltinModule('node:path');
+const a = process.argv.slice(2), src = ${JSON.stringify(join(dir, '9.1.0-src'))};
+if (a[0] === 'app-server') { const out = a[a.indexOf('--out') + 1]; cpSync(src, out, { recursive: true }); rmSync(join(out, 'codex_app_server_protocol.v2.schemas.json')); }
+else if (a[0] === '--version') console.log('codex-cli 9.1.0');
+else process.stdout.write(readFileSync(join(src, 'help.txt'), 'utf8'));
+`);
+  await chmod(join(bin, 'codex'), 0o755);
+  let code = 0, out = '';
+  try { out = execFileSync(process.execPath, [resolve('scripts/compare-codex.mjs'), '9.0.0', '9.1.0', '--verdict', join(dir, 'v.json')], { cwd: dir, encoding: 'utf8',
+    env: { ...process.env, AGENT_LINK_SURFACES: dir, CODEX_PACKAGES: join(dir, 'packages') } }); }
+  catch (e) { code = e.status; out = String(e.stdout); }
+  assert.equal(code, 2, out);
+  assert.match(out, /ERROR Codex 9\.1\.0: codex_app_server_protocol\.v2\.schemas\.json is unreadable: ENOENT: no such file or directory, open '[^']*codex_app_server_protocol\.v2\.schemas\.json'/);
+  assert.equal(JSON.parse(await readFile(join(dir, 'v.json'), 'utf8')).verdict, 'incomplete');
+});

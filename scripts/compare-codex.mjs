@@ -55,7 +55,10 @@ function surface(v) {
 /** Parse one release's files; anything not shaped as these files are is an incomplete check, never a difference. */
 function schemas(v, dir) {
   const files = {};
-  for (const f of SURFACE_FILES) { try { files[f] = readFileSync(join(dir, f), 'utf8'); } catch { /* reported as unreadable */ } }
+  for (const f of SURFACE_FILES) {
+    try { files[f] = readFileSync(join(dir, f), 'utf8'); }
+    catch (e) { incomplete(`Codex ${v}: ${f} is unreadable: ${String(e?.message ?? e).split('\n')[0]}`); }
+  }
   const parsed = parseSurface(v, files);
   if (parsed.problem) incomplete(parsed.problem);
   return { ...parsed.surface, versionText: parsed.versionText };
