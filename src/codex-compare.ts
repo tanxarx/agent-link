@@ -5,6 +5,9 @@
 import { codexPassthrough } from './install.js';
 
 type Definitions = Record<string, any>;
+/** The files a surface is made of: what the comparator collects and what the watcher saves as a release's snapshot. */
+export const SURFACE_FILES = ['codex_app_server_protocol.v2.schemas.json', 'codex_app_server_protocol.schemas.json',
+  'ClientRequest.json', 'ServerNotification.json', 'ServerRequest.json', 'help.txt', 'version.txt'] as const;
 /** One release's surface as the script collected it. */
 export type Surface = {
   /** The release as asked for (e.g. 0.175.0); failures name it. */
@@ -73,6 +76,33 @@ export const PRODUCTION_RULES: Rules = {
   // src/install.ts: the launcher.
   tui: ['resume', 'fork'], passthrough: codexPassthrough, hidden: ['responses-api-proxy', 'stdio-to-uds', 'execpolicy'],
 };
+
+/** Read one release's surface from its files' texts (undefined: missing or unreadable). Either the surface, with the
+ * version text as printed, or why these files are not a surface a comparison can read: the one definition of a usable
+ * surface, for the comparator's collection and the watcher's saved snapshot alike. */
+export function parseSurface(version: string, files: Partial<Record<string, string>>): { surface: Surface; versionText: string } | { problem: string } {
+  class Unusable extends Error {}
+  const text = (f: string) => { const t = files[f]; if (typeof t !== 'string') throw new Unusable(`Codex ${version}: ${f} is unreadable`); return t; };
+  const json = (f: string) => { try { return JSON.parse(text(f)); } catch (e) { throw e instanceof Unusable ? e : new Unusable(`Codex ${version}: ${f} is unreadable: ${String((e as Error)?.message ?? e).split('\n')[0]}`); } };
+  const definitions = (f: string) => { const d = json(f)?.definitions; if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Unusable(`Codex ${version}: ${f} has no definitions`); return d; };
+  const methods = (f: string) => {
+    const doc = json(f), list = doc?.oneOf ?? doc?.anyOf;
+    const names = Array.isArray(list) ? list.map((x: any) => x?.properties?.method?.enum?.[0]) : [];
+    if (!names.length || names.some((m: unknown) => typeof m !== 'string')) throw new Unusable(`Codex ${version}: ${f} does not list methods`);
+    return names as string[];
+  };
+  try {
+    const block = text('help.txt').split(/\nCommands:\n/)[1]?.split(/\n\n/)[0];
+    if (block === undefined) throw new Unusable(`Codex ${version}: help.txt has no Commands: block`);
+    const versionText = text('version.txt').trim();
+    if (!versionText) throw new Unusable(`Codex ${version}: version.txt is empty`);
+    return { versionText, surface: { version, v2: definitions('codex_app_server_protocol.v2.schemas.json'),
+      all: definitions('codex_app_server_protocol.schemas.json'), client: methods('ClientRequest.json'),
+      notifications: methods('ServerNotification.json'), requests: methods('ServerRequest.json'),
+      // wrapped descriptions are indented further
+      subcommands: block.split('\n').map(l => /^  (\S+)/.exec(l)?.[1]).filter((c): c is string => Boolean(c)) } };
+  } catch (e) { if (e instanceof Unusable) return { problem: e.message }; throw e; }
+}
 
 /** compatible / different: the comparison completed. incomplete: a surface was not shaped as a schema can be read. */
 export type Comparison = { verdict: 'compatible' | 'different' | 'incomplete'; failures: string[]; lines: string[] };

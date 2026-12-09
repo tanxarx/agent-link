@@ -4,7 +4,7 @@
 // an added optional property failed, a removed subcommand admitted without a refusal, malformed unions read as differences.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { compareSurfaces } from '../dist/codex-compare.js';
+import { compareSurfaces, parseSurface, SURFACE_FILES } from '../dist/codex-compare.js';
 
 const rules = {
   relied: ['Alpha', 'Choice'], unions: { Choice: 'used' }, readResponse: 'ReadBack',
@@ -94,4 +94,29 @@ test('rules: a union that is not a union of typed variants is incomplete, never 
     assert.equal(r.verdict, 'incomplete', JSON.stringify(bad)); assert.match(r.failures[0], /Choice in 1\.1\.0 is not a union of typed variants/);
   }
   assert.equal(run(() => {}, probes(), s => { s.v2.Choice = { oneOf: [{}] }; }).verdict, 'incomplete');
+});
+
+test('surface files: parseSurface reads a usable surface or names why not, for the comparator and the watcher alike', () => {
+  const methods = ms => JSON.stringify({ oneOf: ms.map(m => ({ properties: { method: { enum: [m] } } })) });
+  const files = () => ({ 'codex_app_server_protocol.v2.schemas.json': '{"definitions":{"A":{}}}', 'codex_app_server_protocol.schemas.json': '{"definitions":{}}',
+    'ClientRequest.json': methods(['do/thing']), 'ServerNotification.json': methods(['thing/done']), 'ServerRequest.json': methods(['ask/human']),
+    'help.txt': 'Usage: x\n\nCommands:\n  open    Open it\n          wrapped text\n  tool  Tool\n\nOptions:\n', 'version.txt': 'codex-cli 1.0.0\n' });
+  assert.deepEqual(Object.keys(files()).sort(), [...SURFACE_FILES].sort());
+  const ok = parseSurface('1.0.0', files());
+  assert.equal(ok.versionText, 'codex-cli 1.0.0'); assert.deepEqual(ok.surface.subcommands, ['open', 'tool']);
+  assert.deepEqual(ok.surface.client, ['do/thing']); assert.deepEqual(Object.keys(ok.surface.v2), ['A']); assert.equal(ok.surface.version, '1.0.0');
+  const bad = [
+    [{ 'ClientRequest.json': undefined }, 'Codex 1.0.0: ClientRequest.json is unreadable'],
+    [{ 'codex_app_server_protocol.v2.schemas.json': '{ nope' }, /^Codex 1\.0\.0: codex_app_server_protocol\.v2\.schemas\.json is unreadable: /],
+    [{ 'codex_app_server_protocol.schemas.json': '{}' }, 'Codex 1.0.0: codex_app_server_protocol.schemas.json has no definitions'],
+    [{ 'ServerRequest.json': '{}' }, 'Codex 1.0.0: ServerRequest.json does not list methods'],
+    [{ 'ServerNotification.json': '{"oneOf":[{"properties":{}}]}' }, 'Codex 1.0.0: ServerNotification.json does not list methods'],
+    [{ 'help.txt': 'Usage: x\n' }, 'Codex 1.0.0: help.txt has no Commands: block'],
+    [{ 'version.txt': '  \n' }, 'Codex 1.0.0: version.txt is empty'],
+  ];
+  for (const [change, why] of bad) {
+    const r = parseSurface('1.0.0', { ...files(), ...change });
+    assert.ok('problem' in r, JSON.stringify(change));
+    if (typeof why === 'string') assert.equal(r.problem, why); else assert.match(r.problem, why);
+  }
 });

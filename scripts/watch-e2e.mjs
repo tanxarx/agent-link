@@ -39,7 +39,9 @@ if (!differs) {
   const status = json('codex-watch.json').versions['0.154.0'];
   assert.equal(status.state, 'needs-owner'); assert.match(status.reason, /FAIL /);
   assert.equal(existsSync(join(state, 'codex-admitted.json')), false, 'nothing admitted');
-  assert.deepEqual(readdirSync(join(status.evidence)), ['compare.log'], 'no live check after a difference');
+  // No live step ran after a difference: compare.log is the only step log, beside the comparator's verdict.
+  assert.deepEqual(readdirSync(join(status.evidence)).filter(f => f.endsWith('.log')), ['compare.log'], 'no live check after a difference');
+  assert.equal(JSON.parse(readFileSync(join(status.evidence, 'compare-verdict.json'), 'utf8')).verdict, 'different');
   assert.deepEqual(notified().map(n => n.title), ['Codex 0.154.0 needs your review']);
   const before = runs();
   process.stdout.write(watch('--force', '0.154.0', '--baseline', '0.164.0'));

@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdtemp, mkdir, rm, writeFile, symlink, readFile } from 'node:fs/promises';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { resolve, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -13,6 +13,13 @@ const SURFACE_FILES = ['codex_app_server_protocol.v2.schemas.json', 'codex_app_s
 import { watchOnce, readStatus, baselineFor, NOTIFY_AFTER, lock, defaultSteps } from '../dist/codex-watch.js';
 import { readAdmitted } from '../dist/admitted.js';
 
+/** The smallest surface the comparator can read as a baseline (definitions, method lists, a Commands: block, version). */
+async function usableSurface(dir) {
+  await mkdir(dir, { recursive: true });
+  const methods = JSON.stringify({ oneOf: [{ properties: { method: { enum: ['initialize'] } } }] });
+  for (const file of SURFACE_FILES) await writeFile(join(dir, file), file.endsWith('schemas.json') ? '{"definitions":{}}'
+    : file.endsWith('.json') ? methods : file === 'help.txt' ? 'Usage: codex\n\nCommands:\n  resume  resume\n\n' : 'codex-cli 0.165.0\n');
+}
 async function fixture(t, { daemon = '0.165.0', standalone = '0.164.0' } = {}) {
   await mkdir('.build/runtime', { recursive: true, mode: 0o700 });
   const dir = await mkdtemp(resolve('.build/runtime/cw-'));
@@ -26,7 +33,7 @@ async function fixture(t, { daemon = '0.165.0', standalone = '0.164.0' } = {}) {
   await install('app-server-daemon', daemon); await install('standalone', standalone);
   // A complete surface, as a passing comparison yields one: admission requires it.
   const surface = join(dir, 'surface'); await mkdir(surface);
-  for (const file of SURFACE_FILES) await writeFile(join(surface, file), file.endsWith('.json') ? '{}' : 'codex-cli 0.165.0\n');
+  await usableSurface(surface);
   const f = { dir, packages, state, install, notes: [], ran: [], live: 'fail', compare: 'pass' };
   const steps = [
     { name: 'compare', run: async c => { f.ran.push(['compare', c.version]); return f.compare === 'differs' ? { ok: false, differs: true, detail: 'differs from 0.164.0:\nFAIL Thread changed' } : { ok: true, detail: 'unchanged', surface }; } },
@@ -173,10 +180,13 @@ test('watcher: exit 0 without a verdict, or with a verdict but no usable surface
   const f = await fixture(t);
   const partial = join(f.dir, 'partial'); await mkdir(partial);
   await writeFile(join(partial, 'help.txt'), 'Commands:\n'); // six files missing
+  const shapeless = join(f.dir, 'shapeless'); await mkdir(shapeless); // all seven files, none shaped as the comparator reads them
+  for (const file of SURFACE_FILES) await writeFile(join(shapeless, file), file.endsWith('.json') ? '{}' : 'text\n');
   for (const [name, options] of [
     ['no verdict', { code: 0, output: 'RESULT: relied-upon surface unchanged\nSURFACE /somewhere\n' }],
     ['no surface', { code: 0, verdict: {} }],
     ['incomplete surface', { code: 0, verdict: { surface: partial } }],
+    ['surface the comparator cannot read', { code: 0, verdict: { surface: shapeless } }],
   ]) {
     const { status, admitted } = await onlyCompare(f, await fakeComparator(f, options));
     assert.equal(status.state, 'retrying', name); assert.deepEqual(admitted, [], name);
@@ -196,6 +206,7 @@ test('watcher: a malformed verdict, one for another comparison, one the exit cod
     ['compatible but exit 1', { code: 1, verdict: { surface: '$SURFACE' } }],
     ['different without failures', { code: 1, verdict: { verdict: 'different', failures: [] } }],
     ['incomplete', { code: 2, verdict: { verdict: 'incomplete', failures: ['no binary'] } }],
+    ['compatible listing a failure', { code: 0, verdict: { failures: ['Thread changed'], surface: '$SURFACE' } }],
   ];
   for (const [name, options] of cases) {
     // Otherwise valid: a complete surface, so only the named defect stands between it and admission.
@@ -291,4 +302,27 @@ test('watcher: the real comparator reports a release without Thread as a differe
   const r = await realComparator(t, ['Thread']);
   assert.equal(r.status.state, 'needs-owner', r.status.reason); assert.match(r.status.reason, /Thread absent in 9\.9\.0/);
   assert.deepEqual(r.admitted, []); assert.deepEqual(r.notes, ['Codex 9.9.0 needs your review']);
+});
+
+test('watcher: a surface that cannot be saved ends as retrying with its status written', async t => {
+  const f = await fixture(t); f.live = 'pass';
+  await mkdir(f.state, { recursive: true }); await writeFile(join(f.state, 'codex-surface'), 'not a directory');
+  await f.once();
+  const s = readStatus(f.state)['0.165.0'];
+  assert.equal(s.state, 'retrying'); assert.match(s.reason, /^surface: surface could not be saved/);
+  assert.deepEqual(readAdmitted(join(f.state, 'codex-admitted.json')), []);
+});
+
+test('watcher: surface copies hold the files, not links: changing the comparator\'s source later changes neither copy', async t => {
+  const f = await fixture(t);
+  const source = join(f.dir, 'linked'); await usableSurface(source);
+  const real = join(f.dir, 'help-real.txt');
+  await writeFile(real, 'Usage: codex\n\nCommands:\n  resume  resume\n\n'); await rm(join(source, 'help.txt')); await symlink(real, join(source, 'help.txt'));
+  const { status, admitted } = await onlyCompare(f, await fakeComparator(f, { code: 0, verdict: { surface: source } }));
+  assert.equal(status.state, 'admitted', status.reason); assert.deepEqual(admitted, ['0.165.0']);
+  await rm(real);
+  for (const copy of [join(f.state, 'codex-surface', '0.165.0'), join(status.evidence, 'surface')]) {
+    assert.equal(lstatSync(join(copy, 'help.txt')).isSymbolicLink(), false, copy);
+    assert.match(readFileSync(join(copy, 'help.txt'), 'utf8'), /Commands:/, copy);
+  }
 });

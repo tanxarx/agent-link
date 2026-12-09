@@ -11,7 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { compareSurfaces, removedToProbe, PRODUCTION_RULES } from '../dist/codex-compare.js';
+import { compareSurfaces, parseSurface, removedToProbe, PRODUCTION_RULES, SURFACE_FILES } from '../dist/codex-compare.js';
 
 const args = process.argv.slice(2);
 const at = args.indexOf('--verdict');
@@ -37,9 +37,7 @@ const packages = process.env.CODEX_PACKAGES ?? join(homedir(), '.codex/packages'
 const bin = v => ['standalone', 'app-server-daemon'].map(p => join(packages, p, 'releases',
   `${v}-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}-apple-darwin/bin/codex`)).find(existsSync) ?? `codex ${v} not installed`;
 
-// Exactly the files read below; a saved snapshot is these files.
-const SURFACE_FILES = ['codex_app_server_protocol.v2.schemas.json', 'codex_app_server_protocol.schemas.json',
-  'ClientRequest.json', 'ServerNotification.json', 'ServerRequest.json', 'help.txt', 'version.txt'];
+// A saved snapshot is SURFACE_FILES (src/codex-compare.ts).
 function surface(v) {
   if (existsSync(bin(v))) {
     const dir = join(out, v); rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
@@ -56,23 +54,11 @@ function surface(v) {
 }
 /** Parse one release's files; anything not shaped as these files are is an incomplete check, never a difference. */
 function schemas(v, dir) {
-  const read = f => { try { return JSON.parse(readFileSync(join(dir, f), 'utf8')); } catch (e) { incomplete(`Codex ${v}: ${f} is unreadable: ${String(e?.message ?? e).split('\n')[0]}`); } };
-  const definitions = f => { const d = read(f)?.definitions; if (!d || typeof d !== 'object' || Array.isArray(d)) incomplete(`Codex ${v}: ${f} has no definitions`); return d; };
-  const methods = f => {
-    const list = read(f)?.oneOf ?? read(f)?.anyOf;
-    const names = Array.isArray(list) ? list.map(x => x?.properties?.method?.enum?.[0]) : [];
-    if (!names.length || names.some(m => typeof m !== 'string')) incomplete(`Codex ${v}: ${f} does not list methods`);
-    return names;
-  };
-  const text = f => { try { return readFileSync(join(dir, f), 'utf8'); } catch (e) { incomplete(`Codex ${v}: ${f} is unreadable`); } };
-  const help = text('help.txt');
-  const block = help.split(/\nCommands:\n/)[1]?.split(/\n\n/)[0];
-  if (block === undefined) incomplete(`Codex ${v}: help.txt has no Commands: block`);
-  return { version: v, versionText: text('version.txt').trim(), v2: definitions('codex_app_server_protocol.v2.schemas.json'),
-    all: definitions('codex_app_server_protocol.schemas.json'), client: methods('ClientRequest.json'),
-    notifications: methods('ServerNotification.json'), requests: methods('ServerRequest.json'),
-    // wrapped descriptions are indented further
-    subcommands: block.split('\n').map(l => /^  (\S+)/.exec(l)?.[1]).filter(Boolean) };
+  const files = {};
+  for (const f of SURFACE_FILES) { try { files[f] = readFileSync(join(dir, f), 'utf8'); } catch { /* reported as unreadable */ } }
+  const parsed = parseSurface(v, files);
+  if (parsed.problem) incomplete(parsed.problem);
+  return { ...parsed.surface, versionText: parsed.versionText };
 }
 const dirs = [surface(before), surface(after)];
 const a = schemas(before, dirs[0]), b = schemas(after, dirs[1]);

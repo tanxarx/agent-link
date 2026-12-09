@@ -4,7 +4,7 @@
 // it waits for the owner. Any other failure is retried on the next run.
 // Usage: node dist/codex-watch.js [--force <version>] [--baseline <version>] [--reset <version>]
 import { spawn } from 'node:child_process';
-import { cpSync, createWriteStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync,
+import { createWriteStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync,
   readlinkSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync, appendFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -13,6 +13,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { readAdmitted, admittedFile, codexAdmitted, compareVersions, type Admission } from './admitted.js';
 import { stateDir } from './paths.js';
+import { parseSurface, SURFACE_FILES } from './codex-compare.js';
 
 export type Candidate = { version: string; binary: string; daemon: boolean };
 export type Outcome = { ok: boolean; differs?: boolean; skipped?: boolean; detail: string; surface?: string };
@@ -27,8 +28,6 @@ export type Options = { state: string; packages: string; root: string; steps?: S
 
 /** Consecutive transient failures before the owner hears about them; retries continue after that. */
 export const NOTIFY_AFTER = 3;
-const SURFACE_FILES = ['codex_app_server_protocol.v2.schemas.json', 'codex_app_server_protocol.schemas.json',
-  'ClientRequest.json', 'ServerNotification.json', 'ServerRequest.json', 'help.txt', 'version.txt'];
 const INSTALLS = ['app-server-daemon', 'standalone'];
 const release = (dir: string) => /^(\d+\.\d+\.\d+)-/.exec(basename(dir))?.[1];
 
@@ -91,11 +90,11 @@ export const defaultSteps: Step[] = [
     // Only a completed comparison that reports a difference waits for the owner; anything else is retried.
     if (v.verdict === 'different' && r.code === 1 && failures?.length)
       return { ok: false, differs: true, detail: `differs from ${ctx.baseline}: ${failures.join('; ')}\n${failures.map(f => `FAIL ${f}`).join('\n')}` };
-    if (v.verdict !== 'compatible' || r.code !== 0) return retry(`is incomplete (verdict ${String(v.verdict)})`);
+    if (v.verdict !== 'compatible' || r.code !== 0 || !Array.isArray(v.failures) || v.failures.length) return retry(`is incomplete (verdict ${String(v.verdict)})`);
     // Keep this run's own copy now: the comparator's directory can be rewritten by a later comparison.
     const copy = join(ctx.runDir, 'surface');
     if (typeof v.surface !== 'string' || !completeSurface(v.surface)) return retry('verdict has no complete surface');
-    try { for (const f of SURFACE_FILES) { mkdirSync(copy, { recursive: true, mode: 0o700 }); cpSync(join(v.surface, f), join(copy, f)); } }
+    try { copySurface(v.surface, copy); }
     catch (e) { return retry(`surface could not be kept: ${String(e)}`); }
     if (!completeSurface(copy)) return retry('surface copy is incomplete');
     return { ok: true, detail: `unchanged vs ${ctx.baseline}`, surface: copy };
@@ -116,15 +115,16 @@ export const defaultSteps: Step[] = [
   } })),
 ];
 
-/** All surface files present, the JSON ones parse, and help and version have text. */
+/** A surface the comparator can later read as a baseline, by the comparator's own definition (`parseSurface`). */
 export function completeSurface(dir: string) {
-  try {
-    for (const f of SURFACE_FILES) {
-      const text = readFileSync(join(dir, f), 'utf8');
-      if (f.endsWith('.json')) JSON.parse(text); else if (!text.trim()) return false;
-    }
-    return true;
-  } catch { return false; }
+  const files: Partial<Record<string, string>> = {};
+  for (const f of SURFACE_FILES) { try { files[f] = readFileSync(join(dir, f), 'utf8'); } catch { /* unreadable */ } }
+  return 'surface' in parseSurface(basename(dir), files);
+}
+/** Copy the surface files' contents (never links: a later change at the source must not change the copy). */
+function copySurface(from: string, to: string) {
+  mkdirSync(to, { recursive: true, mode: 0o700 });
+  for (const f of SURFACE_FILES) writeFileSync(join(to, f), readFileSync(join(from, f)), { mode: 0o600 });
 }
 function readJSON<T>(file: string, fallback: T): T { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return fallback; } }
 function writeAtomic(file: string, value: unknown) {
@@ -212,12 +212,14 @@ export async function watchOnce(o: Options): Promise<void> {
 function saveSurface(state: string, version: string, from: string): true | string {
   const saved = join(state, 'codex-surface', version), tmp = `${saved}.${process.pid}.tmp`;
   try {
-    rmSync(tmp, { recursive: true, force: true }); mkdirSync(tmp, { recursive: true, mode: 0o700 });
-    for (const f of SURFACE_FILES) cpSync(join(from, f), join(tmp, f));
+    rmSync(tmp, { recursive: true, force: true }); copySurface(from, tmp);
     if (!completeSurface(tmp)) throw new Error('copy is incomplete');
     rmSync(saved, { recursive: true, force: true }); renameSync(tmp, saved);
     return true;
-  } catch (e) { rmSync(tmp, { recursive: true, force: true }); return `surface could not be saved: ${String(e)}`; }
+  } catch (e) {
+    try { rmSync(tmp, { recursive: true, force: true }); } catch { /* the failure below is what is reported */ }
+    return `surface could not be saved: ${String(e)}`;
+  }
 }
 function comparableBinary(packages: string, version: string) {
   for (const install of INSTALLS) {

@@ -44,3 +44,10 @@ for that candidate and a complete surface it has saved; anything less retries.
 
 ## Working notes
 - Defaults sent: rules in `src/codex-compare.ts` (`compareSurfaces(before, after, probes, rules)`, `PRODUCTION_RULES`); collection + probes stay in the script; `--verdict <file>` (default `.build/schema-cmp/<old>-<new>.verdict.json`), written atomically last; watcher passes `<runDir>/compare-verdict.json`, checks file + baseline/candidate + exit-code agreement, copies the surface into `<runDir>/surface` at once and verifies it; `Options.timeouts`; test 129's fake comparator writes a verdict (asked, Q6).
+- Review BLOCK (5) fixes:
+  - F1: a compatible verdict needs an empty failures list.
+  - F2: one pure `parseSurface` + `SURFACE_FILES` in `src/codex-compare.ts`, used by the script's collection and the watcher's surface check (per agent-link-61). The D2 fixture's surface now has valid shapes.
+  - F3: a failed save's cleanup cannot throw, so the run ends `retrying`.
+  - F4: surface copies write file contents, never links.
+  - F5: `scripts/watch-e2e.mjs --differs` now asserts `compare.log` is the only step log and the verdict is `different` (approved; a live script, edited and not run).
+
