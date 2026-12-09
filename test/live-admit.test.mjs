@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile, readFile, chmod } from 'node:fs/promises';
 import { existsSync, readdirSync } from 'node:fs';
 import { spawn } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { isolatedAdmissions, admitInto, requireAdmitted, prepareAdmission } from '../scripts/live-admit.mjs';
 import { readAdmitted } from '../dist/admitted.js';
@@ -15,7 +14,8 @@ const LIVE = { versions: [
   { version: '0.175.0', admitted_at: '2026-12-09T09:06:00.010Z', evidence: '/live/runs/0.175.0' }] };
 
 async function fixture(t, { live = LIVE, codexVersion = '0.175.0' } = {}) {
-  const root = await mkdtemp(join(tmpdir(), 'la-'));
+  await mkdir(resolve('.build/runtime'), { recursive: true });
+  const root = await mkdtemp(resolve('.build/runtime/la-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const liveState = join(root, 'live'), state = join(root, 'iso'), bin = join(root, 'bin'), calls = join(root, 'codex-calls');
   await mkdir(liveState); await mkdir(state); await mkdir(bin);
@@ -46,6 +46,15 @@ test('live-admit: AGENT_LINK_QUALIFY admits only the qualifying release, nothing
   assert.deepEqual(admitted.map(a => a.version), ['0.176.0']);
   assert.equal(admitted[0].evidence, 'qualifying');
   assert.deepEqual(await readFile(join(f.liveState, 'codex-admitted.json')), before);
+});
+
+test('live-admit: a qualifying run is not checked against the standalone CLI, which may be another release', async t => {
+  // The watcher's steady step qualifies the managed daemon's release while ~/.local/bin/codex is older.
+  const f = await fixture(t, { live: null, codexVersion: '0.174.0' });
+  const r = prepareAdmission(f.state, { env: { AGENT_LINK_STATE: f.liveState, AGENT_LINK_QUALIFY: '0.175.0' }, codex: f.codex });
+  assert.equal(r.version, '0.175.0');
+  assert.deepEqual(readAdmitted(r.file).map(a => a.version), ['0.175.0']);
+  assert.equal(existsSync(f.calls), false, 'codex was never asked for its version');
 });
 
 test('live-admit: no live admissions leaves only the built-in range, and writes no file', async t => {

@@ -24,8 +24,11 @@ export function admitInto(state, versions) {
   return file;
 }
 
-/** Call before opening panes or an app-server: a refused Codex otherwise only shows as a join timeout. */
-export function requireAdmitted(versions, codex = 'codex') {
+/** Call before opening panes or an app-server: a refused Codex otherwise only shows as a join timeout.
+ * A qualifying run is not checked: the watcher chose the release under test, and the TUI it runs may not be the
+ * `codex` this script would ask (tui-steady qualifies the managed daemon's release, not the standalone CLI's). */
+export function requireAdmitted(versions, codex = 'codex', env = process.env) {
+  if (env.AGENT_LINK_QUALIFY) return env.AGENT_LINK_QUALIFY;
   const version = execFileSync(codex, ['--version'], { encoding: 'utf8' }).trim().split(/\s+/).pop();
   if (!codexAdmitted(version, versions)) throw new Error(`Codex ${version} is not admitted (admitted: ${admittedRange(versions)}). ` +
     `Admit it through the watcher, or qualify it for this run with AGENT_LINK_QUALIFY=${version}.`);
@@ -35,6 +38,6 @@ export function requireAdmitted(versions, codex = 'codex') {
 /** The usual sequence: what to admit, refuse early if the installed Codex is outside it, then write it. */
 export function prepareAdmission(state, { env = process.env, codex = 'codex', check = true } = {}) {
   const versions = isolatedAdmissions(env);
-  const version = check ? requireAdmitted(versions, codex) : undefined;
+  const version = check ? requireAdmitted(versions, codex, env) : undefined;
   return { versions, version, file: admitInto(state, versions) };
 }

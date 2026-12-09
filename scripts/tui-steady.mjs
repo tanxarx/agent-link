@@ -15,19 +15,21 @@ import WebSocket from 'ws';
 import { Store } from '../dist/store.js';
 import { Router } from '../dist/router.js';
 import { Codex } from '../dist/codex.js';
-import { prepareAdmission } from './live-admit.mjs';
+import { isolatedAdmissions, requireAdmitted, admitInto } from './live-admit.mjs';
 
+const codex = existsSync(join(homedir(), '.local/bin/codex')) ? join(homedir(), '.local/bin/codex') : 'codex';
+const joins = process.argv.includes('--joins');
+// The isolated proxy admits the qualifying release, else the live install's admissions (scripts/live-admit.mjs).
+// Only --joins needs the TUI to join, so only it refuses early, before anything else, on a Codex outside them.
+const versions = isolatedAdmissions();
+if (joins) requireAdmitted(versions, codex);
 const backend = process.env.AGENT_LINK_CODEX_BACKEND ?? join(homedir(), '.codex', 'app-server-control', 'app-server-control.sock');
 assert.ok(existsSync(backend), `no running Codex app-server at ${backend} (run: codex app-server daemon start)`);
 // macOS socket paths must stay short, so the isolated state lives under .build/t.
 const dir = resolve('.build/t', `ts-${Date.now()}`); mkdirSync(dir, { recursive: true, mode: 0o700 });
 process.on('exit', () => rmSync(dir, { recursive: true, force: true })); // also after a failed assertion
 const store = new Store(join(dir, 'mail.sqlite')); const router = new Router(store);
-const codex = existsSync(join(homedir(), '.local/bin/codex')) ? join(homedir(), '.local/bin/codex') : 'codex';
-const joins = process.argv.includes('--joins');
-// The isolated proxy admits the qualifying release, else the live install's admissions (scripts/live-admit.mjs).
-// Only --joins needs the TUI to join, so only it refuses early on a Codex outside them.
-const { file: admitted } = prepareAdmission(dir, { codex, check: joins });
+const admitted = admitInto(dir, versions);
 const proxy = new Codex(store, router, join(dir, 'proxy.sock'), backend, () => {}, admitted);
 await proxy.start(); router.adapters.set('codex', proxy);
 const done = async code => { await proxy.close(); store.close(); process.exit(code); };
