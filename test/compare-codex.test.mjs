@@ -2,7 +2,7 @@
 // (UserInput text sent, ThreadItem agentMessage read), on synthetic saved surfaces (no Codex binary).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { resolve, join } from 'node:path';
 
@@ -182,4 +182,85 @@ test('compare-codex: a warning that mentions the word is not a refusal', async t
 test('compare-codex: a refusal line without the error prefix still counts', async t => {
   const r = await removed(t, { beforeCmds: all, afterCmds: ['resume', 'fork', 'exec'], refuses: [], bareRefuses: ['apply', 'cloud'] });
   assert.equal(r.code, 0, r.out); assert.match(r.out, /removed passthrough subcommand cloud: refused by 9\.1\.0/);
+});
+
+// Build 2: a release that drops a relied-upon definition is a completed difference naming it (exit 1, a `different`
+// verdict), never a crash; a surface that cannot be read as these files is an incomplete check (exit 2).
+async function verdictRun(t, change, { breakFiles, both = () => {}, verdictAt, binary } = {}) {
+  await mkdir('.build/runtime', { recursive: true, mode: 0o700 });
+  const dir = await mkdtemp(resolve('.build/runtime/cmv-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const before = base(); both(before); const after = base(); both(after); change(after);
+  await surface(dir, '9.0.0', before); await surface(dir, '9.1.0', after);
+  await breakFiles?.(join(dir, '9.1.0'));
+  const verdict = verdictAt ?? join(dir, 'out', 'verdict.json');
+  let code = 0, out = '';
+  try { out = execFileSync(process.execPath, [resolve('scripts/compare-codex.mjs'), '9.0.0', '9.1.0', '--verdict', verdict], { cwd: dir, encoding: 'utf8',
+    env: { ...process.env, AGENT_LINK_SURFACES: dir, CODEX_PACKAGES: binary ?? join(dir, 'none') }, timeout: 20_000 }); }
+  catch (e) { code = e.status ?? e.signal; out = String(e.stdout); }
+  let v; try { v = JSON.parse(await readFile(verdict, 'utf8')); } catch { v = undefined; }
+  return { code, out, v, dir };
+}
+
+test('compare-codex: removing a relied-upon definition (Thread), union (UserInput) or ThreadReadResponse differs and names it', async t => {
+  // Removed from the written v2 schema of the new release (surface() adds the ordinary relied-upon names itself).
+  const drop = name => async d => {
+    const file = join(d, 'codex_app_server_protocol.v2.schemas.json'), schema = JSON.parse(await readFile(file, 'utf8'));
+    assert.ok(schema.definitions[name], `${name} was there to remove`); delete schema.definitions[name]; await writeFile(file, JSON.stringify(schema));
+  };
+  for (const name of ['Thread', 'UserInput', 'ThreadReadResponse']) {
+    const r = await verdictRun(t, () => {}, { breakFiles: drop(name) });
+    assert.equal(r.code, 1, `${name}: ${r.out}`); assert.match(r.out, new RegExp(`FAIL ${name} absent in 9\\.1\\.0`)); assert.match(r.out, /RESULT: differs/);
+    assert.equal(r.v.verdict, 'different'); assert.ok(r.v.failures.includes(`${name} absent in 9.1.0`), JSON.stringify(r.v.failures));
+    assert.equal(r.v.baseline, '9.0.0'); assert.equal(r.v.candidate, '9.1.0'); assert.equal(r.v.format, 1);
+  }
+});
+
+test('compare-codex: removing a since-release definition or method (kill, goal) differs and names it', async t => {
+  const kill = u => { u.ThreadBackgroundTerminal = { type: 'object', properties: { processId: str } }; };
+  let r = await verdictRun(t, u => { delete u.ThreadBackgroundTerminal; }, { both: kill });
+  assert.equal(r.code, 1, r.out); assert.match(r.out, /FAIL ThreadBackgroundTerminal changed or removed/); assert.equal(r.v.verdict, 'different');
+  r = await verdictRun(t, u => { delete u.ThreadGoalStatus; }, { both: goals });
+  assert.equal(r.code, 1, r.out); assert.match(r.out, /FAIL ThreadGoalStatus changed or removed/); assert.equal(r.v.verdict, 'different');
+  // A definition without properties (a string enum) changing to an object without them: a difference, not a crash.
+  r = await verdictRun(t, u => { u.ThreadGoalStatus = { type: 'object' }; }, { both: goals });
+  assert.equal(r.code, 1, r.out); assert.equal(r.v.verdict, 'different');
+});
+
+test('compare-codex: an unchanged surface writes a compatible verdict with the candidate surface', async t => {
+  const r = await verdictRun(t, () => {});
+  assert.equal(r.code, 0, r.out); assert.equal(r.v.verdict, 'compatible'); assert.deepEqual(r.v.failures, []);
+  assert.equal(r.v.surface, join(r.dir, '9.1.0'));
+});
+
+test('compare-codex: an unreadable, malformed or missing surface file is an incomplete check (exit 2), never a difference', async t => {
+  const cases = {
+    'unparseable JSON': d => writeFile(join(d, 'codex_app_server_protocol.v2.schemas.json'), '{ not json'),
+    'no definitions': d => writeFile(join(d, 'codex_app_server_protocol.v2.schemas.json'), '{}'),
+    'methods not listed': d => writeFile(join(d, 'ClientRequest.json'), '{"oneOf":[{}]}'),
+    'help without Commands': d => writeFile(join(d, 'help.txt'), 'Usage: codex\n'),
+    'missing file': d => rm(join(d, 'ServerRequest.json')),
+  };
+  for (const [name, breakFiles] of Object.entries(cases)) {
+    const r = await verdictRun(t, () => {}, { breakFiles });
+    assert.equal(r.code, 2, `${name}: ${r.out}`); assert.equal(r.v?.verdict, 'incomplete', name); assert.equal(r.v.surface, null);
+  }
+  // A relied-upon union that is not a union of typed variants: the rules cannot read it.
+  const r = await verdictRun(t, u => { u.UserInput = { oneOf: [{ type: 'object' }] }; });
+  assert.equal(r.code, 2, r.out); assert.equal(r.v.verdict, 'incomplete'); assert.match(r.v.failures[0], /UserInput in 9\.1\.0 is not a union/);
+});
+
+test('compare-codex: a verdict left at the target path is removed at start, so a run that dies leaves none', async t => {
+  await mkdir('.build/runtime', { recursive: true, mode: 0o700 });
+  const dir = await mkdtemp(resolve('.build/runtime/cms-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  await surface(dir, '9.0.0', base());
+  // The new release's binary hangs while generating its schema; the run is killed.
+  const bin = join(dir, 'packages', 'standalone', 'releases', `9.1.0-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}-apple-darwin`, 'bin');
+  await mkdir(bin, { recursive: true });
+  await writeFile(join(bin, 'codex'), `#!${process.execPath}\nsetTimeout(() => {}, 60_000);\n`); await chmod(join(bin, 'codex'), 0o755);
+  const verdict = join(dir, 'verdict.json');
+  await writeFile(verdict, JSON.stringify({ format: 1, baseline: '9.0.0', candidate: '9.1.0', verdict: 'compatible', failures: [], notes: [], surface: dir }));
+  assert.throws(() => execFileSync(process.execPath, [resolve('scripts/compare-codex.mjs'), '9.0.0', '9.1.0', '--verdict', verdict],
+    { cwd: dir, env: { ...process.env, AGENT_LINK_SURFACES: dir, CODEX_PACKAGES: join(dir, 'packages') }, timeout: 3000, killSignal: 'SIGKILL', stdio: 'pipe' }));
+  await assert.rejects(readFile(verdict, 'utf8'), { code: 'ENOENT' }, 'the earlier verdict is gone');
 });
