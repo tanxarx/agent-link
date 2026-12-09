@@ -197,3 +197,23 @@ not new paid/model runs.
 “from the owner, via agent-link”, while retaining “not consent”; local socket access cannot
 verify that a human authored a message. No scoped pause, config writes or send-permission API is
 included here.
+
+## Embedding
+
+`startDaemon(settings)` (dist/daemon.js) starts a daemon in the current process. Each setting is resolved once, at
+start-up; the environment is only a default.
+
+| Setting | Default |
+|---|---|
+| `state` | `AGENT_LINK_STATE`, else `~/.local/state/agent-link` |
+| `socket` | `<state>/tools.sock` when `state` is given; else `AGENT_LINK_SOCKET`, else `<state>/tools.sock` |
+| `limits` | `{ pair: 20, window: 600000, hop: 6, ttl: 600000 }`, merged with what is given |
+| `tickMs` | `300`; `false` runs no interval |
+| `admitted` | `<state>/codex-admitted.json`, the file `hello.tested.codex` reports from |
+
+The returned object has `step()`: one scheduler step, the interval's body. A step starts discovery and delivery without
+waiting for them, runs one expiry pass, and drains notices before and after delivery starts. It is a no-op once the
+daemon is closing. The object also has `settings` (the resolved values), `store`, `router`, `workers` and `close()`.
+Several daemons can run in one process on different state directories. Request handling is in dist/dispatch.js:
+`dispatchTool`, `dispatchOwner` and `serve`. The CLI, the MCP server and the launcher keep reading
+`AGENT_LINK_STATE` / `AGENT_LINK_SOCKET`.
