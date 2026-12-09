@@ -4,16 +4,13 @@ import { constants } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { createRequire } from 'node:module';
 import { Store, LIVE_WORKER, uid, type Endpoint, type Worker } from './store.js';
 import { Router } from './router.js';
 import type { Codex } from './codex.js';
-import { RPC, NativeError } from './rpc.js';
 import * as procs from './procs.js';
 import { judge, observe, readStart, systemProbe, type Probe } from './identity.js';
 import { APIError } from './errors.js';
 
-const version: string = createRequire(import.meta.url)('../package.json').version;
 export type WorkerOptions = { scopes?: string; max?: number; notify_owner?: boolean };
 export const NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const SCOPE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -58,7 +55,7 @@ export class Workers {
   /** Consecutive unknown lease observations per worker, and whether that worker was already reported (once per worker). */
   private undecided = new Map<string, { n: number; reported: boolean }>();
   constructor(readonly store: Store, readonly router: Router, readonly codex: Codex | undefined, readonly service: Endpoint,
-    readonly options: WorkerOptions = {}, readonly backend?: string, readonly notify: (title: string, text: string) => void = macNotification) {}
+    readonly options: WorkerOptions = {}, readonly notify: (title: string, text: string) => void = macNotification) {}
   scopes() { return resolve(this.options.scopes ?? join(homedir(), '.config', 'agent-link', 'scopes')); }
   /** Only a bare name inside the owner's scope directory: no paths, no inline text, no symlinks, nothing others can write.
    * The checks and the read use one O_NOFOLLOW descriptor, and the size limit applies to the bytes actually read. */
@@ -280,64 +277,31 @@ export class Workers {
       if (w.endpoint_id) this.store.closeMailbox(w.endpoint_id, { reason: 'worker killed by owner', queuedNotice: `worker ${w.name} killed before delivery`,
         requestNotice: `worker ${w.name} killed before answering`, worker: ended });
       else this.store.updateWorker(ended.id, ended.changes);
-      if (w.thread_id) this.codex?.tunnel(w.thread_id)?.close();
+      if (w.thread_id) this.codex?.disconnect(w.thread_id);
       if (w.endpoint_id) this.store.leave(w.endpoint_id);
       report.endpoint_left = w.endpoint_id ? !this.store.endpoint(w.endpoint_id).joined : null;
     } finally { if (w.endpoint_id) this.router.unfence(w.endpoint_id); }
     return { ...report, unconfirmed, worker: this.view(this.worker(w.id)) };
   }
-  /** Interrupt the running turn and terminate its background terminals: through the worker's TUI connection, or, when that is
-   * gone or drops mid-way, a direct app-server connection (the shared app-server keeps running the thread without its TUI). */
+  /** The Codex side of a kill: interrupt the turn and terminate its background terminals (src/codex.ts `stop`), copied
+   * onto the report's own keys. Without a Codex adapter there is nothing to ask; the report says so as it always did. */
   private async native(thread: string, report: any) {
-    let tunnel = this.codex?.tunnel(thread); let direct: RPC | undefined;
-    const call = async (method: string, params: unknown) => {
-      if (tunnel?.alive) {
-        report.via = 'tui';
-        try { return await tunnel.call(method, params, 10_000); }
-        catch (error) { if (error instanceof NativeError) throw error; tunnel = undefined; }
-      }
-      if (!this.backend) throw new Error('no app-server backend configured');
-      report.via = 'backend';
-      if (!direct) {
-        direct = await RPC.websocket(this.backend);
-        await direct.call('initialize', { clientInfo: { name: 'agent-link', title: null, version }, capabilities: { experimentalApi: true } }, 10_000);
-        direct.notify('initialized');
-      }
-      return direct.call(method, params, 10_000);
-    };
-    try {
-      let turn: string | null | undefined = this.codex?.tracks.get(thread)?.active ?? tunnel?.active;
-      if (!turn) {
-        try {
-          const { thread: t } = await call('thread/read', { threadId: thread, includeTurns: true });
-          turn = (t?.turns ?? []).findLast((x: any) => x.status === 'inProgress')?.id;
-        } catch (error) {
-          // The interrupt cannot be aimed; the background terminals need only the thread id, so their clean-up goes on.
-          report.errors.push({ step: 'interrupt', error: `could not read the thread's turns: ${String(error)}` });
-          turn = null;
-        }
-      }
-      if (turn) {
-        try { await call('turn/interrupt', { threadId: thread, turnId: turn }); report.interrupted = turn; }
-        catch (error) { report.errors.push({ step: 'interrupt', error: String(error) }); }
-      } else if (turn !== null) report.interrupted = 'no active turn';
-      try {
-        const { data = [] } = await call('thread/backgroundTerminals/list', { threadId: thread }) ?? {};
-        for (const term of data) {
-          const row: any = { processId: term.processId, osPid: term.osPid ?? null, command: one(term.command ?? '', 120) };
-          try { await call('thread/backgroundTerminals/terminate', { threadId: thread, processId: term.processId }); row.terminated = true; }
-          catch (error) { row.terminated = false; row.error = String(error); report.errors.push({ step: 'terminals', error: `${term.processId}: ${String(error)}` }); }
-          report.terminals.push(row);
-        }
-      } catch (error) { report.errors.push({ step: 'terminals', error: String(error) }); }
-    } finally { direct?.close(); }
+    if (!this.codex) {
+      report.errors.push({ step: 'interrupt', error: "could not read the thread's turns: Error: no app-server backend configured" });
+      report.errors.push({ step: 'terminals', error: 'Error: no app-server backend configured' });
+      return;
+    }
+    const stopped = await this.codex.stop(thread);
+    report.via = stopped.via; report.interrupted = stopped.interrupted;
+    for (const row of stopped.terminals) report.terminals.push({ ...row, command: one(row.command, 120) });
+    report.errors.push(...stopped.errors);
   }
   view(w: Worker) {
     const e = w.endpoint_id ? this.store.endpoints().find(e => e.id === w.endpoint_id) : undefined;
-    const track = w.thread_id ? this.codex?.tracks.get(w.thread_id) : undefined;
+    const track = w.thread_id ? this.codex?.status(w.thread_id) : undefined;
     const orchestrator = w.orchestrator ? this.store.endpoints().find(e => e.id === w.orchestrator) : undefined;
     const live = LIVE_WORKER.includes(w.state);
-    const waiting = live && track ? [...track.waiting.entries()].map(([request_id, x]) => ({ request_id, method: x.method, since: x.since, waiting_ms: Date.now() - x.since })) : [];
+    const waiting = live && track ? track.waiting.map(x => ({ request_id: x.request_id, method: x.method, since: x.since, waiting_ms: Date.now() - x.since })) : [];
     const first = track?.first;
     return {
       name: w.name, id: w.id, state: w.state, reason: w.reason, endpoint_id: w.endpoint_id, thread_id: w.thread_id,
@@ -428,11 +392,11 @@ export class Workers {
     for (const id of this.undecided.keys()) if (!this.store.workers().some(w => w.id === id && (w.state === 'spawning' || w.state === 'starting'))) this.undecided.delete(id);
     for (const w of this.store.workers().filter(w => w.state === 'starting' || w.state === 'ready')) {
       if (this.killing.has(w.id)) continue;
-      const track = w.thread_id ? this.codex?.tracks.get(w.thread_id) : undefined;
+      const track = w.thread_id ? this.codex?.status(w.thread_id) : undefined;
       const attach = w.tmux_session ? ` (attach: tmux ${w.tmux_socket ? `-S ${w.tmux_socket} ` : ''}attach -t ${w.tmux_session})` : '';
       // A kickoff can itself wait on an approval, so human waits are reported while starting too.
-      for (const [request, x] of track?.waiting ?? [])
-        this.emit(w, `wait:${request}`, 'worker_waiting_on_human', `waiting on a human answer in its TUI: ${x.method}${attach}.`);
+      for (const x of track?.waiting ?? [])
+        this.emit(w, `wait:${x.request_id}`, 'worker_waiting_on_human', `waiting on a human answer in its TUI: ${x.method}${attach}.`);
       if (w.state === 'starting') {
         // Ready is the kickoff turn's answer, not the first idle: Codex reports idle while MCP servers still load.
         // The kickoff is the thread's first turn; a later turn saying READY does not count.

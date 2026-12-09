@@ -7,11 +7,26 @@ import WebSocket, { WebSocketServer } from 'ws';
 import { Store, type Endpoint, type Message } from './store.js';
 import { Router, type Adapter, type Delivery } from './router.js';
 import { privateDirectory, removeOwnedSocket } from './ipc.js';
-import { NativeError } from './rpc.js';
+import { RPC, NativeError } from './rpc.js';
+import { createRequire } from 'node:module';
 import { peerPid } from './peer-pid.js';
 import { readAdmitted, codexAdmitted, admittedRange, type Admission } from './admitted.js';
 
+const version: string = createRequire(import.meta.url)('../package.json').version;
 type Pending = { resolve: (r: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout };
+/** A native server request that waits for a human (approval, user input, elicitation): the same test for the owned
+ * turn's notice and for the status view. */
+const needsHuman = (method: unknown) => /requestApproval|requestUserInput|elicitation/.test(String(method ?? ''));
+/** A turn's final answer text: an agentMessage item with no phase or the final_answer phase. */
+const finalAnswer = (item: any) => item?.type === 'agentMessage' && (!item.phase || item.phase === 'final_answer');
+/** What a thread is doing, as the status view saw it: a detached copy, safe to keep and to change. */
+export type ThreadStatus = { active?: string; started?: number; busy_since?: number; last_event: number;
+  completed?: Completion; first?: Completion; completions: Completion[]; waiting: { request_id: string; method: string; since: number }[] };
+/** What stopping a thread did: how it reached the app-server, the turn it interrupted, each background terminal, and every
+ * step that failed (a partial stop reports what it did and what it could not). */
+export type ThreadStop = { via: 'none' | 'tui' | 'backend'; interrupted: string | null;
+  terminals: { processId: string; osPid: number | null; command: string; terminated: boolean; error?: string }[];
+  errors: { step: 'interrupt' | 'terminals'; error: string }[] };
 /** What the proxy has seen of one native thread's turns, kept across tunnel reconnects for worker status. */
 export type Completion = { id: string; status: string; answer: string; started: number | null; at: number };
 export type Track = {
@@ -119,6 +134,67 @@ export class Codex implements Adapter {
     return track;
   }
   tunnel(native: string) { return [...this.tunnels].find(t => t.alive && t.current === native); }
+  /** A detached snapshot of what the thread is doing, or undefined if the proxy has seen nothing of it. */
+  status(native: string): ThreadStatus | undefined {
+    const t = this.tracks.get(native);
+    if (!t) return;
+    const copy = (c?: Completion) => c ? { ...c } : undefined;
+    return { active: t.active, started: t.started, busy_since: t.busy_since, last_event: t.last_event,
+      completed: copy(t.completed), first: copy(t.first), completions: t.completions.map(c => ({ ...c })),
+      waiting: [...t.waiting.entries()].map(([request_id, x]) => ({ request_id, method: x.method, since: x.since })) };
+  }
+  /** Close the thread's TUI connection (the last step of a worker kill). */
+  disconnect(native: string) { this.tunnel(native)?.close(); }
+  /** Interrupt the thread's running turn and terminate its background terminals: through the TUI's own connection, or,
+   * when that is gone or drops mid-way, a direct app-server connection (the shared app-server keeps running the thread
+   * without its TUI). A native refusal on the TUI connection is that step's error and is not retried; any other failure
+   * there switches to the backend for the rest of the stop. */
+  async stop(native: string): Promise<ThreadStop> {
+    const report: ThreadStop = { via: 'none', interrupted: null, terminals: [], errors: [] };
+    let tunnel = this.tunnel(native); let direct: RPC | undefined;
+    const call = async (method: string, params: unknown) => {
+      if (tunnel?.alive) {
+        report.via = 'tui';
+        try { return await tunnel.call(method, params, 10_000); }
+        catch (error) { if (error instanceof NativeError) throw error; tunnel = undefined; }
+      }
+      if (!this.backend) throw new Error('no app-server backend configured');
+      report.via = 'backend';
+      if (!direct) {
+        direct = await RPC.websocket(this.backend);
+        await direct.call('initialize', { clientInfo: { name: 'agent-link', title: null, version }, capabilities: { experimentalApi: true } }, 10_000);
+        direct.notify('initialized');
+      }
+      return direct.call(method, params, 10_000);
+    };
+    try {
+      let turn: string | null | undefined = this.tracks.get(native)?.active ?? tunnel?.active;
+      if (!turn) {
+        try {
+          const { thread: t } = await call('thread/read', { threadId: native, includeTurns: true });
+          turn = (t?.turns ?? []).findLast((x: any) => x.status === 'inProgress')?.id;
+        } catch (error) {
+          // The interrupt cannot be aimed; the background terminals need only the thread id, so their clean-up goes on.
+          report.errors.push({ step: 'interrupt', error: `could not read the thread's turns: ${String(error)}` });
+          turn = null;
+        }
+      }
+      if (turn) {
+        try { await call('turn/interrupt', { threadId: native, turnId: turn }); report.interrupted = turn; }
+        catch (error) { report.errors.push({ step: 'interrupt', error: String(error) }); }
+      } else if (turn !== null) report.interrupted = 'no active turn';
+      try {
+        const { data = [] } = await call('thread/backgroundTerminals/list', { threadId: native }) ?? {};
+        for (const term of data) {
+          const row: ThreadStop['terminals'][number] = { processId: term.processId, osPid: term.osPid ?? null, command: term.command ?? '', terminated: false };
+          try { await call('thread/backgroundTerminals/terminate', { threadId: native, processId: term.processId }); row.terminated = true; }
+          catch (error) { row.terminated = false; row.error = String(error); report.errors.push({ step: 'terminals', error: `${term.processId}: ${String(error)}` }); }
+          report.terminals.push(row);
+        }
+      } catch (error) { report.errors.push({ step: 'terminals', error: String(error) }); }
+    } finally { direct?.close(); }
+    return report;
+  }
   /** Re-reads the allowlist and joins open sessions whose refused version it now admits, without a reconnect. */
   readmit() {
     this.admitted = readAdmitted(this.allowlist);
@@ -219,15 +295,16 @@ export class Codex implements Adapter {
     if (!owned) return;
     if (p.threadId && p.threadId !== t.current) return;
     // Approval requests are forwarded untouched. The daemon records attention, never consent.
-    if (event.id !== undefined && (p.turnId === owned.turn || !p.turnId) && /requestApproval|requestUserInput|elicitation/.test(event.method ?? '')) {
+    if (event.id !== undefined && (p.turnId === owned.turn || !p.turnId) && needsHuman(event.method)) {
       this.store.notice(this.store.message(owned.message), `waiting on human/native request: ${event.method}`);
     }
+    // Forwarding prefers the event's own turnId and requires it to match the owned turn; the status view above (`active`)
+    // and `observe` prefer turn.id and accept a missing one. Different rules for different questions: do not merge them.
     const turn = p.turnId ?? p.turn?.id;
     if (!owned.turn && event.method === 'turn/started') owned.turn = turn;
     if (!turn || turn !== owned.turn) return;
     owned.last = Date.now();
-    if (event.method === 'item/completed' && p.item?.type === 'agentMessage' &&
-      (!p.item.phase || p.item.phase === 'final_answer')) owned.answer = p.item.text ?? '';
+    if (event.method === 'item/completed' && finalAnswer(p.item)) owned.answer = p.item.text ?? '';
     if (event.method === 'turn/completed') {
       owned.complete = true;
       if (p.turn?.status !== 'completed') owned.clean = false;
@@ -237,13 +314,14 @@ export class Codex implements Adapter {
   private observe(track: Track, event: any) {
     if (!event.method) return; // responses to the TUI's own requests are not turn progress
     const p = event.params ?? {}; const now = Date.now(); track.last_event = now;
-    if (event.id !== undefined && /requestApproval|requestUserInput|elicitation/.test(event.method ?? ''))
+    if (event.id !== undefined && needsHuman(event.method))
       track.waiting.set(String(event.id), { method: event.method, since: now });
     if (event.method === 'serverRequest/resolved' && p.requestId !== undefined) track.waiting.delete(String(p.requestId));
     if (event.method === 'turn/started') {
       track.active = p.turn?.id ?? p.turnId; track.started = now; track.busy_since ??= now; track.answer = '';
     }
-    if (event.method === 'item/completed' && p.item?.type === 'agentMessage' && (!p.item.phase || p.item.phase === 'final_answer') &&
+    // Status accepts an answer without a turnId, or before the turn is known; forwarding (above) requires the match.
+    if (event.method === 'item/completed' && finalAnswer(p.item) &&
       (!p.turnId || !track.active || p.turnId === track.active)) track.answer = p.item.text ?? '';
     if (event.method === 'turn/completed') {
       const id = p.turn?.id ?? p.turnId ?? track.active;

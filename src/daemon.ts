@@ -128,7 +128,7 @@ export async function startDaemon() {
       grok = new Grok(store, router, { ...config.grok, mcpScript: fileURLToPath(new URL('./mcp.js', import.meta.url)), toolSocket: toolSocket() });
       router.adapters.set('grok', grok);
     }
-    workers = new Workers(store, router, codex, service, { ...config.workers, scopes: config.scopes }, backend);
+    workers = new Workers(store, router, codex, service, { ...config.workers, scopes: config.scopes });
     let lastDiscovery = 0;
     const tick = () => {
       if (stopping) return;
