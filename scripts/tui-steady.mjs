@@ -15,16 +15,17 @@ import WebSocket from 'ws';
 import { Store } from '../dist/store.js';
 import { Router } from '../dist/router.js';
 import { Codex } from '../dist/codex.js';
-import { isolatedAdmissions, requireAdmitted, admitInto } from './live-admit.mjs';
+import { isolatedAdmissions, requireVersionAdmitted, backendVersion, admitInto } from './live-admit.mjs';
 
 const codex = existsSync(join(homedir(), '.local/bin/codex')) ? join(homedir(), '.local/bin/codex') : 'codex';
 const joins = process.argv.includes('--joins');
 // The isolated proxy admits the qualifying release, else the live install's admissions (scripts/live-admit.mjs).
-// Only --joins needs the TUI to join, so only it refuses early, before anything else, on a Codex outside them.
 const versions = isolatedAdmissions();
-if (joins) requireAdmitted(versions, codex);
 const backend = process.env.AGENT_LINK_CODEX_BACKEND ?? join(homedir(), '.codex', 'app-server-control', 'app-server-control.sock');
 assert.ok(existsSync(backend), `no running Codex app-server at ${backend} (run: codex app-server daemon start)`);
+// Only --joins needs the TUI to join, so only it refuses early, before the TUI opens. The TUI runs --remote against
+// the backend, and the proxy admits the release the backend reports for the thread, not the standalone CLI's.
+if (joins) requireVersionAdmitted(versions, await backendVersion(backend));
 // macOS socket paths must stay short, so the isolated state lives under .build/t.
 const dir = resolve('.build/t', `ts-${Date.now()}`); mkdirSync(dir, { recursive: true, mode: 0o700 });
 process.on('exit', () => rmSync(dir, { recursive: true, force: true })); // also after a failed assertion

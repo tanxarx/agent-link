@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
+import WebSocket from 'ws';
 import { readAdmitted, admittedFile, codexAdmitted, admittedRange } from '../dist/admitted.js';
 
 /** The owner's live state, read before a script points AGENT_LINK_STATE at its own. */
@@ -29,10 +30,33 @@ export function admitInto(state, versions) {
  * `codex` this script would ask (tui-steady qualifies the managed daemon's release, not the standalone CLI's). */
 export function requireAdmitted(versions, codex = 'codex', env = process.env) {
   if (env.AGENT_LINK_QUALIFY) return env.AGENT_LINK_QUALIFY;
-  const version = execFileSync(codex, ['--version'], { encoding: 'utf8' }).trim().split(/\s+/).pop();
+  return requireVersionAdmitted(versions, execFileSync(codex, ['--version'], { encoding: 'utf8' }).trim().split(/\s+/).pop(), env);
+}
+
+/** The same check for a release known some other way (a backend's own report). */
+export function requireVersionAdmitted(versions, version, env = process.env) {
+  if (env.AGENT_LINK_QUALIFY) return env.AGENT_LINK_QUALIFY;
   if (!codexAdmitted(version, versions)) throw new Error(`Codex ${version} is not admitted (admitted: ${admittedRange(versions)}). ` +
     `Admit it through the watcher, or qualify it for this run with AGENT_LINK_QUALIFY=${version}.`);
   return version;
+}
+
+/** The release a running app-server reports, from its initialize reply's userAgent ("codex-tui/0.175.0 (…)").
+ * A TUI started with --remote joins with this release (thread.cliVersion), whatever its own binary is. */
+export function backendVersion(socket, timeout = 10_000) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws+unix://${socket}:/`);
+    const timer = setTimeout(() => { ws.terminate(); reject(new Error(`no initialize reply from ${socket}`)); }, timeout);
+    const done = (fn, value) => { clearTimeout(timer); ws.close(); fn(value); };
+    ws.on('open', () => ws.send(JSON.stringify({ id: 'i', method: 'initialize',
+      params: { clientInfo: { name: 'agent-link-live-admit', version: '0' }, capabilities: { experimentalApi: true } } })));
+    ws.on('message', data => {
+      const m = JSON.parse(data.toString()); if (m.id !== 'i') return;
+      const version = /\/(\d+\.\d+\.\d+)\b/.exec(m.result?.userAgent ?? '')?.[1];
+      version ? done(resolve, version) : done(reject, new Error(`no release in the backend's userAgent: ${JSON.stringify(m.result?.userAgent ?? m.error)}`));
+    });
+    ws.on('error', e => done(reject, e));
+  });
 }
 
 /** The usual sequence: what to admit, refuse early if the installed Codex is outside it, then write it. */

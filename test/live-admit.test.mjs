@@ -6,7 +6,9 @@ import { mkdtemp, mkdir, rm, writeFile, readFile, chmod } from 'node:fs/promises
 import { existsSync, readdirSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { resolve, join } from 'node:path';
-import { isolatedAdmissions, admitInto, requireAdmitted, prepareAdmission } from '../scripts/live-admit.mjs';
+import { createServer } from 'node:http';
+import { WebSocketServer } from 'ws';
+import { isolatedAdmissions, admitInto, requireAdmitted, requireVersionAdmitted, backendVersion, prepareAdmission } from '../scripts/live-admit.mjs';
 import { readAdmitted } from '../dist/admitted.js';
 
 const LIVE = { versions: [
@@ -99,3 +101,35 @@ for (const script of ['live-codex.mjs --lifecycle', 'live-codex.mjs --resume-for
       'no daemon, app-server or log was started');
   });
 }
+
+// A fake app-server: answers initialize the way Codex does, with its own release in the userAgent.
+async function fakeBackend(t, root, release) {
+  const socket = join(root, 'b.sock'), http = createServer(), wss = new WebSocketServer({ server: http });
+  wss.on('connection', ws => ws.on('message', d => { const m = JSON.parse(d.toString());
+    if (m.method === 'initialize') ws.send(JSON.stringify({ id: m.id, result: { userAgent: `codex-tui/${release} (Mac OS 27.2.1; arm64) xterm-256color (${m.params.clientInfo.name}; 0)` } })); }));
+  await new Promise(r => http.listen(socket, r));
+  t.after(() => new Promise(r => { for (const c of wss.clients) c.terminate(); wss.close(); http.close(r); }));
+  return socket;
+}
+
+test('live-admit: a --remote TUI is checked against the backend\'s release, not the standalone CLI\'s', async t => {
+  // PR #12 review: an unadmitted standalone 0.174.0 in front of a watcher-admitted 0.175.0 backend is a valid run.
+  const f = await fixture(t, { codexVersion: '0.174.0' });
+  const versions = isolatedAdmissions({ AGENT_LINK_STATE: f.liveState });
+  assert.throws(() => requireAdmitted(versions, f.codex, {}), /Codex 0\.174\.0 is not admitted/, 'the standalone CLI alone would be refused');
+  const socket = await fakeBackend(t, f.root, '0.175.0');
+  assert.equal(await backendVersion(socket), '0.175.0');
+  assert.equal(requireVersionAdmitted(versions, await backendVersion(socket), {}), '0.175.0');
+});
+
+test('live-admit: tui-steady --joins stops before the TUI opens when the backend\'s release is admitted nowhere', async t => {
+  const f = await fixture(t);
+  const socket = await fakeBackend(t, f.root, '0.180.0');
+  const env = { ...process.env, AGENT_LINK_STATE: f.liveState, AGENT_LINK_CODEX_BACKEND: socket };
+  delete env.AGENT_LINK_QUALIFY;
+  const r = await run([resolve('scripts/tui-steady.mjs'), '--joins'], env, f.root);
+  assert.notEqual(r.code, 0, r.out);
+  assert.match(r.out, /Codex 0\.180\.0 is not admitted \(admitted: .*0\.175\.0\).*AGENT_LINK_QUALIFY=0\.180\.0/);
+  assert.ok(r.ms < 15_000, `refused after ${r.ms} ms`);
+  assert.doesNotMatch(r.out, /"tunnels"/, 'no TUI result: the TUI never opened');
+});
