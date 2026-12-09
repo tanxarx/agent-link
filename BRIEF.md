@@ -110,7 +110,7 @@ none
 - Writes left for build 5 (file:line at this candidate):
   - `src/router.ts:112` (owner_actions insert);
   - `src/router.ts:158` (inbox attempt insert);
-  - `src/router.ts:220` (notice `sent=1` in drainNotices);
+  - `src/router.ts:221` (notice `sent=1` in drainNotices);
   - every patch/notice pair in the Router and Workers.
 - `trace` with no id stays the whole history; `endpoints()` still loads the (small) endpoints table.
 - New indexes are created at start-up on an existing mailbox (once). An older build ignores them on rollback.
