@@ -42,7 +42,12 @@ The steps, in order:
    - The update check is off because Codex otherwise stops on a menu whose Enter runs an installer.
    - `notify` is never set: `-c notify=…` would replace the owner's own notify hook.
 4. **Bind**: wait for a joined Codex endpoint whose `pid` is the pane's process or one of its
-   descendants. Never bind by timing, cwd or name. The endpoint is then renamed to `<name>` (pinned).
+   descendants. Never bind by timing, cwd or name. The daemon checks the same association itself
+   (`worker.bind`): the pane is still the process whose start (`pane_start`) it recorded when the pane
+   was reported, the endpoint is in that pane's process tree, and it is the only one there. A refusal
+   (`BIND_REFUSED`) leaves the worker unbound and the CLI keeps waiting; a spawn that is never bound ends
+   as `join_timeout`, whose reason carries the last refusal. A spawn in flight across a daemon upgrade has
+   no recorded pane start and ends that way. The endpoint is then renamed to `<name>` (pinned).
 5. **Ready**: wait for the thread's first completed turn (the kickoff) to answer exactly
    `READY <name>` (a trailing `.` is allowed). The first `idle` doesn't count: Codex reports idle
    while its MCP servers are still loading. A later turn saying READY doesn't count either.
@@ -57,7 +62,9 @@ These exit 1 and print `{state, name, reason, pane_tail, cleanup}`. Everything t
 (the turn and commands via the app-server, the TUI process tree, the tmux session) is stopped first
 by the daemon's kill, and the worker record becomes `failed`. If the daemon can't be reached, the
 CLI still stops the pane it created (the TUI is its descendant) and its session, and
-`cleanup.error` says so.
+`cleanup.error` says so. It stops that session only while it carries this worker's
+`AGENT_LINK_WORKER` tag (read again right before `kill-session`); a same-named session without it, or
+one it cannot inspect, is left alone, with a `cleanup.pane.note` and a line in `cleanup.unconfirmed`.
 
 **Abandoned spawns.** The reservation records the spawn CLI's pid and process start time as its
 lease. If that process dies (a shell timeout, Ctrl-C, SIGKILL) while the worker is still `spawning`
@@ -71,7 +78,7 @@ the same request id waits for the first one and prints the same result.
 | `trust_prompt` | Codex shows "Folder access / Trust this folder?". `path` is the folder it names. Trust it yourself once; agent-link never answers it. |
 | `update_menu` | Codex stopped on its update menu. |
 | `version_refused` | The proxy refused the TUI as `UNTESTED_VERSION` (the `candidates` row for this pane's pid). |
-| `join_timeout` | No endpoint from this pane joined within `--timeout`. |
+| `join_timeout` | No endpoint from this pane joined within `--timeout` (or every bind was refused; the reason names the last refusal). |
 | `ready_timeout` | Joined, but no `READY <name>` answer within `--timeout`; `last_turn` shows what it said. |
 | `kickoff_not_acknowledged` | The kickoff turn ended without answering exactly `READY <name>`; `kickoff` shows what it said. |
 | `launch_failed` | tmux is missing (refused before anything is reserved), or `git worktree`, `codex app-server daemon start` or `tmux new-session` failed, or Codex exited. |

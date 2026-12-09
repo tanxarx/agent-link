@@ -28,7 +28,7 @@ function appServer() {
   const server = createServer(); const wss = new WebSocketServer({ server });
   const calls = [], threads = new Map(), sockets = new Map(); let serial = 0;
   // Test knobs: delays for thread/read and turn/interrupt, and what a kickoff turn does instead of answering READY.
-  const knobs = { readDelay: 0, interruptDelay: 0, kickoff: undefined };
+  const knobs = { readDelay: 0, interruptDelay: 0, kickoff: undefined, readFail: false };
   const emit = (thread, method, params, id) => sockets.get(thread)?.send(JSON.stringify({ method, params: { threadId: thread, ...params }, ...(id !== undefined ? { id } : {}) }));
   const complete = (thread, turn, status, text) => {
     if (text !== undefined) emit(thread, 'item/completed', { turnId: turn, item: { type: 'agentMessage', text, phase: 'final_answer' } });
@@ -77,6 +77,7 @@ function appServer() {
         term?.child.kill('SIGKILL'); t.terminals = t.terminals.filter(x => x !== term);
       }
       const delay = m.method === 'thread/read' ? knobs.readDelay : m.method === 'turn/interrupt' ? knobs.interruptDelay : 0;
+      if (m.method === 'thread/read' && knobs.readFail) { ws.send(JSON.stringify({ id: m.id, error: { code: -32000, message: 'thread/read failed (test)' } })); return; }
       setTimeout(() => { if (ws.readyState === 1) ws.send(JSON.stringify({ id: m.id, result })); }, delay);
     });
   });
@@ -658,4 +659,124 @@ test('kill: an untagged earlier record whose pane is gone still has its survivin
   const r = await h.cli(['kill', 'leg2', '--json']);
   assert.equal(r.code, 0, r.stdout); assert.equal(r.json.pane.gone, true);
   assert.ok(!sessions(h).includes('al-leg2')); assert.equal(alive(other), false);
+});
+
+// Build 3: the daemon checks the association worker.bind pins: the pane is still the process recorded with it, the
+// endpoint's pid is that pane process or its descendant in a fresh process table, and it is the only one there.
+async function boundPane(h, name) {
+  const w = (await h.owner('worker.reserve', { name, cwd: h.work })).worker;
+  await h.owner('worker.update', { id: w.id, tmux_session: `al-${name}`, tmux_socket: h.tmuxSocket, tmux_tag: 1 });
+  h.tmux('new-session', '-d', '-s', `al-${name}`, '-e', `AGENT_LINK_WORKER=${w.id}`, '/bin/sh', '-c', 'sleep 600 & wait');
+  const [paneId, panePid] = h.tmux('display-message', '-p', '-t', `=al-${name}:`, '#{pane_id} #{pane_pid}').trim().split(' ');
+  const pid = Number(panePid); let child;
+  await until(() => (child = Number(execFileSync('pgrep', ['-P', String(pid)], { encoding: 'utf8' }).trim().split('\n')[0])), 'pane child');
+  const updated = await h.owner('worker.update', { id: w.id, pane_id: paneId, pane_pid: pid });
+  return { w: updated, pid, child };
+}
+let thread = 0;
+const codexEndpoint = (h, pid) => h.daemon.store.join({ native: `0199bbbb-0000-7000-8000-${String(++thread).padStart(12, '0')}`, harness: 'codex',
+  name: `cx-${thread}`, cwd: h.work, binding: `b${thread}`, seen: Date.now(), pid });
+const refused = (promise, pattern) => assert.rejects(promise, e => e.code === 'BIND_REFUSED' && pattern.test(e.message) || assert.fail(`${e.code}: ${e.message}`));
+
+test('bind: the pane root or its child binds; an unrelated pid, a missing pane start and a running kill are refused', async t => {
+  const h = await harness(t);
+  // Outside the pane's process tree: refused, the worker stays unbound.
+  const a = await boundPane(h, 'bd-out');
+  assert.ok(a.w.pane_start, 'the daemon recorded the pane start');
+  const outsider = codexEndpoint(h, process.pid);
+  await refused(h.owner('worker.bind', { id: a.w.id, endpoint_id: outsider.id }), /not the pane process/);
+  let [x] = await h.owner('workers', { name: 'bd-out' });
+  assert.equal(x.state, 'spawning'); assert.equal(x.endpoint_id, null);
+  // The pane root binds.
+  const root = codexEndpoint(h, a.pid);
+  const bound = await h.owner('worker.bind', { id: a.w.id, endpoint_id: root.id });
+  assert.equal(bound.state, 'starting'); assert.equal(bound.endpoint_id, root.id); assert.equal(h.daemon.store.endpoint(root.id).name, 'bd-out');
+  // A child of the pane binds.
+  const b = await boundPane(h, 'bd-child');
+  assert.equal((await h.owner('worker.bind', { id: b.w.id, endpoint_id: codexEndpoint(h, b.child).id })).state, 'starting');
+  // No recorded pane start (a spawn in flight across an upgrade): refused, so that spawn ends in join_timeout.
+  const c = await boundPane(h, 'bd-nostart');
+  h.daemon.store.db.prepare('UPDATE workers SET pane_start=NULL WHERE id=?').run(c.w.id);
+  await refused(h.owner('worker.bind', { id: c.w.id, endpoint_id: codexEndpoint(h, c.pid).id }), /pane start is unknown/);
+  // Two joined Codex endpoints in one pane: ambiguous, refused.
+  const d = await boundPane(h, 'bd-two');
+  const first = codexEndpoint(h, d.pid); codexEndpoint(h, d.child);
+  await refused(h.owner('worker.bind', { id: d.w.id, endpoint_id: first.id }), /2 joined Codex endpoints are in its pane/);
+  // The pane process gone: refused.
+  const e = await boundPane(h, 'bd-gone');
+  h.tmux('kill-session', '-t', '=al-bd-gone'); await until(() => !alive(e.pid), 'pane gone');
+  await refused(h.owner('worker.bind', { id: e.w.id, endpoint_id: codexEndpoint(h, e.pid).id }), /gone or replaced/);
+  // A kill that started first wins.
+  const f = await boundPane(h, 'bd-kill');
+  const end = codexEndpoint(h, f.pid);
+  const killing = h.daemon.workers.kill({ id: f.w.id, state: 'failed', reason: 'test' });
+  assert.throws(() => h.daemon.workers.bind({ id: f.w.id, endpoint_id: end.id }), e => e.code === 'BIND_REFUSED' && /being killed/.test(e.message));
+  await killing;
+  [x] = await h.owner('workers', { name: 'bd-kill', all: true });
+  assert.equal(x.endpoint_id, null);
+});
+
+test('bind: an identical retry is acknowledged unchanged, while starting or ready; a different endpoint is never bound', async t => {
+  const h = await harness(t);
+  const a = await boundPane(h, 'bd-retry');
+  const end = codexEndpoint(h, a.pid);
+  const first = await h.owner('worker.bind', { id: a.w.id, endpoint_id: end.id });
+  const other = codexEndpoint(h, a.child); // joined after the bind
+  await sleep(30);
+  const again = await h.owner('worker.bind', { id: a.w.id, endpoint_id: end.id });
+  assert.equal(again.joined_ms, first.joined_ms); assert.equal(again.state, 'starting'); assert.equal(again.endpoint_id, end.id);
+  await refused(h.owner('worker.bind', { id: a.w.id, endpoint_id: other.id }), /not retargeted/);
+  // A fast kickoff already made it ready when the lost reply is retried.
+  h.daemon.store.updateWorker(a.w.id, { state: 'ready' });
+  const ready = await h.owner('worker.bind', { id: a.w.id, endpoint_id: end.id });
+  assert.equal(ready.state, 'ready'); assert.equal(ready.joined_ms, first.joined_ms);
+  await refused(h.owner('worker.bind', { id: a.w.id, endpoint_id: other.id }), /not retargeted/);
+  assert.equal((await h.owner('workers', { name: 'bd-retry' }))[0].endpoint_id, end.id);
+  h.daemon.store.updateWorker(a.w.id, { state: 'exited' });
+  await assert.rejects(h.owner('worker.bind', { id: a.w.id, endpoint_id: end.id }), e => e.code === 'INVALID_STATE');
+});
+
+test('bind: the pane start is read once — a repeated report with the same pid keeps it, a new pid replaces it', async t => {
+  const h = await harness(t);
+  const a = await boundPane(h, 'bd-start');
+  const sentinel = 'Mon Jan  1 00:00:00 2024';
+  h.daemon.store.db.prepare('UPDATE workers SET pane_start=? WHERE id=?').run(sentinel, a.w.id);
+  let w = await h.owner('worker.update', { id: a.w.id, pane_id: a.w.pane_id, pane_pid: a.pid, tmux_session: 'al-bd-start', tmux_socket: h.tmuxSocket });
+  assert.equal(w.pane_start, sentinel, 'the same pid again: the baseline stays');
+  w = await h.owner('worker.update', { id: a.w.id, pane_pid: a.child });
+  assert.notEqual(w.pane_start, sentinel); assert.ok(w.pane_start, 'a new pid: read again');
+});
+
+test('spawn robust: daemon gone and the session replaced by a same-named untagged one; the CLI leaves it and says so', async t => {
+  const h = await harness(t);
+  const child = h.start(['spawn', 'codex', '--name', 'swap', '--cwd', h.work, '--timeout', '6s', '--env', 'FAKE_CODEX_MODE=silent', '--env', 'FAKE_CODEX_STAY=1', '--json']);
+  const done = finished(child);
+  await until(async () => { const [x] = await h.owner('workers', { name: 'swap' }); return x?.state === 'starting' && x.pid && x; }, 'joined');
+  await h.daemon.close();
+  h.tmux('kill-session', '-t', '=al-swap');
+  h.tmux('new-session', '-d', '-s', 'al-swap', 'sleep', '600'); // same name, no AGENT_LINK_WORKER tag
+  const replacement = Number(h.tmux('display-message', '-p', '-t', '=al-swap:', '#{pane_pid}'));
+  const r = await done;
+  assert.equal(r.code, 1, r.stdout);
+  assert.match(r.json.cleanup.pane.note, /not this worker's session; left alone/);
+  assert.ok(r.json.cleanup.unconfirmed.some(u => /without this worker's AGENT_LINK_WORKER tag; left alone/.test(u)), JSON.stringify(r.json.cleanup));
+  assert.ok(sessions(h).includes('al-swap'), 'the replacement session is still there'); assert.equal(alive(replacement), true);
+});
+
+test('kill: with thread/read failing, listed background terminals are still terminated and the report carries both', async t => {
+  const h = await harness(t);
+  const sender = h.daemon.store.join({ native: 'sender', harness: 'claude', name: 'sender', cwd: h.work, binding: 'b', seen: Date.now() });
+  const w = (await h.cli(['spawn', 'codex', '--name', 'noread', '--cwd', h.work, '--json'])).json;
+  h.daemon.router.send(sender.id, 'hold', { to: 'noread', kind: 'request', body: 'HOLD' });
+  const term = await until(() => h.app.threads.get(w.thread_id)?.terminals[0], 'a listed terminal');
+  // Neither the proxy nor the TUI knows the running turn, so the kill must read it, and that read fails.
+  const track = h.daemon.workers.codex.tracks.get(w.thread_id); if (track) track.active = undefined;
+  const tunnel = h.daemon.workers.codex.tunnel(w.thread_id); if (tunnel) tunnel.active = undefined;
+  h.app.knobs.readFail = true;
+  const k = await h.cli(['kill', 'noread', '--json']);
+  assert.equal(k.json.state, 'kill_unconfirmed', JSON.stringify(k.json));
+  assert.ok(k.json.unconfirmed.some(u => /^interrupt: could not read the thread's turns/.test(u)), JSON.stringify(k.json.unconfirmed));
+  assert.equal(k.json.interrupted, null);
+  assert.deepEqual(k.json.terminals.map(x => [x.processId, x.terminated]), [['proc-1', true]]);
+  await until(() => !alive(term.osPid), 'the listed terminal\'s process is gone');
 });

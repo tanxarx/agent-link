@@ -19,7 +19,7 @@ Errors instead have a stable code and explanatory text:
 
 Do not match message text. Codes include `STARTING`, `UNKNOWN_METHOD`, `UNKNOWN_MESSAGE`,
 `UNKNOWN_ENDPOINT`, `INVALID_JSON`, `INVALID_ARGUMENT`, `INVALID_CURSOR`, `INVALID_STATE`,
-`IN_FLIGHT`, `DUPLICATE_CONFIRMATION_REQUIRED`, `STALE_ENDPOINT`, `PAIR_BUDGET` and `INTERNAL`.
+`IN_FLIGHT`, `DUPLICATE_CONFIRMATION_REQUIRED`, `STALE_ENDPOINT`, `PAIR_BUDGET`, `BIND_REFUSED`, `SPAWNER_UNKNOWN` and `INTERNAL`.
 Missing/refused sockets are OS transport errors (e.g. ENOENT/ECONNREFUSED), not a daemon reply.
 Requests are capped at 128 KiB and must arrive within 10 seconds. Existing list/trace/status,
 pause/resume and MCP tool requests retain their successful result shapes; **error envelopes are
@@ -99,9 +99,9 @@ signals stay on the CLI side; the daemon keeps the records, the app-server side 
 |---|---|
 | `{"method":"workers","all":false,"name":"w1"}` | Worker views (live ones unless `all`). |
 | `{"method":"escalations"}` | Open approval/user-input requests across live workers, with `waiting_ms` and `attach`. |
-| `{"method":"worker.reserve","name","cwd","scope","request_id","orchestrator"\|"ancestors","hang_minutes","worktree","codex_bin","tmux_bin","spawner_pid"}` | `{existing, worker, kickoff}`. Errors: `NAME_TAKEN`, `MAX_WORKERS`, `SCOPE_INVALID`, `SCOPE_NOT_FOUND`, `SCOPE_UNSAFE`. |
-| `{"method":"worker.bind","id","endpoint_id"}` | Pins the worker's name on that joined Codex endpoint. |
-| `{"method":"worker.update","id",...}` | tmux/pane/worktree fields. |
+| `{"method":"worker.reserve","name","cwd","scope","request_id","orchestrator"\|"ancestors","hang_minutes","worktree","codex_bin","tmux_bin","spawner_pid"}` | `{existing, worker, kickoff}`. Errors: `NAME_TAKEN`, `MAX_WORKERS`, `SCOPE_INVALID`, `SCOPE_NOT_FOUND`, `SCOPE_UNSAFE`, `SPAWNER_UNKNOWN`. |
+| `{"method":"worker.bind","id","endpoint_id"}` | Pins the worker's name on that joined Codex endpoint, after the daemon checks it: the pane process is still the one recorded (`pane_pid` + `pane_start`), the endpoint's pid is that process or its descendant in a fresh process table, and it is the only joined Codex endpoint there. The same endpoint again on a `starting` or `ready` worker is acknowledged unchanged. Errors: `BIND_REFUSED` (pane start unknown, pane gone or replaced, not in the pane, ambiguous, no pid yet, already bound to another endpoint, being killed), `INVALID_STATE`, `NAME_TAKEN`. |
+| `{"method":"worker.update","id",...}` | tmux/pane/worktree fields. When `pane_pid` is first reported or changes, the daemon reads that process's start into `pane_start` (never set by callers; a repeat with the same pid keeps it). |
 | `{"method":"worker.kill","id","state":"killed"\|"failed","reason"}` | The whole kill, run by the daemon (fence, drop, native interrupt and terminals, process trees, tmux session, endpoint). Returns the report with `unconfirmed[]`. Allow it a long client timeout. |
 
 `status` also reports `codex_backend` and `managed_backend`.

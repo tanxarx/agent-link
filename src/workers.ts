@@ -136,16 +136,36 @@ export class Workers {
     this.store.insertWorker(w);
     return { existing: false, worker: this.view(w), kickoff: kickoff(w, orchestrator, scope) };
   }
-  /** The CLI found a joined endpoint whose pid is the pane process or its descendant; pin the spawn name on it. */
+  /** Pin the spawn name on the endpoint the CLI found in its pane, after the daemon checks the association itself:
+   * the pane is still the process recorded when it was reported, the endpoint's pid is that pane process or its
+   * descendant in a fresh process table, and it is the only joined Codex endpoint there. Synchronous throughout, so a
+   * kill that started first wins. An identical bind (a retry after a lost reply) is acknowledged unchanged; a bound
+   * worker is never retargeted. */
   bind(r: any) {
     const w = this.worker(r.id);
-    if (!['spawning', 'starting'].includes(w.state)) throw new APIError('INVALID_STATE', `worker ${w.name} is ${w.state}`);
+    const refuse = (why: string): never => { throw new APIError('BIND_REFUSED', `worker ${w.name} was not bound: ${why}`); };
+    if (!['spawning', 'starting', 'ready'].includes(w.state)) throw new APIError('INVALID_STATE', `worker ${w.name} is ${w.state}`);
+    if (this.killing.has(w.id)) refuse('it is being killed');
+    if (w.state !== 'spawning') {
+      if (w.endpoint_id && w.endpoint_id === r.endpoint_id) return this.view(w);
+      refuse(`it is already bound to ${w.endpoint_id}, and a bound worker is not retargeted`);
+    }
     const e = this.store.endpoint(r.endpoint_id);
     if (!e.joined || e.harness !== 'codex') throw new APIError('INVALID_STATE', 'endpoint is not a joined Codex session');
     if (this.store.workers().some(o => o.id !== w.id && o.endpoint_id === e.id && LIVE_WORKER.includes(o.state)))
       throw new APIError('INVALID_STATE', 'endpoint already belongs to another worker');
     if (this.store.endpoints().some(o => o.joined && o.name === w.name && o.id !== e.id))
       throw new APIError('NAME_TAKEN', `the name ${w.name} was taken while spawning`);
+    if (!e.pid) refuse('the endpoint has no process id yet');
+    if (!w.pane_pid || !w.pane_start) refuse('its pane start is unknown (the pane was not recorded with its start)');
+    const pane = observe({ pid: w.pane_pid!, start: w.pane_start }, this.identity);
+    if (pane !== 'same') refuse(pane === 'unknown' ? `its pane process ${w.pane_pid} could not be confirmed` : `its pane process ${w.pane_pid} is gone or replaced`);
+    let table: ReturnType<typeof procs.snapshot> | undefined;
+    try { table = this.procs.snapshot(); } catch { refuse('the process table could not be read'); }
+    const tree = new Set([w.pane_pid!, ...procs.descendants(w.pane_pid!, table!.parents)]);
+    if (!tree.has(e.pid!)) refuse(`endpoint pid ${e.pid} is not the pane process ${w.pane_pid} or its descendant`);
+    const inPane = this.store.endpoints().filter(o => o.joined && o.harness === 'codex' && o.pid && tree.has(o.pid));
+    if (inPane.length !== 1) refuse(`${inPane.length} joined Codex endpoints are in its pane`);
     this.store.transaction(() => {
       this.store.rename(e.id, w.name);
       this.store.updateWorker(w.id, { state: 'starting', endpoint_id: e.id, thread_id: e.native, pid: e.pid ?? null,
@@ -158,6 +178,10 @@ export class Workers {
     const allowed = ['tmux_session', 'tmux_socket', 'tmux_tag', 'pane_id', 'pane_pid', 'codex_bin', 'worktree', 'branch'] as const;
     const changes: any = {};
     for (const key of allowed) if (r[key] !== undefined) changes[key] = r[key];
+    // The pane's start is read once, when its pid is first reported or changes: a repeat report (the CLI's failure path
+    // sends it again) keeps the baseline, since by then the pid may belong to another process.
+    if (changes.pane_pid !== undefined && changes.pane_pid !== w.pane_pid)
+      changes.pane_start = Number.isSafeInteger(changes.pane_pid) && changes.pane_pid > 0 ? readStart(changes.pane_pid, this.identity) ?? null : null;
     this.store.updateWorker(w.id, changes);
     return this.view(this.worker(w.id));
   }
@@ -281,17 +305,21 @@ export class Workers {
       return direct.call(method, params, 10_000);
     };
     try {
-      let turn = this.codex?.tracks.get(thread)?.active ?? tunnel?.active;
+      let turn: string | null | undefined = this.codex?.tracks.get(thread)?.active ?? tunnel?.active;
       if (!turn) {
         try {
           const { thread: t } = await call('thread/read', { threadId: thread, includeTurns: true });
           turn = (t?.turns ?? []).findLast((x: any) => x.status === 'inProgress')?.id;
-        } catch (error) { report.errors.push({ step: 'interrupt', error: `could not read the thread's turns: ${String(error)}` }); return; }
+        } catch (error) {
+          // The interrupt cannot be aimed; the background terminals need only the thread id, so their clean-up goes on.
+          report.errors.push({ step: 'interrupt', error: `could not read the thread's turns: ${String(error)}` });
+          turn = null;
+        }
       }
       if (turn) {
         try { await call('turn/interrupt', { threadId: thread, turnId: turn }); report.interrupted = turn; }
         catch (error) { report.errors.push({ step: 'interrupt', error: String(error) }); }
-      } else report.interrupted = 'no active turn';
+      } else if (turn !== null) report.interrupted = 'no active turn';
       try {
         const { data = [] } = await call('thread/backgroundTerminals/list', { threadId: thread }) ?? {};
         for (const term of data) {
@@ -321,7 +349,7 @@ export class Workers {
       waiting_on_human: { waiting: waiting.length > 0, what: waiting },
       scope: w.scope_path ? { path: w.scope_path, sha256: w.scope_sha256 } : null,
       cwd: w.cwd, worktree: w.worktree, branch: w.branch, tmux_session: w.tmux_session, tmux_socket: w.tmux_socket, tmux_bin: w.tmux_bin,
-      pane_id: w.pane_id, pane_pid: w.pane_pid, codex_bin: w.codex_bin,
+      pane_id: w.pane_id, pane_pid: w.pane_pid, pane_start: w.pane_start ?? null, codex_bin: w.codex_bin,
       orchestrator: w.orchestrator ? { id: w.orchestrator, name: orchestrator?.name ?? null } : null,
       kickoff_turn_id: w.kickoff_turn, joined_ms: w.joined_ms, ready_ms: w.ready_ms, hang_minutes: w.hang_minutes, created: w.created,
     };

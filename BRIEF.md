@@ -2,7 +2,7 @@
 **Build**: b-20261209-worker-ownership-and-cle-dda5
 **Format**: 1
 **Started**: 2026-12-09 · **Owner's words**: "this is the agent @agent-link-ca who will do the task" … "it will do the full code and build, give it the full task, and guide it till completion." (relayed by agent-link-61: implement build 3 of docs/plan-2026-12-09-hardening.md)
-**Intent revision**: 1
+**Intent revision**: 2
 **Source**: docs/plan-2026-12-09-hardening.md (Build 3)
 
 ## Goal
@@ -19,6 +19,7 @@ process tree. A kill still terminates background terminals when `thread/read` fa
 3. Given `thread/read` failing during a kill, when the kill runs, then the listed background terminals are still terminated and the report carries both outcomes. Check: `ex3`.
 4. Given a reserved worker with a recorded pane, when `worker.bind` is called with the pane root, a child, missing pane identity, while a kill is running, as an identical retry, or to retarget a starting worker, then the root and the child bind, a missing identity and a running kill refuse, the retry is acknowledged without changing `joined_ms`, and the retarget is refused; and the fallback with its own tagged session still stops it. Check: `ex4`.
 5. Given the change, when the full suite runs, then it passes, keeping the tests the plan names (main's lines 122, 339, 351, 363, 403, 471, 490, 503). Check: `tests`.
+6. Given a worker whose bind reply was lost, when the CLI binds the same endpoint again after a fast kickoff made the worker `ready`, then the bind is acknowledged unchanged (a different endpoint is refused; `failed`, `killed` and `exited` stay `INVALID_STATE`); and a repeated pane report with the same pid keeps the recorded pane start. Check: `ex6`. (added 2026-12-09: agent-link-61's answers to Q1 and Q2 — a lost reply must not turn a healthy spawn into `join_timeout`, and a re-read could record a reused pid as the baseline)
 
 ## Constraints
 - Branch `hardening/3-worker-ownership` from `4de8224`; worktree `.build/lanes/hardening` with its own `dist/`. Never build in the main checkout; never touch the owner's live daemon or state; no `launchctl`.
@@ -32,12 +33,12 @@ process tree. A kill still terminates background terminals when `thread/read` fa
 
 ## Open assumptions
 - Open decision (recommended option): a spawn with no recorded pane start (e.g. in flight across a daemon upgrade) is refused at bind and fails with `join_timeout`. The owner can choose the alternative (a one-off tmux lookup of the tagged session and pane).
-- Q1–Q9 sent to agent-link-61 with defaults (2026-12-09); see Working notes.
+- Q1–Q9 approved by agent-link-61 (2026-12-09) with the Q1/Q2 corrections in #6; `BIND_REFUSED` and `pane_start` documented in docs/owner-api.md and docs/spawn.md.
 
 ## Decisions
 <!-- append-only: one line per change to Goal, Success examples, Constraints or Exclusions:
      "D<n> (<date>, rev <N>): <owner | builder> — <what changed and why>" -->
-- none
+- D1 (2026-12-09, rev 2): agent-link-61 (for the owner) — added #6: identical bind acknowledged on `starting` or `ready`; pane start read only when the pid is first reported or changes.
 
 ## Working notes
 - Defaults:

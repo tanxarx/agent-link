@@ -60,13 +60,34 @@ export function trustPath(text: string, cwd: string) {
   return paths.find(p => p === cwd) ?? paths.find(p => cwd.startsWith(`${p}/`) || p.startsWith(`${cwd}/`)) ?? paths[0] ?? cwd;
 }
 
-/** Spawn's own fallback when the daemon can't finish cleanup: stop the pane it created (the TUI is its descendant) and the session. */
-async function stopLocally(bin: string, pane: { id: string; pid: number; socket: string }, session: string) {
+/** Spawn's own fallback when the daemon can't finish cleanup: stop the pane it created (the TUI is its descendant) and the
+ * session, but only a session that still carries this worker's AGENT_LINK_WORKER tag, read again right before
+ * kill-session. A same-named session without it (another worker's, or one created since) is left alone, as is one whose
+ * tag cannot be read. */
+async function stopLocally(bin: string, pane: { id: string; pid: number; socket: string }, session: string, worker: string) {
   const at = tmux(bin, pane.socket);
+  const exists = async () => (await at('has-session', '-t', `=${session}`)).code === 0;
+  const tag = async () => {
+    const r = await at('show-environment', '-t', `=${session}`, 'AGENT_LINK_WORKER');
+    // '' : the session has no tag at all; undefined: nothing could be read (no such session or server, or an error).
+    return r.code === 0 ? r.stdout.trim() : /unknown variable/.test(r.stderr) ? '' : undefined;
+  };
+  const left = (unconfirmed: string) => ({ session, gone: false, note: 'not this worker\'s session; left alone', processes_stopped: [] as number[],
+    processes_alive: [] as number[], processes_unknown: [] as number[], unconfirmed: [unconfirmed] });
+  const ours = `AGENT_LINK_WORKER=${worker}`;
+  const first = await tag();
+  if (first === undefined) {
+    if (!await exists()) return { session, gone: true, processes_stopped: [], processes_alive: [], processes_unknown: [], unconfirmed: [] as string[] };
+    return left(`pane: tmux session ${session} could not be inspected for this worker's tag; left alone`);
+  }
+  if (first !== ours) return left(`pane: a tmux session ${session} exists without this worker's AGENT_LINK_WORKER tag; left alone`);
   const current = await at('display-message', '-p', '-t', pane.id, '#{pane_pid}');
   const trees = current.code === 0 && Number(current.stdout.trim()) === pane.pid ? await stopTrees([pane.pid]) : { stopped: [], alive: [], unknown: [] as number[] };
-  await at('kill-session', '-t', `=${session}`);
-  return { session, gone: (await at('has-session', '-t', `=${session}`)).code !== 0, processes_stopped: trees.stopped, processes_alive: trees.alive, processes_unknown: trees.unknown };
+  const again = await tag();
+  const unconfirmed: string[] = [];
+  if (again === ours) await at('kill-session', '-t', `=${session}`);
+  else if (await exists()) unconfirmed.push(`pane: tmux session ${session} no longer carries this worker's tag; left alone`);
+  return { session, gone: !await exists(), processes_stopped: trees.stopped, processes_alive: trees.alive, processes_unknown: trees.unknown, unconfirmed };
 }
 const ready = (w: any) => ({ state: w.state, name: w.name, endpoint_id: w.endpoint_id, thread_id: w.thread_id, pid: w.pid,
   tmux_session: w.tmux_session, tmux_socket: w.tmux_socket, pane_id: w.pane_id, cwd: w.cwd, worktree: w.worktree, branch: w.branch,
@@ -169,7 +190,7 @@ async function spawnCodex(argv: string[]) {
     pane = { id, pid: Number(pid), socket };
     w = await owner('worker.update', { id: w.id, tmux_session: session, tmux_socket: socket, pane_id: id, pane_pid: pane.pid });
     const at = tmux(tmuxBin, socket);
-    let bound = false;
+    let bound = false; let lastRefusal: string | undefined;
     for (;;) {
       const capture = await at('capture-pane', '-p', '-J', '-t', pane.id, '-S', '-80');
       if (capture.code === 0) tail = capture.stdout;
@@ -187,7 +208,11 @@ async function spawnCodex(argv: string[]) {
           if (refused) throw new Failure('version_refused', refused.reason, { code: refused.code });
           const joined = (await owner('endpoints')).find((e: any) => e.harness === 'codex' && e.joined && tree.has(e.pid));
           if (joined) { w = await owner('worker.bind', { id: w.id, endpoint_id: joined.id }); bound = true; }
-        } catch (error) { if (error instanceof Failure || (error as any).code === 'NAME_TAKEN') throw error; /* daemon briefly unavailable */ }
+        } catch (error) {
+          if (error instanceof Failure || (error as any).code === 'NAME_TAKEN') throw error;
+          // The daemon refused the association (it checks it itself) or is briefly unavailable: keep polling.
+          if ((error as any).code === 'BIND_REFUSED') lastRefusal = String((error as Error).message);
+        }
       } else {
         try { w = (await owner('workers', { name: w.id }))[0] ?? w; } catch { /* retry */ }
         if (w.state === 'ready') break;
@@ -196,7 +221,7 @@ async function spawnCodex(argv: string[]) {
       }
       if (Date.now() - started > timeout) throw bound ?
         new Failure('ready_timeout', `joined but no READY ${w.name} answer within ${timeout / 1000}s`, { last_turn: w.last_turn }) :
-        new Failure('join_timeout', `no Codex endpoint from this pane joined within ${timeout / 1000}s`);
+        new Failure('join_timeout', `no Codex endpoint from this pane joined within ${timeout / 1000}s${lastRefusal ? ` (last bind refusal: ${lastRefusal})` : ''}`);
       await sleep(250);
     }
     await at('set-option', '-u', '-p', '-t', pane.id, 'remain-on-exit');
@@ -210,9 +235,13 @@ async function spawnCodex(argv: string[]) {
       cleanup = await owner('worker.kill', { id: w.id, state: 'failed', reason: `${failure.state}: ${failure.message}`, tmux_bin: tmuxBin }, KILL_TIMEOUT);
     } catch (e) { cleanup = { error: `daemon cleanup failed: ${String(e)}` }; }
     // Whatever the daemon could or couldn't do, the pane this process created must not outlive the failure.
-    if (pane && cleanup.pane?.gone !== true) cleanup.local = await stopLocally(tmuxBin, pane, session).catch(e => ({ error: String(e) }));
+    let localUnconfirmed: string[] = [];
+    if (pane && cleanup.pane?.gone !== true) {
+      const local: any = await stopLocally(tmuxBin, pane, session, w.id).catch(e => ({ error: String(e) }));
+      localUnconfirmed = local.unconfirmed ?? []; delete local.unconfirmed; cleanup.local = local;
+    }
     print({ state: failure.state, name: w.name, reason: failure.message, ...failure.extra, pane_tail: tail.trimEnd().split('\n').slice(-15).join('\n'),
-      cleanup: { tui: cleanup.tui ?? null, pane: cleanup.local ?? cleanup.pane ?? null, unconfirmed: [...(cleanup.unconfirmed ?? []),
+      cleanup: { tui: cleanup.tui ?? null, pane: cleanup.local ?? cleanup.pane ?? null, unconfirmed: [...(cleanup.unconfirmed ?? []), ...localUnconfirmed,
           ...(cleanup.local?.processes_unknown?.length ? [`pane processes not confirmed stopped (identity unreadable): ${cleanup.local.processes_unknown.join(', ')}`] : [])],
         ...(cleanup.error ? { error: cleanup.error } : {}) } });
     return 1;
