@@ -743,6 +743,11 @@ test('bind: the pane start is read once — a repeated report with the same pid 
   h.daemon.store.db.prepare('UPDATE workers SET pane_start=? WHERE id=?').run(sentinel, a.w.id);
   let w = await h.owner('worker.update', { id: a.w.id, pane_id: a.w.pane_id, pane_pid: a.pid, tmux_session: 'al-bd-start', tmux_socket: h.tmuxSocket });
   assert.equal(w.pane_start, sentinel, 'the same pid again: the baseline stays');
+  w = await h.owner('worker.update', { id: a.w.id, pane_pid: String(a.pid) });
+  assert.equal(w.pane_start, sentinel, 'the same pid as a numeric string: still the same pid, the baseline stays');
+  assert.equal(w.pane_pid, a.pid);
+  await assert.rejects(h.owner('worker.update', { id: a.w.id, pane_pid: 'abc' }), e => e.code === 'INVALID_ARGUMENT');
+  assert.equal((await h.owner('workers', { name: 'bd-start' }))[0].pane_start, sentinel, 'a refused report changes nothing');
   w = await h.owner('worker.update', { id: a.w.id, pane_pid: a.child });
   assert.notEqual(w.pane_start, sentinel); assert.ok(w.pane_start, 'a new pid: read again');
 });
@@ -836,4 +841,34 @@ test('bind: a pane pid whose start no longer matches the recorded one is refused
   h.daemon.store.db.prepare('UPDATE workers SET pane_start=? WHERE id=?').run(other, a.w.id);
   await refused(h.owner('worker.bind', { id: a.w.id, endpoint_id: codexEndpoint(h, a.child).id }), /is gone or replaced/);
   assert.equal((await h.owner('workers', { name: 'bd-reuse' }))[0].endpoint_id, null);
+});
+
+// Second review F1: a tag that only resembles this worker's (a trailing space) is not this worker's tag.
+test('spawn robust: daemon gone and a same-named session tagged with a lookalike id; the CLI leaves it alone', async t => {
+  const h = await harness(t);
+  const child = h.start(['spawn', 'codex', '--name', 'look', '--cwd', h.work, '--timeout', '6s', '--env', 'FAKE_CODEX_MODE=silent', '--env', 'FAKE_CODEX_STAY=1', '--json']);
+  const done = finished(child);
+  const w = await until(async () => { const [x] = await h.owner('workers', { name: 'look' }); return x?.state === 'starting' && x.pid && x; }, 'joined');
+  await h.daemon.close();
+  h.tmux('new-session', '-d', '-s', 'keeper', 'sleep', '600');
+  h.tmux('kill-session', '-t', '=al-look');
+  h.tmux('new-session', '-d', '-s', 'al-look', '-e', `AGENT_LINK_WORKER=${w.id} `, 'sleep', '600');
+  const replacement = Number(h.tmux('display-message', '-p', '-t', '=al-look:', '#{pane_pid}'));
+  const r = await done;
+  assert.equal(r.code, 1, r.stdout); assert.match(r.json.cleanup.pane.note, /left alone/, JSON.stringify(r.json.cleanup));
+  assert.ok(sessions(h).includes('al-look')); assert.equal(alive(replacement), true);
+});
+
+// Second review F2: the worker's own session, renamed on the same server, is still found through its pane and stopped.
+test('spawn robust: daemon gone and the worker\'s tagged session renamed; the CLI still finds it by its pane and stops it', async t => {
+  const h = await harness(t);
+  const child = h.start(['spawn', 'codex', '--name', 'ren', '--cwd', h.work, '--timeout', '6s', '--env', 'FAKE_CODEX_MODE=silent', '--env', 'FAKE_CODEX_STAY=1', '--json']);
+  const done = finished(child);
+  const w = await until(async () => { const [x] = await h.owner('workers', { name: 'ren' }); return x?.state === 'starting' && x.pid && x; }, 'joined');
+  await h.daemon.close();
+  h.tmux('rename-session', '-t', '=al-ren', 'elsewhere');
+  const r = await done;
+  assert.equal(r.code, 1, r.stdout);
+  assert.equal(r.json.cleanup.pane.gone, true, JSON.stringify(r.json.cleanup));
+  assert.ok(!sessions(h).includes('elsewhere'), 'the renamed session was stopped'); assert.equal(alive(w.pid), false, 'its TUI is gone');
 });

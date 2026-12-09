@@ -64,7 +64,7 @@ export function trustPath(text: string, cwd: string) {
  * session, but only a session that still carries this worker's AGENT_LINK_WORKER tag, read again right before
  * kill-session. A same-named session without it (another worker's, or one created since) is left alone, as is one whose
  * tag cannot be read. */
-async function stopLocally(bin: string, pane: { id: string; pid: number; socket: string }, session: string, worker: string) {
+async function stopLocally(bin: string, pane: { id: string; pid: number; socket: string; start?: string }, session: string, worker: string) {
   const at = tmux(bin, pane.socket);
   /** Only tmux saying so makes a session gone; any other failure (e.g. a socket it cannot open) is unknown. */
   const state = async (target: string): Promise<'present' | 'gone' | 'unknown'> => {
@@ -74,9 +74,11 @@ async function stopLocally(bin: string, pane: { id: string; pid: number; socket:
   };
   const empty = { processes_stopped: [] as number[], processes_alive: [] as number[], processes_unknown: [] as number[] };
   const left = (unconfirmed: string) => ({ session, gone: false, note: 'not this worker\'s session; left alone', ...empty, unconfirmed: [unconfirmed] });
-  // Every later step targets the session by its id, which a same-named replacement never shares on this server.
-  const found = await at('display-message', '-p', '-t', `=${session}:`, '#{session_id}');
-  const id = found.code === 0 ? found.stdout.trim() : '';
+  // Every later step targets the session by its id, which a same-named replacement never shares on this server. The
+  // session is found from the pane this process created (it may have been renamed), else by its recorded name.
+  const sessionId = async (target: string) => { const r = await at('display-message', '-p', '-t', target, '#{session_id}'); return r.code === 0 ? r.stdout.trim() : ''; };
+  let id = await sessionId(pane.id);
+  if (!/^\$\d+$/.test(id)) id = await sessionId(`=${session}:`);
   if (!/^\$\d+$/.test(id)) {
     const now = await state(`=${session}`);
     if (now === 'gone') return { session, gone: true, ...empty, unconfirmed: [] as string[] };
@@ -85,14 +87,17 @@ async function stopLocally(bin: string, pane: { id: string; pid: number; socket:
   const tag = async () => {
     const r = await at('show-environment', '-t', id, 'AGENT_LINK_WORKER');
     // '' : the session has no tag at all; undefined: nothing could be read.
-    return r.code === 0 ? r.stdout.trim() : /unknown variable/.test(r.stderr) ? '' : undefined;
+    // Exactly tmux's line, without its newline: no other trimming, so a tag that only resembles this one never matches.
+    return r.code === 0 ? r.stdout.replace(/\n$/, '') : /unknown variable/.test(r.stderr) ? '' : undefined;
   };
   const ours = `AGENT_LINK_WORKER=${worker}`;
   const first = await tag();
   if (first === undefined) return left(`pane: tmux session ${session} could not be inspected for this worker's tag; left alone`);
   if (first !== ours) return left(`pane: a tmux session ${session} exists without this worker's AGENT_LINK_WORKER tag; left alone`);
   const current = await at('display-message', '-p', '-t', pane.id, '#{pane_pid}');
-  const trees = current.code === 0 && Number(current.stdout.trim()) === pane.pid ? await stopTrees([pane.pid]) : { stopped: [], alive: [], unknown: [] as number[] };
+  // Judged against the start read when the pane was created: a pid reused since is never adopted as the baseline.
+  const trees = current.code === 0 && Number(current.stdout.trim()) === pane.pid
+    ? await stopTrees([pane.pid], undefined, { recorded: [{ pid: pane.pid, start: pane.start ?? null }] }) : { stopped: [], alive: [], unknown: [] as number[] };
   const unconfirmed: string[] = [];
   if (await tag() === ours) await at('kill-session', '-t', id);
   else if (await state(id) !== 'gone') unconfirmed.push(`pane: tmux session ${session} no longer carries this worker's tag; left alone`);
@@ -168,7 +173,7 @@ async function spawnCodex(argv: string[]) {
   let w = reserved.worker;
   const started = Date.now(); const session = `al-${w.name}`;
   const server = tmux(tmuxBin, process.env.AGENT_LINK_TMUX ?? null);
-  let pane: { id: string; pid: number; socket: string } | undefined; let tail = '';
+  let pane: { id: string; pid: number; socket: string; start?: string } | undefined; let tail = '';
   try {
     if (worktree) {
       if (!statSync(worktree, { throwIfNoEntry: false })) {
@@ -202,7 +207,7 @@ async function spawnCodex(argv: string[]) {
       throw new Failure('launch_failed', `tmux new-session failed: ${created.stderr.trim()}`);
     }
     const [id, pid, socket] = created.stdout.trim().split('\n')[0].split(' ');
-    pane = { id, pid: Number(pid), socket };
+    pane = { id, pid: Number(pid), socket, start: readStart(Number(pid)) };
     w = await owner('worker.update', { id: w.id, tmux_session: session, tmux_socket: socket, pane_id: id, pane_pid: pane.pid });
     const at = tmux(tmuxBin, socket);
     let bound = false; let lastRefusal: string | undefined;

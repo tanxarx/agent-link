@@ -55,4 +55,9 @@ process tree. A kill still terminates background terminals when `thread/read` fa
   - F2: bind judges the pane's recorded start in the same snapshot its tree comes from.
   - F3: "gone" only when tmux says so (no session or server, socket missing or refused); anything else is reported and left alone.
 - Verify BLOCK (F1, F3 not fixed; F4 new). F4 fixed: after the id-targeted steps the fallback checks the name; a session holding it is reported as left alone. F1 and F3 are recorded as exclusions (D2), per agent-link-61. The race test keeps a second session so the server does not exit.
+- Second full review BLOCK (4) fixes, all as agreed with agent-link-61:
+  - F1: the tag is compared exactly (only tmux's newline removed).
+  - F2 (regression): the fallback finds the session from its recorded pane first, then by name.
+  - F3: `pane_pid` is normalised to a positive integer or null, `INVALID_ARGUMENT` otherwise.
+  - F4: the CLI reads the pane's start once after `new-session` and passes it as the recorded root to `stopTrees`.
 

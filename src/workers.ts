@@ -181,8 +181,13 @@ export class Workers {
     for (const key of allowed) if (r[key] !== undefined) changes[key] = r[key];
     // The pane's start is read once, when its pid is first reported or changes: a repeat report (the CLI's failure path
     // sends it again) keeps the baseline, since by then the pid may belong to another process.
-    if (changes.pane_pid !== undefined && changes.pane_pid !== w.pane_pid)
-      changes.pane_start = Number.isSafeInteger(changes.pane_pid) && changes.pane_pid > 0 ? readStart(changes.pane_pid, this.identity) ?? null : null;
+    if (changes.pane_pid !== undefined) {
+      // One representation for the comparison and the record: a positive integer pid (a numeric string is that number), or null.
+      const pid = changes.pane_pid === null ? null : Number(changes.pane_pid);
+      if (pid !== null && !(Number.isSafeInteger(pid) && pid > 0)) throw new APIError('INVALID_ARGUMENT', 'pane_pid must be a positive integer or null');
+      changes.pane_pid = pid;
+      if (pid !== w.pane_pid) changes.pane_start = pid ? readStart(pid, this.identity) ?? null : null;
+    }
     this.store.updateWorker(w.id, changes);
     return this.view(this.worker(w.id));
   }
