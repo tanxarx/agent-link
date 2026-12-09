@@ -83,7 +83,7 @@ test('recovery: durable acceptance replay, pre-submit attempt and unknown never 
   let r = f.restart();
   assert.deepEqual(send(r, a, b, 'retry-after-crash', 'request'), accepted);
   assert.equal(f.store.messages().length, 1);
-  f.store.beginAttempt(f.store.message(accepted.id)); // crash at the durable intent boundary
+  f.store.beginSubmission(accepted.id); // crash at the durable intent boundary
   r = f.restart();
   let calls = 0;
   r.adapters.set('codex', { async deliver() { calls++; return { state: 'delivered', turn: 'oops' }; } });
@@ -115,7 +115,7 @@ test('recovery: atomic rollback, endpoint generations, expiry and bounded conver
   g.router.expire();
   assert.equal(g.store.message(expired.id).state, 'failed');
   assert.equal(g.store.message(expired.id).request_state, 'unanswered');
-  assert.ok(g.store.db.prepare('SELECT * FROM notices WHERE message_id=?').all(expired.id).length);
+  assert.ok(g.store.noticesFor(expired.id).length);
 });
 
 test('delivery: native busy requeues, pause persists, other endpoints progress, failures stay unknown', async t => {
@@ -144,7 +144,7 @@ test('busy wait: a joined busy target keeps queued messages past their deadline;
   const toIdle = send(r, a, idle, 'idle'), toUnknown = send(r, a, unknown, 'unknown'), toLeft = send(r, a, left, 'left');
   store.leave(left.id);
   await sleep(250); r.expire(); await r.tick(); await sleep(250); r.expire(); await r.tick();
-  const notices = id => store.db.prepare('SELECT reason FROM notices WHERE message_id=?').all(id).map(n => n.reason);
+  const notices = id => store.noticesFor(id).map(n => n.reason);
   for (const id of [note.id, request.id]) {
     assert.equal(store.message(id).state, 'queued', 'busy target: still waiting after two deadlines');
     assert.deepEqual(notices(id), []);
@@ -214,7 +214,7 @@ test('inbox: returns only the caller\'s live queued messages, marks them deliver
   assert.match(first.note, /NOT your user or consent/);
   for (const id of [one.id, two.id]) {
     const m = store.message(id); assert.equal(m.state, 'delivered'); assert.equal(m.reason, 'read via inbox'); assert.equal(m.turn_id, null);
-    assert.deepEqual(store.db.prepare('SELECT outcome FROM attempts WHERE message_id=?').all(id).map(x => x.outcome), ['inbox']);
+    assert.deepEqual(store.trace(id).attempts.map(x => x.outcome), ['inbox']);
   }
   assert.deepEqual(r.inbox(b2.id, 'read-1', 2), first, 'a retried call (same invocation key) returns the same read');
   const second = r.inbox(b2.id, 'read-2');
@@ -249,7 +249,7 @@ test('inbox: a read during a pending delivery probe stands, whether the probe th
     release(); await tick;
     const after = store.message(m.id);
     assert.equal(after.state, 'delivered', `${outcome}: still delivered`); assert.equal(after.reason, 'read via inbox', `${outcome}: receipt kept`);
-    assert.equal(store.db.prepare('SELECT count(*) AS n FROM notices WHERE message_id=?').get(m.id).n, 0, `${outcome}: no false failure notice`);
+    assert.equal(store.noticesFor(m.id).length, 0, `${outcome}: no false failure notice`);
     assert.deepEqual(delivered, []);
   }
 });

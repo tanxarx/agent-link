@@ -102,8 +102,8 @@ test('subscription: ordered replay, native changes, idle lifetime, resync and bo
   const s = stream(f.socket, baseline); t.after(() => s.conn.destroy());
   f.daemon.store.activity(f.b.id, 'busy');
   const accepted = f.send(); const message = f.daemon.store.message(accepted.id);
-  const attempt = f.daemon.store.beginAttempt(message);
-  f.daemon.store.endAttempt(attempt, 'unknown');
+  const attempt = f.daemon.store.beginSubmission(message.id);
+  f.daemon.store.finishSubmission(attempt, message.id, { outcome: 'unknown', message: {} });
   f.daemon.store.notice(message, 'submission uncertain');
   f.daemon.store.leave(f.b.id); f.peer('another'); await f.api('resume'); await f.api('pause');
   await until(() => ['endpoint.changed', 'endpoint.left', 'endpoint.joined', 'message.created', 'message.changed', 'attempt', 'notice', 'paused']

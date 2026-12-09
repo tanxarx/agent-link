@@ -230,12 +230,9 @@ export class Workers {
       if (!await this.router.drain(w.endpoint_id)) unconfirmed.push('delivery: a native submission is still in flight');
     }
     try {
-      if (w.endpoint_id) this.store.transaction(() => {
-        for (const m of this.store.forTarget(w.endpoint_id!).filter(m => m.state === 'queued')) {
-          this.store.patch(m.id, { state: 'failed', reason: 'worker killed by owner' });
-          this.store.notice(m, `worker ${w.name} killed before delivery`); report.dropped.push(m.id);
-        }
-      });
+      // First pass, before native clean-up: the queued mail, whose ids the report lists.
+      if (w.endpoint_id) for (const id of this.store.closeMailbox(w.endpoint_id, { reason: 'worker killed by owner',
+        queuedNotice: `worker ${w.name} killed before delivery` })) report.dropped.push(id);
       if (w.thread_id) await this.native(w.thread_id, report);
       if (report.errors.length) unconfirmed.push(...report.errors.map((e: any) => `${e.step}: ${e.error}`));
       const roots = [...new Set([...report.terminals.map((t: any) => t.osPid).filter(Boolean), ...(w.thread_id ? this.procs.threadProcesses(w.thread_id) : [])])];
@@ -278,14 +275,11 @@ export class Workers {
           }
         }
       }
-      this.store.transaction(() => {
-        this.store.updateWorker(w.id, { state, reason: reason ?? (state === 'killed' ? 'killed by owner' : w.reason) });
-        if (!w.endpoint_id) return;
-        for (const m of this.store.forTarget(w.endpoint_id)) {
-          if (m.state === 'queued') { this.store.patch(m.id, { state: 'failed', reason: 'worker killed by owner' }); this.store.notice(m, `worker ${w.name} killed before delivery`); }
-          if (m.request_state === 'open') { this.store.patch(m.id, { request_state: 'unanswered' }); this.store.notice(m, `worker ${w.name} killed before answering`); }
-        }
-      });
+      // Second pass, with the worker's state change: mail accepted meanwhile, and open requests that will not be answered.
+      const ended = { id: w.id, changes: { state, reason: reason ?? (state === 'killed' ? 'killed by owner' : w.reason) } };
+      if (w.endpoint_id) this.store.closeMailbox(w.endpoint_id, { reason: 'worker killed by owner', queuedNotice: `worker ${w.name} killed before delivery`,
+        requestNotice: `worker ${w.name} killed before answering`, worker: ended });
+      else this.store.updateWorker(ended.id, ended.changes);
       if (w.thread_id) this.codex?.tunnel(w.thread_id)?.close();
       if (w.endpoint_id) this.store.leave(w.endpoint_id);
       report.endpoint_left = w.endpoint_id ? !this.store.endpoint(w.endpoint_id).joined : null;

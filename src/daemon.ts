@@ -138,8 +138,14 @@ export async function startDaemon() {
           .catch(error => console.error(String(error))).finally(() => { lastDiscovery = Date.now(); discovery = undefined; });
       }
       if (stubs && !projection) projection = stubs.refresh().catch(error => console.error(String(error))).finally(() => { projection = undefined; });
+      // One expiry pass per step. Its notices are drained before delivery, so their service messages are delivered in
+      // this step; a second drain after delivery has started sends the notices its synchronous part raised (a recipient
+      // that left). A delivery that resolves later raises its notice for the next step. The delivery promise is
+      // handled before anything else can throw.
       store!.pruneEvents(); codex?.flush(); grok?.flush(); workers!.tick(); router!.expire(); router!.drainNotices(service);
-      void router!.tick().catch(error => console.error(String(error)));
+      const delivering = router!.tick({ expire: false });
+      void delivering.catch(error => console.error(String(error)));
+      router!.drainNotices(service);
     };
     ready = true;
     tick();

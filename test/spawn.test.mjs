@@ -15,6 +15,7 @@ import { startDaemon } from '../dist/daemon.js';
 import { call } from '../dist/ipc.js';
 import { trustPath } from '../dist/spawn.js';
 import { systemProbe } from '../dist/identity.js';
+import { write } from './sqlite.mjs';
 
 const fixtures = resolve('test/fixtures/codex-tui');
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -116,7 +117,7 @@ async function harness(t, { config = {}, scopes = {} } = {}) {
     if (prior.state === undefined) delete process.env.AGENT_LINK_STATE; if (prior.socket === undefined) delete process.env.AGENT_LINK_SOCKET;
     await rm(dir, { recursive: true, force: true });
   });
-  return { dir, work, scopeDir, app, daemon, cli, start, tmux, owner, launched, tmuxSocket, env };
+  return { dir, db: join(dir, 'mail.sqlite'), work, scopeDir, app, daemon, cli, start, tmux, owner, launched, tmuxSocket, env };
 }
 const sessions = h => (h.tmux('list-sessions', '-F', '#{session_name}') ?? '').split('\n').filter(Boolean);
 const codexProcesses = async h => (await h.launched()).filter(l => l.argv[0] !== 'app-server').map(l => l.pid);
@@ -242,7 +243,7 @@ test('kill: interrupts the turn, stops listed and thread-marked commands, TUI an
   assert.ok(k.dropped.includes(queued.id));
   const m = h.daemon.store.message(queued.id);
   assert.equal(m.state, 'failed'); assert.equal(m.reason, 'worker killed by owner');
-  const notices = h.daemon.store.db.prepare('SELECT reason FROM notices WHERE message_id=?').all(queued.id).map(n => n.reason);
+  const notices = h.daemon.store.noticesFor(queued.id).map(n => n.reason);
   assert.ok(notices.includes('worker k1 killed before delivery'));
   assert.equal(h.daemon.store.message(hold.id).request_state, 'unanswered');
   assert.equal((await h.owner('workers', { name: 'k1', all: true }))[0].state, 'killed');
@@ -385,7 +386,7 @@ test('kill: a delivery whose probe is in flight when kill starts is fenced and n
   assert.equal(h.app.calls.some(c => c.method === 'turn/start' && JSON.stringify(c.params).includes('FENCED-BODY')), false, 'never submitted');
   const after = h.daemon.store.message(m.id);
   assert.equal(after.state, 'failed'); assert.equal(after.reason, 'worker killed by owner'); assert.ok(r.json.dropped.includes(m.id));
-  assert.equal(h.daemon.store.db.prepare('SELECT count(*) AS n FROM attempts WHERE message_id=?').get(m.id).n, 0);
+  assert.equal(h.daemon.store.trace(m.id).attempts.length, 0);
   assert.equal(alive(w.pid), false);
 });
 
@@ -561,7 +562,7 @@ test('lease: a reused spawner pid reaps; an old row with no start is not reaped 
   // An old row: a pid and no start (from before spawner_start was recorded, or a spawn while ps failed).
   const old = leaseHolder(t);
   const w = (await h.owner('worker.reserve', { name: 'lease-old', cwd: h.work })).worker;
-  h.daemon.store.db.prepare('UPDATE workers SET spawner_pid=?, spawner_start=NULL WHERE id=?').run(old.pid, w.id);
+  write(h.db, 'UPDATE workers SET spawner_pid=?, spawner_start=NULL WHERE id=?', old.pid, w.id);
   await sleep(4500);
   assert.equal((await stateOf(h, 'lease-old')).state, 'spawning', 'a live pid with no baseline is unknown, not reaped');
   assert.equal(h.daemon.store.workers().find(x => x.id === w.id).spawner_start, null, 'never back-filled');
@@ -575,14 +576,14 @@ test('lease and kill: a start on record in a non-C layout (previous release) has
   // Lease: a live spawner is left alone, a gone one is reaped.
   const spawner = leaseHolder(t);
   const r = await reserveLease(h, 'lease-de', spawner.pid);
-  h.daemon.store.db.prepare('UPDATE workers SET spawner_start=? WHERE id=?').run(german, r.id);
+  write(h.db, 'UPDATE workers SET spawner_start=? WHERE id=?', german, r.id);
   await sleep(4500);
   assert.equal((await stateOf(h, 'lease-de')).state, 'spawning', 'live pid, no usable baseline: not reaped');
   spawner.kill('SIGKILL');
   assert.match((await until(async () => { const x = await stateOf(h, 'lease-de'); return x.state === 'failed' && x; }, 'reaped once gone', 10_000)).reason, /^spawn_abandoned/);
   // Kill: the TUI is not stopped by its recorded identity and is reported unconfirmed; the pane stop still ends it.
   const w = (await h.cli(['spawn', 'codex', '--name', 'tui-de', '--cwd', h.work, '--json'])).json;
-  h.daemon.store.db.prepare('UPDATE workers SET pid_start=? WHERE name=?').run(german, 'tui-de');
+  write(h.db, 'UPDATE workers SET pid_start=? WHERE name=?', german, 'tui-de');
   const k = await h.cli(['kill', 'tui-de', '--json']);
   assert.equal(k.code, 1, k.stdout + k.stderr); assert.equal(k.json.state, 'kill_unconfirmed');
   assert.deepEqual(k.json.tui.unknown, [w.pid]); assert.deepEqual(k.json.tui.stopped, []);
@@ -696,7 +697,7 @@ test('bind: the pane root or its child binds; an unrelated pid, a missing pane s
   assert.equal((await h.owner('worker.bind', { id: b.w.id, endpoint_id: codexEndpoint(h, b.child).id })).state, 'starting');
   // No recorded pane start (a spawn in flight across an upgrade): refused, so that spawn ends in join_timeout.
   const c = await boundPane(h, 'bd-nostart');
-  h.daemon.store.db.prepare('UPDATE workers SET pane_start=NULL WHERE id=?').run(c.w.id);
+  write(h.db, 'UPDATE workers SET pane_start=NULL WHERE id=?', c.w.id);
   await refused(h.owner('worker.bind', { id: c.w.id, endpoint_id: codexEndpoint(h, c.pid).id }), /pane start is unknown/);
   // Two joined Codex endpoints in one pane: ambiguous, refused.
   const d = await boundPane(h, 'bd-two');
@@ -740,7 +741,7 @@ test('bind: the pane start is read once — a repeated report with the same pid 
   const h = await harness(t);
   const a = await boundPane(h, 'bd-start');
   const sentinel = 'Mon Jan  1 00:00:00 2024';
-  h.daemon.store.db.prepare('UPDATE workers SET pane_start=? WHERE id=?').run(sentinel, a.w.id);
+  write(h.db, 'UPDATE workers SET pane_start=? WHERE id=?', sentinel, a.w.id);
   let w = await h.owner('worker.update', { id: a.w.id, pane_id: a.w.pane_id, pane_pid: a.pid, tmux_session: 'al-bd-start', tmux_socket: h.tmuxSocket });
   assert.equal(w.pane_start, sentinel, 'the same pid again: the baseline stays');
   w = await h.owner('worker.update', { id: a.w.id, pane_pid: String(a.pid) });
@@ -842,7 +843,7 @@ test('bind: a pane pid whose start no longer matches the recorded one is refused
   const h = await harness(t);
   const a = await boundPane(h, 'bd-reuse');
   const other = a.w.pane_start === 'Mon Jan  1 00:00:00 2024' ? 'Tue Jan  2 00:00:00 2024' : 'Mon Jan  1 00:00:00 2024';
-  h.daemon.store.db.prepare('UPDATE workers SET pane_start=? WHERE id=?').run(other, a.w.id);
+  write(h.db, 'UPDATE workers SET pane_start=? WHERE id=?', other, a.w.id);
   await refused(h.owner('worker.bind', { id: a.w.id, endpoint_id: codexEndpoint(h, a.child).id }), /is gone or replaced/);
   assert.equal((await h.owner('workers', { name: 'bd-reuse' }))[0].endpoint_id, null);
 });
@@ -892,4 +893,73 @@ test('spawn robust: daemon gone and the worker\'s pane moved out of its tagged s
   assert.equal(r.code, 1, r.stdout);
   assert.equal(alive(w.pid), false, 'the worker\'s TUI was stopped'); assert.ok(!sessions(h).includes('al-moved'), 'the tagged session was ended');
   assert.ok(sessions(h).includes('host'), 'the untagged session was left');
+});
+
+// Build 5: the kill's second pass, with the worker's state change, fails mail accepted while the kill was running.
+test('kill: mail accepted for the worker while its kill runs is failed with a notice by the second pass', async t => {
+  const h = await harness(t);
+  const sender = h.daemon.store.join({ native: 'sender', harness: 'claude', name: 'sender', cwd: h.work, binding: 'b', seen: Date.now() });
+  const w = (await h.cli(['spawn', 'codex', '--name', 'late', '--cwd', h.work, '--json'])).json;
+  h.daemon.router.send(sender.id, 'hold', { to: 'late', kind: 'request', body: 'HOLD' });
+  await until(() => h.app.threads.get(w.thread_id)?.terminals.length, 'commands running');
+  h.app.knobs.interruptDelay = 1500; // the kill waits in its native step, after its first pass
+  const killing = h.daemon.workers.kill({ name: 'late', state: 'killed' });
+  await sleep(300);
+  const late = h.daemon.router.send(sender.id, 'late-mail', { to: w.endpoint_id, kind: 'notification', body: 'arrives during the kill' });
+  assert.equal(h.daemon.store.message(late.id).state, 'queued');
+  const report = await killing;
+  assert.ok(!report.dropped.includes(late.id), 'not part of the first pass');
+  const m = h.daemon.store.message(late.id);
+  assert.equal(m.state, 'failed'); assert.equal(m.reason, 'worker killed by owner');
+  assert.deepEqual(h.daemon.store.noticesFor(late.id).map(n => n.reason), ['worker late killed before delivery']);
+  assert.equal((await h.owner('workers', { name: 'late', all: true }))[0].state, 'killed');
+});
+
+// Build 5: one expiry pass per daemon step, and the notices it raised are drained in that step.
+test('daemon step: expire, drain, deliver without a second expiry, drain what delivery raised synchronously', async t => {
+  const h = await harness(t);
+  const r = h.daemon.router, calls = [], originals = {};
+  for (const name of ['expire', 'drainNotices', 'tick']) {
+    originals[name] = r[name];
+    r[name] = function (...args) { calls.push(name === 'tick' ? `tick(expire:${args[0]?.expire ?? true})` : name); return originals[name].apply(this, args); };
+  }
+  t.after(() => Object.assign(r, originals));
+  await sleep(1200);
+  Object.assign(r, originals);
+  const steps = calls.join(' ');
+  assert.ok(calls.length >= 6, steps);
+  assert.match(steps, /^(expire drainNotices tick\(expire:false\) drainNotices ?)+$/, steps);
+});
+
+// Review F4: a large first-pass backlog does not abort the kill.
+test('kill: a worker with 150,000 queued messages is killed, and the report lists them all', async t => {
+  const h = await harness(t);
+  const sender = h.daemon.store.join({ native: 'sender', harness: 'claude', name: 'sender', cwd: h.work, binding: 'b', seen: Date.now() });
+  const w = (await h.cli(['spawn', 'codex', '--name', 'many', '--cwd', h.work, '--json'])).json;
+  h.daemon.router.fence(w.endpoint_id); // nothing is delivered while the backlog is built
+  const target = h.daemon.store.endpoint(w.endpoint_id), now = Date.now();
+  h.daemon.store.transaction(() => {
+    for (let i = 0; i < 150_000; i++) h.daemon.store.insert({ id: `msg_bulk_${i}`, conversation_id: 'conv_bulk', in_reply_to: null, kind: 'notification',
+      from_id: sender.id, from_gen: sender.generation, to_id: target.id, to_gen: target.generation, body: 'x', hop: 0, created: now, expires_at: now + 600_000,
+      state: 'queued', reason: null, turn_id: null, request_state: null });
+  });
+  const report = await h.daemon.workers.kill({ name: 'many', state: 'killed' });
+  assert.equal(report.dropped.length, 150_000);
+  assert.equal((await h.owner('workers', { name: 'many', all: true }))[0].state, 'killed');
+});
+
+// Verify F7: a drain that throws after delivery started never leaves the delivery promise unhandled.
+test('daemon step: a failing drain after delivery started leaves no unhandled rejection', async t => {
+  const h = await harness(t);
+  const r = h.daemon.router, originals = { tick: r.tick, drainNotices: r.drainNotices };
+  let ticked = false; const unhandled = [];
+  const listen = reason => unhandled.push(String(reason));
+  process.on('unhandledRejection', listen);
+  t.after(() => { process.off('unhandledRejection', listen); Object.assign(r, originals); });
+  r.tick = function () { ticked = true; return Promise.reject(new Error('delivery failed (test)')); };
+  r.drainNotices = function (...args) { if (ticked) { ticked = false; throw new Error('drain failed (test)'); } return originals.drainNotices.apply(this, args); };
+  await sleep(1000);
+  Object.assign(r, originals);
+  await sleep(100);
+  assert.deepEqual(unhandled, []);
 });

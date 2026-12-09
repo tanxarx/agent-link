@@ -12,6 +12,7 @@ import { Store } from '../dist/store.js';
 import { Router } from '../dist/router.js';
 import { Codex } from '../dist/codex.js';
 import { ownerRead } from '../dist/owner.js';
+import { read } from './sqlite.mjs';
 
 async function longUntil(predicate) { for (let n = 0; n < 100; n++) { const result = predicate(); if (result) return result; await sleep(100); } throw new Error('condition timed out'); }
 async function until(predicate) { for (let n = 0; n < 100; n++) { const result = predicate(); if (result) return result; await sleep(10); } throw new Error('condition timed out'); }
@@ -50,7 +51,7 @@ test('native Codex proxy: exact visible binding, idle submission, human ownershi
   const sender = store.join({ native: 'other', name: 'other', harness: 'codex', cwd: dir, binding: 'other', seen: Date.now() });
   const request = router.send(sender.id, 'req', { to: target.id, kind: 'request', body: 'review' });
   busy = true; await router.tick(); assert.equal(store.message(request.id).state, 'queued'); assert.equal(submitted, undefined);
-  assert.equal(store.db.prepare('SELECT count(*) AS n FROM attempts').get().n, 0, 'busy liveness probes are not submission attempts');
+  assert.equal(read(join(dir, 'mail.sqlite'), 'SELECT count(*) AS n FROM attempts')[0].n, 0, 'busy liveness probes are not submission attempts');
   assert.equal(store.endpoint(target.id).activity, 'busy');
   busy = false; await router.tick(); assert.equal(store.message(request.id).state, 'delivered');
   assert.deepEqual(Object.keys(submitted.params).sort(), ['input', 'threadId']);
@@ -314,7 +315,7 @@ test('native Codex proxy: opt-in steer delivers into the running turn; refusal w
   await router.tick(); await router.tick(); await router.tick();
   assert.equal(steers().length, steersBefore + 1, 'a refusing turn is not steered again');
   assert.equal(store.message(refused.id).state, 'queued'); assert.equal(store.message(refused.id).reason, 'native busy; waiting for idle');
-  assert.equal(store.db.prepare('SELECT count(*) AS n FROM notices WHERE message_id=?').get(refused.id).n, 0);
+  assert.equal(store.noticesFor(refused.id).length, 0);
   busy = false; refuse = false; emit('turn/completed', { threadId: 'steer-thread', turn: { id: 'review-turn', status: 'completed' } });
   await sleep(20); await router.tick();
   assert.equal(store.message(refused.id).state, 'delivered'); assert.equal(starts().length, 2);

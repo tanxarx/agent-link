@@ -9,6 +9,7 @@ import { resolve, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { startDaemon } from '../dist/daemon.js';
 import { call } from '../dist/ipc.js';
+import { write } from './sqlite.mjs';
 
 async function until(predicate, description, deadline) {
   while (Date.now() < deadline) {
@@ -114,7 +115,7 @@ test('daemon scheduling: a withheld native probe does not block newly accepted d
   const fresh = await send('fresh', later.id, 'deliver while another endpoint is probing');
   const expiring = await send('expiring', blocked.id, 'expire behind withheld readiness', 'request');
   // Shorten only this fixture's durable TTL instead of waiting the production ten minutes.
-  daemon.store.db.prepare('UPDATE messages SET expires_at=? WHERE id=?').run(Date.now() + 400, expiring.id);
+  write(join(dir, 'mail.sqlite'), 'UPDATE messages SET expires_at=? WHERE id=?', Date.now() + 400, expiring.id);
   assert.deepEqual(await control({ method: 'resume' }), { paused: false });
   assert.equal((await control({ method: 'status' })).paused, false);
 
