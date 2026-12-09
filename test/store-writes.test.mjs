@@ -188,9 +188,31 @@ test('daemon step order: a notice the delivery step raises synchronously (a reci
   const service = f.store.join({ native: 'svc', harness: 'service', name: 'agent-link', cwd: '/', binding: 'svc', seen: Date.now() });
   const m = f.send('notification');
   f.store.leave(f.b.id);
-  // The daemon's step: expire, start delivery (its synchronous part runs now), drain.
-  f.router.expire(); const delivering = f.router.tick({ expire: false }); f.router.drainNotices(service); await delivering;
+  // The daemon's step: expire, drain, start delivery (its synchronous part runs now), drain again.
+  f.router.expire(); f.router.drainNotices(service); const delivering = f.router.tick({ expire: false }); f.router.drainNotices(service); await delivering;
   assert.equal(f.store.message(m.id).state, 'failed');
   assert.deepEqual(f.store.unsentNotices(), [], 'drained in this step');
   assert.ok(f.store.messages().some(x => x.from_id === service.id && x.to_id === f.a.id && x.body.includes(m.id)), 'the sender was told');
+});
+
+test('daemon step order: an expiry notice reaches an idle sender in the same step', async t => {
+  const f = setup(t);
+  const service = f.store.join({ native: 'svc', harness: 'service', name: 'agent-link', cwd: '/', binding: 'svc', seen: Date.now() });
+  let delivered = 0;
+  f.router.adapters.set('claude', { async deliver(e, m) { if (m.from_id === service.id) delivered++; return { state: 'delivered' }; } });
+  const m = f.send('notification'); f.store.patch(m.id, { expires_at: Date.now() - 1 });
+  f.router.expire(); f.router.drainNotices(service); const delivering = f.router.tick({ expire: false }); f.router.drainNotices(service); await delivering;
+  assert.equal(f.store.message(m.id).state, 'failed');
+  assert.equal(delivered, 1, 'the sender got its expiry notification in this step');
+});
+
+test('store: a frozen error from the body is still the one thrown when the rollback also fails', t => {
+  const f = setup(t);
+  const m = f.send('notification');
+  const d = open(f.file, { write: true });
+  d.exec("CREATE TRIGGER t_rollback BEFORE INSERT ON notices BEGIN SELECT RAISE(ROLLBACK, 'forced rollback'); END;"); d.close();
+  const frozen = Object.freeze(new Error('insert rolled back'));
+  const caught = (() => { try { f.store.transaction(() => { try { f.store.notice(m, 'x'); } catch { throw frozen; } }); } catch (e) { return e; } })();
+  assert.equal(caught, frozen);
+  const d2 = open(f.file, { write: true }); d2.exec('DROP TRIGGER t_rollback'); d2.close();
 });

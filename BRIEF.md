@@ -59,4 +59,8 @@ and no SQL remains outside `src/store.ts`.
   - F4: the dropped ids are appended one by one, not spread as arguments.
   - F5: `READS` is frozen.
   - agent-link-61's rollback guard: a failing ROLLBACK is attached to the body's error as `rollbackError`, never put in its place.
+- Verify BLOCK (F1, F2 not fixed; F6–F8 new), last repair:
+  - F1/F6: the daemon step is expire, drain, start delivery, drain again, with the delivery promise's handler attached before the second drain (F7). Expiry's service messages are delivered in the step; notices delivery raises synchronously are drained in it. A delivery that resolves later raises its notice for the next step, as before this build. Draining it in its own step would mean waiting for delivery, which breaks "other endpoints keep progressing while one probe is withheld".
+  - F8: a body error that cannot carry the rollback message is thrown unchanged, and the rollback message is logged.
+  - F2: a plain function that returns another function's promise is refused and its synchronous writes rolled back, but the Store cannot stop code that keeps running after the body returned. Recorded as a limitation.
 

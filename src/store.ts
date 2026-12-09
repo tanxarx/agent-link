@@ -177,7 +177,10 @@ export class Store {
       // a RAISE(ROLLBACK)); a rollback that then fails is attached to it, never put in its place.
       try { this.#db.exec(depth === 0 ? 'ROLLBACK' : `ROLLBACK TO ${savepoint}; RELEASE ${savepoint}`); }
       catch (rollback) {
-        if (error instanceof Error) (error as any).rollbackError = String((rollback as Error)?.message ?? rollback);
+        const why = String((rollback as Error)?.message ?? rollback);
+        // Attached when the error can carry it; otherwise logged. Never thrown in the body's error's place.
+        try { if (error instanceof Error && Object.isExtensible(error)) (error as any).rollbackError = why; else console.error(`rollback after a failed transaction also failed: ${why}`); }
+        catch { console.error(`rollback after a failed transaction also failed: ${why}`); }
       }
       throw error;
     } finally { this.#depth = depth; }

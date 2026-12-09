@@ -916,7 +916,7 @@ test('kill: mail accepted for the worker while its kill runs is failed with a no
 });
 
 // Build 5: one expiry pass per daemon step, and the notices it raised are drained in that step.
-test('daemon step: expire, then deliver without a second expiry, then drain the notices raised in the step', async t => {
+test('daemon step: expire, drain, deliver without a second expiry, drain what delivery raised synchronously', async t => {
   const h = await harness(t);
   const r = h.daemon.router, calls = [], originals = {};
   for (const name of ['expire', 'drainNotices', 'tick']) {
@@ -928,7 +928,7 @@ test('daemon step: expire, then deliver without a second expiry, then drain the 
   Object.assign(r, originals);
   const steps = calls.join(' ');
   assert.ok(calls.length >= 6, steps);
-  assert.match(steps, /^(expire tick\(expire:false\) drainNotices ?)+$/, steps);
+  assert.match(steps, /^(expire drainNotices tick\(expire:false\) drainNotices ?)+$/, steps);
 });
 
 // Review F4: a large first-pass backlog does not abort the kill.
@@ -946,4 +946,20 @@ test('kill: a worker with 150,000 queued messages is killed, and the report list
   const report = await h.daemon.workers.kill({ name: 'many', state: 'killed' });
   assert.equal(report.dropped.length, 150_000);
   assert.equal((await h.owner('workers', { name: 'many', all: true }))[0].state, 'killed');
+});
+
+// Verify F7: a drain that throws after delivery started never leaves the delivery promise unhandled.
+test('daemon step: a failing drain after delivery started leaves no unhandled rejection', async t => {
+  const h = await harness(t);
+  const r = h.daemon.router, originals = { tick: r.tick, drainNotices: r.drainNotices };
+  let ticked = false; const unhandled = [];
+  const listen = reason => unhandled.push(String(reason));
+  process.on('unhandledRejection', listen);
+  t.after(() => { process.off('unhandledRejection', listen); Object.assign(r, originals); });
+  r.tick = function () { ticked = true; return Promise.reject(new Error('delivery failed (test)')); };
+  r.drainNotices = function (...args) { if (ticked) { ticked = false; throw new Error('drain failed (test)'); } return originals.drainNotices.apply(this, args); };
+  await sleep(1000);
+  Object.assign(r, originals);
+  await sleep(100);
+  assert.deepEqual(unhandled, []);
 });
