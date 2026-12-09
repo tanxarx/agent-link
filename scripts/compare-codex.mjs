@@ -132,9 +132,14 @@ console.log('subcommands', JSON.stringify(diffList(sa, sb)));
 const tui = ['resume', 'fork'];
 function refused(c) {
   if (!existsSync(bin(after))) return false;
-  try { execFileSync(bin(after), [c, '--help'], { stdio: 'pipe', timeout: 30_000 }); return false; }
-  // Only an exit with an error code counts (not a signal or a timeout), with the refusal naming this word.
-  catch (e) { return Number.isInteger(e.status) && e.status > 0 && e.signal == null && String(e.stderr).includes(`unrecognized subcommand '${c}'`); }
+  try { execFileSync(bin(after), [c, '--help'], { stdio: 'pipe', timeout: Number(process.env.CODEX_PROBE_MS ?? 30_000) }); return false; }
+  // Only the release's own exit with an error code counts (not a signal, a timeout or a spawn error), with the
+  // refusal naming this word on either stream.
+  catch (e) {
+    const word = new RegExp(`unrecognized subcommand ['"]${c.replace(/[^\w-]/g, '\\$&')}['"]`);
+    return Number.isInteger(e.status) && e.status > 0 && e.signal == null && e.code !== 'ETIMEDOUT' && !e.error
+      && word.test(String(e.stderr) + String(e.stdout));
+  }
 }
 for (const c of sa.filter(c => !sb.includes(c))) {
   if (!codexPassthrough.includes(c)) fail(`documented subcommand ${c} removed (not passthrough)`);

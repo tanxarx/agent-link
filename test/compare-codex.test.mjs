@@ -89,7 +89,7 @@ test('compare-codex: an unchanged goal surface passes; a changed goal status dif
 // Subcommands removed by a release (Codex 0.175.0 dropped `apply` and `cloud`). The new release is a stub binary
 // that serves its saved surface and answers `<word> --help` with an unrecognized-subcommand error for the words in
 // `refuses`, and with the help (a prompt to the TUI) for any other word.
-async function removed(t, { beforeCmds, afterCmds, refuses, killed, binary = true }) {
+async function removed(t, { beforeCmds, afterCmds, refuses, killed, stdoutRefuses, slow, binary = true }) {
   await mkdir('.build/runtime', { recursive: true, mode: 0o700 });
   const dir = await mkdtemp(resolve('.build/runtime/cmp-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -104,14 +104,17 @@ const src = ${JSON.stringify(join(dir, '9.1.0'))}, refuses = ${JSON.stringify(re
 if (a[0] === 'app-server') { cpSync(src, a[a.indexOf('--out') + 1], { recursive: true }); process.exit(0); }
 if (a[0] === '--version') { console.log('codex-cli 9.1.0'); process.exit(0); }
 if (refuses.includes(a[0])) { console.error("error: unrecognized subcommand '" + a[0] + "'"); process.exit(2); }
-if (${JSON.stringify(killed ?? [])}.includes(a[0])) { console.error("error: unrecognized subcommand '" + a[0] + "'"); process.kill(process.pid, 'SIGTERM'); }
-process.stdout.write(readFileSync(join(src, 'help.txt'), 'utf8'));
+if (${JSON.stringify(stdoutRefuses ?? [])}.includes(a[0])) { console.log('error: unrecognized subcommand "' + a[0] + '"'); process.exit(2); }
+if (${JSON.stringify(slow ?? [])}.includes(a[0])) { process.on('SIGTERM', () => process.exit(2)); console.error("checking unrecognized subcommand '" + a[0] + "'");
+  setTimeout(() => { process.stdout.write(readFileSync(join(src, 'help.txt'), 'utf8')); process.exit(0); }, 5000); }
+else if (${JSON.stringify(killed ?? [])}.includes(a[0])) { console.error("error: unrecognized subcommand '" + a[0] + "'"); process.kill(process.pid, 'SIGTERM'); }
+else process.stdout.write(readFileSync(join(src, 'help.txt'), 'utf8'));
 `);
     await chmod(join(bin, 'codex'), 0o755);
   }
   try {
     const out = execFileSync(process.execPath, [resolve('scripts/compare-codex.mjs'), '9.0.0', '9.1.0'], { cwd: dir, encoding: 'utf8',
-      env: { ...process.env, AGENT_LINK_SURFACES: dir, CODEX_PACKAGES: packages } });
+      env: { ...process.env, AGENT_LINK_SURFACES: dir, CODEX_PACKAGES: packages, CODEX_PROBE_MS: '1000' } });
     return { code: 0, out };
   } catch (e) { return { code: e.status, out: String(e.stdout) }; }
 }
@@ -141,5 +144,15 @@ test('compare-codex: a removed subcommand with no new binary to ask differs', as
 
 test('compare-codex: a probe killed by a signal is not a refusal, whatever it printed', async t => {
   const r = await removed(t, { beforeCmds: all, afterCmds: ['resume', 'fork', 'exec', 'cloud'], refuses: [], killed: ['apply'] });
+  assert.equal(r.code, 1, r.out); assert.match(r.out, /FAIL documented subcommand apply removed but 9\.1\.0 does not refuse it/);
+});
+
+test('compare-codex: a refusal on stdout or with double quotes still counts', async t => {
+  const r = await removed(t, { beforeCmds: all, afterCmds: ['resume', 'fork', 'exec', 'cloud'], refuses: [], stdoutRefuses: ['apply'] });
+  assert.equal(r.code, 0, r.out); assert.match(r.out, /removed passthrough subcommand apply: refused by 9\.1\.0/);
+});
+
+test('compare-codex: a probe that times out is not a refusal, even if it then exits with an error', async t => {
+  const r = await removed(t, { beforeCmds: all, afterCmds: ['resume', 'fork', 'exec', 'cloud'], refuses: [], slow: ['apply'] });
   assert.equal(r.code, 1, r.out); assert.match(r.out, /FAIL documented subcommand apply removed but 9\.1\.0 does not refuse it/);
 });

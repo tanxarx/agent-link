@@ -12,3 +12,8 @@
 2026-12-09T08:44:53Z	ex1	0	0	bash -o pipefail -c out=\$\(node\ scripts/compare-codex.mjs\ 0.174.0\ 0.175.0\)\;\ echo\ \"\$out\"\;\ echo\ \"\$out\"\ \|\ grep\ -q\ \"removed\ passthrough\ subcommand\ apply:\ refused\ by\ 0.175.0\"\ \&\&\ echo\ \"\$out\"\ \|\ grep\ -q\ \"removed\ passthrough\ subcommand\ cloud:\ refused\ by\ 0.175.0\"\ \&\&\ echo\ \"\$out\"\ \|\ grep\ -q\ \"RESULT:\ relied-upon\ surface\ unchanged\"	df0ce16ead94	.
 2026-12-09T08:44:54Z	ex4	0	81	bash -o pipefail -c npm\ run\ build\ \&\&\ npm\ test	df0ce16ead94	.
 2026-12-09T08:46:14Z	ex3	0	69	node scripts/watch-e2e.mjs --candidate 0.175.0 --baseline 0.174.0	df0ce16ead94	.
+2026-12-09T08:49:16Z	ex2	0	3	node --test test/compare-codex.test.mjs	d764eeb64b42	.
+2026-12-09T08:49:31Z	ex2	0	2	node --test test/compare-codex.test.mjs	d764eeb64b42	.
+2026-12-09T08:49:33Z	ex1	0	1	bash -o pipefail -c out=\$\(node\ scripts/compare-codex.mjs\ 0.174.0\ 0.175.0\)\;\ echo\ \"\$out\"\;\ echo\ \"\$out\"\ \|\ grep\ -q\ \"removed\ passthrough\ subcommand\ apply:\ refused\ by\ 0.175.0\"\ \&\&\ echo\ \"\$out\"\ \|\ grep\ -q\ \"removed\ passthrough\ subcommand\ cloud:\ refused\ by\ 0.175.0\"\ \&\&\ echo\ \"\$out\"\ \|\ grep\ -q\ \"RESULT:\ relied-upon\ surface\ unchanged\"	d764eeb64b42	.
+2026-12-09T08:49:34Z	ex4	0	80	bash -o pipefail -c npm\ run\ build\ \&\&\ npm\ test	d764eeb64b42	.
+2026-12-09T08:50:55Z	ex3	0	66	node scripts/watch-e2e.mjs --candidate 0.175.0 --baseline 0.174.0	d764eeb64b42	.
