@@ -29,7 +29,7 @@ function appServer() {
   const server = createServer(); const wss = new WebSocketServer({ server });
   const calls = [], threads = new Map(), sockets = new Map(); let serial = 0;
   // Test knobs: delays for thread/read and turn/interrupt, and what a kickoff turn does instead of answering READY.
-  const knobs = { readDelay: 0, interruptDelay: 0, kickoff: undefined, readFail: false, interruptRefuse: false, terminalNoPid: false };
+  const knobs = { readDelay: 0, interruptDelay: 0, kickoff: undefined, readFail: false, interruptRefuse: false, terminalNoPid: false, terminalCommand: undefined };
   const emit = (thread, method, params, id) => sockets.get(thread)?.send(JSON.stringify({ method, params: { threadId: thread, ...params }, ...(id !== undefined ? { id } : {}) }));
   const complete = (thread, turn, status, text) => {
     if (text !== undefined) emit(thread, 'item/completed', { turnId: turn, item: { type: 'agentMessage', text, phase: 'final_answer' } });
@@ -72,7 +72,7 @@ function appServer() {
         });
       }
       if (m.method === 'turn/interrupt') { const t = threads.get(p.threadId); if (t?.active === p.turnId) setImmediate(() => complete(p.threadId, p.turnId, 'interrupted')); }
-      if (m.method === 'thread/backgroundTerminals/list') result = { data: (threads.get(p.threadId)?.terminals ?? []).map(({ child, ...row }) => knobs.terminalNoPid ? { ...row, osPid: null } : row) };
+      if (m.method === 'thread/backgroundTerminals/list') result = { data: (threads.get(p.threadId)?.terminals ?? []).map(({ child, ...row }) => ({ ...row, ...(knobs.terminalNoPid ? { osPid: null } : {}), ...(knobs.terminalCommand !== undefined ? { command: knobs.terminalCommand } : {}) })) };
       if (m.method === 'thread/backgroundTerminals/terminate') {
         const t = threads.get(p.threadId); const term = t?.terminals.find(x => x.processId === p.processId);
         term?.child.kill('SIGKILL'); t.terminals = t.terminals.filter(x => x !== term);
@@ -1033,4 +1033,15 @@ test('workers: status is a detached snapshot, and the view keeps its keys', asyn
   assert.equal(again.completions.length, kept);
   const [view] = await h.owner('workers', { name: 'snap' });
   assert.deepEqual(Object.keys(view), VIEW_KEYS);
+});
+
+// Review F1: a malformed terminal row from the app-server ends the terminal step with an error, never the kill.
+test('kill: a terminal row with a malformed command is a terminals error; the kill still finishes', async t => {
+  const h = await harness(t);
+  await holding(h, 'odd');
+  h.app.knobs.terminalCommand = ['sleep', '600'];
+  const k = await h.cli(['kill', 'odd', '--json']);
+  assert.ok(k.json.errors.some(e => e.step === 'terminals' && /replace is not a function/.test(e.error)), JSON.stringify(k.json.errors));
+  assert.equal(k.json.state, 'kill_unconfirmed'); assert.equal((await h.owner('workers', { name: 'odd', all: true }))[0].state, 'killed');
+  assert.deepEqual(Object.keys(k.json), KILL_KEYS);
 });

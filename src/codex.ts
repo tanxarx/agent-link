@@ -17,6 +17,8 @@ type Pending = { resolve: (r: any) => void; reject: (e: Error) => void; timer: N
 /** A native server request that waits for a human (approval, user input, elicitation): the same test for the owned
  * turn's notice and for the status view. */
 const needsHuman = (method: unknown) => /requestApproval|requestUserInput|elicitation/.test(String(method ?? ''));
+/** One line of at most `max` characters (a terminal's command in a stop report). */
+const one = (text: string, max: number) => { const flat = text.replace(/\s+/g, ' ').trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
 /** A turn's final answer text: an agentMessage item with no phase or the final_answer phase. */
 const finalAnswer = (item: any) => item?.type === 'agentMessage' && (!item.phase || item.phase === 'final_answer');
 /** What a thread is doing, as the status view saw it: a detached copy, safe to keep and to change. */
@@ -186,7 +188,8 @@ export class Codex implements Adapter {
       try {
         const { data = [] } = await call('thread/backgroundTerminals/list', { threadId: native }) ?? {};
         for (const term of data) {
-          const row: ThreadStop['terminals'][number] = { processId: term.processId, osPid: term.osPid ?? null, command: term.command ?? '', terminated: false };
+          // Formatted here, inside this step's error handling: a malformed row ends the terminal step, never the stop.
+          const row: ThreadStop['terminals'][number] = { processId: term.processId, osPid: term.osPid ?? null, command: one(term.command ?? '', 120), terminated: false };
           try { await call('thread/backgroundTerminals/terminate', { threadId: native, processId: term.processId }); row.terminated = true; }
           catch (error) { row.terminated = false; row.error = String(error); report.errors.push({ step: 'terminals', error: `${term.processId}: ${String(error)}` }); }
           report.terminals.push(row);

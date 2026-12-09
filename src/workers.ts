@@ -293,7 +293,7 @@ export class Workers {
     }
     const stopped = await this.codex.stop(thread);
     report.via = stopped.via; report.interrupted = stopped.interrupted;
-    for (const row of stopped.terminals) report.terminals.push({ ...row, command: one(row.command, 120) });
+    report.terminals.push(...stopped.terminals);
     report.errors.push(...stopped.errors);
   }
   view(w: Worker) {
