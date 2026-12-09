@@ -1,0 +1,48 @@
+# Brief: Worker ownership and clean-up
+**Build**: b-20261209-worker-ownership-and-cle-dda5
+**Format**: 1
+**Started**: 2026-12-09 · **Owner's words**: "this is the agent @agent-link-ca who will do the task" … "it will do the full code and build, give it the full task, and guide it till completion." (relayed by agent-link-61: implement build 3 of docs/plan-2026-12-09-hardening.md)
+**Intent revision**: 1
+**Source**: docs/plan-2026-12-09-hardening.md (Build 3)
+
+## Goal
+The worker lifecycle acts only on associations it has checked. The spawn CLI's fallback kills a tmux session only if
+it carries this worker's tag. `worker.bind` is validated by the daemon against the pane's recorded identity and a fresh
+process tree. A kill still terminates background terminals when `thread/read` fails.
+
+## Success examples
+<!-- append-only: never edit or delete an example's text. Add new ones at the end with "(added <date>: why)".
+     Superseding needs the owner's decision: append "(superseded by #N, <date>: <owner's reason>)" to the
+     old one and add #N with "(replaces #M, <date>)". -->
+1. Given the daemon is stopped after a worker joins and a same-named untagged session replaces the worker's, when the CLI falls back to its own clean-up, then it leaves that session alone and says so. Check: `ex1`.
+2. Given `worker.bind` naming an endpoint whose pid is outside the pane's process tree, when it is called, then it is refused and the worker stays unbound. Check: `ex2`.
+3. Given `thread/read` failing during a kill, when the kill runs, then the listed background terminals are still terminated and the report carries both outcomes. Check: `ex3`.
+4. Given a reserved worker with a recorded pane, when `worker.bind` is called with the pane root, a child, missing pane identity, while a kill is running, as an identical retry, or to retarget a starting worker, then the root and the child bind, a missing identity and a running kill refuse, the retry is acknowledged without changing `joined_ms`, and the retarget is refused; and the fallback with its own tagged session still stops it. Check: `ex4`.
+5. Given the change, when the full suite runs, then it passes, keeping the tests the plan names (main's lines 122, 339, 351, 363, 403, 471, 490, 503). Check: `tests`.
+
+## Constraints
+- Branch `hardening/3-worker-ownership` from `4de8224`; worktree `.build/lanes/hardening` with its own `dist/`. Never build in the main checkout; never touch the owner's live daemon or state; no `launchctl`.
+- Must keep working: the session and tag are recorded before tmux creates the session; request-id idempotency; the exact `READY <name>` acknowledgement; the daemon-loss fallback; clean-up of records from before tagging.
+- Use build 1's process observation for the pane identity.
+- No test-only production switches. Nothing under `.build/` is committed. No Co-Authored-By trailer.
+- Live checks (`check:ex1`, `check:ex6`, `scripts/live-*`) are not run without the owner's go-ahead.
+
+## Exclusions
+- The spawn handshake rewrite; replacing `worker.update` with explicit operations.
+
+## Open assumptions
+- Open decision (recommended option): a spawn with no recorded pane start (e.g. in flight across a daemon upgrade) is refused at bind and fails with `join_timeout`. The owner can choose the alternative (a one-off tmux lookup of the tagged session and pane).
+- Q1–Q9 sent to agent-link-61 with defaults (2026-12-09); see Working notes.
+
+## Decisions
+<!-- append-only: one line per change to Goal, Success examples, Constraints or Exclusions:
+     "D<n> (<date>, rev <N>): <owner | builder> — <what changed and why>" -->
+- none
+
+## Working notes
+- Defaults:
+  - `pane_start` column, written by the daemon on `worker.update` with a `pane_pid`.
+  - Bind checks are synchronous, in this order: state; kill wins; idempotent or retarget; endpoint; pid; pane `same`; endpoint in the fresh pane tree; exactly one qualifying endpoint. New refusals use the code `BIND_REFUSED`.
+  - The CLI loop is unchanged; its join_timeout message carries the last bind refusal.
+  - `stopLocally` checks the tag, stops the pane tree, re-checks the tag, then kills the session; an untagged or uninspectable session is left alone and reported.
+  - `native()` carries on to the terminals after `thread/read` fails.
