@@ -50,4 +50,8 @@ for that candidate and a complete surface it has saved; anything less retries.
   - F3: a failed save's cleanup cannot throw, so the run ends `retrying`.
   - F4: surface copies write file contents, never links.
   - F5: `scripts/watch-e2e.mjs --differs` now asserts `compare.log` is the only step log and the verdict is `different` (approved; a live script, edited and not run).
+- Verify BLOCK (F2 not fixed, F6 new) fixes:
+  - F6: the script's unreadable message keeps the filesystem cause and path.
+  - F2: option (a) per agent-link-61. `parseSurface` checks the rules' union names with the same `variants()` helper. The watcher imports the union names, never the comparison.
+  - Agreed limit: anything else only the rules decide (property shapes, method contents) is not re-checked by the watcher; it is an exclusion, recorded rather than coded.
 

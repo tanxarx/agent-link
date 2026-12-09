@@ -182,11 +182,14 @@ test('watcher: exit 0 without a verdict, or with a verdict but no usable surface
   await writeFile(join(partial, 'help.txt'), 'Commands:\n'); // six files missing
   const shapeless = join(f.dir, 'shapeless'); await mkdir(shapeless); // all seven files, none shaped as the comparator reads them
   for (const file of SURFACE_FILES) await writeFile(join(shapeless, file), file.endsWith('.json') ? '{}' : 'text\n');
+  const badUnion = join(f.dir, 'bad-union'); await usableSurface(badUnion); // readable, but ThreadItem is no union of typed variants
+  await writeFile(join(badUnion, 'codex_app_server_protocol.v2.schemas.json'), JSON.stringify({ definitions: { ThreadItem: { oneOf: [{}] } } }));
   for (const [name, options] of [
     ['no verdict', { code: 0, output: 'RESULT: relied-upon surface unchanged\nSURFACE /somewhere\n' }],
     ['no surface', { code: 0, verdict: {} }],
     ['incomplete surface', { code: 0, verdict: { surface: partial } }],
     ['surface the comparator cannot read', { code: 0, verdict: { surface: shapeless } }],
+    ['surface with a union the rules cannot read', { code: 0, verdict: { surface: badUnion } }],
   ]) {
     const { status, admitted } = await onlyCompare(f, await fakeComparator(f, options));
     assert.equal(status.state, 'retrying', name); assert.deepEqual(admitted, [], name);

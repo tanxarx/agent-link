@@ -114,6 +114,11 @@ test('surface files: parseSurface reads a usable surface or names why not, for t
     [{ 'help.txt': 'Usage: x\n' }, 'Codex 1.0.0: help.txt has no Commands: block'],
     [{ 'version.txt': '  \n' }, 'Codex 1.0.0: version.txt is empty'],
   ];
+  // Named unions must be unions of typed variants, as the rules read them; unnamed definitions are not checked.
+  const union = { 'codex_app_server_protocol.v2.schemas.json': '{"definitions":{"Choice":{"oneOf":[{}]}}}' };
+  assert.equal(parseSurface('1.0.0', { ...files(), ...union }, ['Choice']).problem, 'Choice in 1.0.0 is not a union of typed variants');
+  assert.ok('surface' in parseSurface('1.0.0', { ...files(), ...union }), 'not named: not checked');
+  assert.ok('surface' in parseSurface('1.0.0', files(), ['Choice']), 'named but absent: the rules name it as absent');
   for (const [change, why] of bad) {
     const r = parseSurface('1.0.0', { ...files(), ...change });
     assert.ok('problem' in r, JSON.stringify(change));

@@ -59,7 +59,7 @@ function schemas(v, dir) {
     try { files[f] = readFileSync(join(dir, f), 'utf8'); }
     catch (e) { incomplete(`Codex ${v}: ${f} is unreadable: ${String(e?.message ?? e).split('\n')[0]}`); }
   }
-  const parsed = parseSurface(v, files);
+  const parsed = parseSurface(v, files, Object.keys(PRODUCTION_RULES.unions));
   if (parsed.problem) incomplete(parsed.problem);
   return { ...parsed.surface, versionText: parsed.versionText };
 }

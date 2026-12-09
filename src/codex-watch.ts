@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { readAdmitted, admittedFile, codexAdmitted, compareVersions, type Admission } from './admitted.js';
 import { stateDir } from './paths.js';
-import { parseSurface, SURFACE_FILES } from './codex-compare.js';
+import { parseSurface, PRODUCTION_RULES, SURFACE_FILES } from './codex-compare.js';
 
 export type Candidate = { version: string; binary: string; daemon: boolean };
 export type Outcome = { ok: boolean; differs?: boolean; skipped?: boolean; detail: string; surface?: string };
@@ -119,7 +119,7 @@ export const defaultSteps: Step[] = [
 export function completeSurface(dir: string) {
   const files: Partial<Record<string, string>> = {};
   for (const f of SURFACE_FILES) { try { files[f] = readFileSync(join(dir, f), 'utf8'); } catch { /* unreadable */ } }
-  return 'surface' in parseSurface(basename(dir), files);
+  return 'surface' in parseSurface(basename(dir), files, Object.keys(PRODUCTION_RULES.unions));
 }
 /** Copy the surface files' contents (never links: a later change at the source must not change the copy). */
 function copySurface(from: string, to: string) {

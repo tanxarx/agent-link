@@ -79,8 +79,9 @@ export const PRODUCTION_RULES: Rules = {
 
 /** Read one release's surface from its files' texts (undefined: missing or unreadable). Either the surface, with the
  * version text as printed, or why these files are not a surface a comparison can read: the one definition of a usable
- * surface, for the comparator's collection and the watcher's saved snapshot alike. */
-export function parseSurface(version: string, files: Partial<Record<string, string>>): { surface: Surface; versionText: string } | { problem: string } {
+ * surface, for the comparator's collection and the watcher's saved snapshot alike. Each of `unions` that is present
+ * must be a union of typed variants, as the rules read it (`variants`). */
+export function parseSurface(version: string, files: Partial<Record<string, string>>, unions: string[] = []): { surface: Surface; versionText: string } | { problem: string } {
   class Unusable extends Error {}
   const text = (f: string) => { const t = files[f]; if (typeof t !== 'string') throw new Unusable(`Codex ${version}: ${f} is unreadable`); return t; };
   const json = (f: string) => { try { return JSON.parse(text(f)); } catch (e) { throw e instanceof Unusable ? e : new Unusable(`Codex ${version}: ${f} is unreadable: ${String((e as Error)?.message ?? e).split('\n')[0]}`); } };
@@ -96,7 +97,9 @@ export function parseSurface(version: string, files: Partial<Record<string, stri
     if (block === undefined) throw new Unusable(`Codex ${version}: help.txt has no Commands: block`);
     const versionText = text('version.txt').trim();
     if (!versionText) throw new Unusable(`Codex ${version}: version.txt is empty`);
-    return { versionText, surface: { version, v2: definitions('codex_app_server_protocol.v2.schemas.json'),
+    const v2 = definitions('codex_app_server_protocol.v2.schemas.json');
+    for (const k of unions) if (v2[k] && !variants(v2[k])) throw new Unusable(`${k} in ${version} is not a union of typed variants`);
+    return { versionText, surface: { version, v2,
       all: definitions('codex_app_server_protocol.schemas.json'), client: methods('ClientRequest.json'),
       notifications: methods('ServerNotification.json'), requests: methods('ServerRequest.json'),
       // wrapped descriptions are indented further
