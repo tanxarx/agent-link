@@ -36,7 +36,7 @@ const snapshot = f => ({ messages: f.rows('SELECT * FROM messages ORDER BY rowid
 
 test('store: the handle is unreachable at run time', t => {
   const f = setup(t);
-  assert.equal(f.store.db, undefined); assert.ok(!Object.keys(f.store).includes('db'));
+  assert.equal('db' in f.store, false); assert.ok(!Object.getOwnPropertyNames(f.store).includes('db'));
 });
 
 test('store: a nested frame is a savepoint — an inner throw caught by the outer body leaves none of the inner writes; the outer commits', t => {
