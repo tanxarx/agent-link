@@ -27,7 +27,7 @@ export type Worker = {
   created: number; updated: number; cwd: string; worktree: string | null; branch: string | null;
   scope_path: string | null; scope_sha256: string | null; orchestrator: string | null; hang_minutes: number;
   endpoint_id: string | null; thread_id: string | null; pid: number | null; pid_start: string | null;
-  tmux_session: string | null; tmux_socket: string | null; pane_id: string | null; pane_pid: number | null;
+  tmux_session: string | null; tmux_socket: string | null; pane_id: string | null; pane_pid: number | null; pane_start?: string | null;
   codex_bin: string | null; kickoff_turn: string | null; joined_ms: number | null; ready_ms: number | null;
   /** Absolute tmux binary the spawn used, so the daemon (launchd's PATH) can reach the same server. */
   tmux_bin: string | null;
@@ -38,7 +38,7 @@ export type Worker = {
 };
 export const LIVE_WORKER: WorkerState[] = ['spawning', 'starting', 'ready'];
 const WORKER_FIELDS = ['state', 'reason', 'worktree', 'branch', 'endpoint_id', 'thread_id', 'pid', 'pid_start', 'tmux_session', 'tmux_socket',
-  'pane_id', 'pane_pid', 'codex_bin', 'kickoff_turn', 'joined_ms', 'ready_ms', 'tmux_bin', 'tmux_tag'] as const;
+  'pane_id', 'pane_pid', 'pane_start', 'codex_bin', 'kickoff_turn', 'joined_ms', 'ready_ms', 'tmux_bin', 'tmux_tag'] as const;
 export const uid = (prefix: string) => `${prefix}_${randomUUID()}`;
 
 /** Only the daemon opens this database. Every acceptance and reply closure is atomic. */
@@ -86,6 +86,8 @@ export class Store {
     add('endpoints', 'left_at', 'INTEGER'); add('endpoints', 'activity', "TEXT NOT NULL DEFAULT 'unknown'"); add('endpoints', 'pid', 'INTEGER');
     add('messages', 'updated_seq', 'INTEGER NOT NULL DEFAULT 0'); add('messages', 'resent_from', 'TEXT');
     add('workers', 'tmux_bin', 'TEXT'); add('workers', 'spawner_pid', 'INTEGER'); add('workers', 'spawner_start', 'TEXT'); add('workers', 'tmux_tag', 'INTEGER');
+    // The pane process's start, read by the daemon when the pane is reported: worker.bind checks the pane is still it.
+    add('workers', 'pane_start', 'TEXT');
     this.db.exec(`CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS message_changes ON messages(updated_seq);
       CREATE TABLE IF NOT EXISTS owner_actions (id TEXT PRIMARY KEY, message_id TEXT NOT NULL, action TEXT NOT NULL,
