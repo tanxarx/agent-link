@@ -183,7 +183,8 @@ export class Workers {
     // sends it again) keeps the baseline, since by then the pid may belong to another process.
     if (changes.pane_pid !== undefined) {
       // One representation for the comparison and the record: a positive integer pid (a numeric string is that number), or null.
-      const pid = changes.pane_pid === null ? null : Number(changes.pane_pid);
+      const raw = changes.pane_pid;
+      const pid = raw === null ? null : typeof raw === 'number' ? raw : typeof raw === 'string' && /^[0-9]+$/.test(raw) ? Number(raw) : NaN;
       if (pid !== null && !(Number.isSafeInteger(pid) && pid > 0)) throw new APIError('INVALID_ARGUMENT', 'pane_pid must be a positive integer or null');
       changes.pane_pid = pid;
       if (pid !== w.pane_pid) changes.pane_start = pid ? readStart(pid, this.identity) ?? null : null;

@@ -60,4 +60,7 @@ process tree. A kill still terminates background terminals when `thread/read` fa
   - F2 (regression): the fallback finds the session from its recorded pane first, then by name.
   - F3: `pane_pid` is normalised to a positive integer or null, `INVALID_ARGUMENT` otherwise.
   - F4: the CLI reads the pane's start once after `new-session` and passes it as the recorded root to `stopTrees`.
+- Verify BLOCK (F5, F6 new), last repair:
+  - F5: the fallback's candidates are the pane's session and then the named session; it acts on the one carrying the exact tag.
+  - F6: `pane_pid` accepts only a number or a digit string (or null).
 

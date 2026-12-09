@@ -746,7 +746,9 @@ test('bind: the pane start is read once — a repeated report with the same pid 
   w = await h.owner('worker.update', { id: a.w.id, pane_pid: String(a.pid) });
   assert.equal(w.pane_start, sentinel, 'the same pid as a numeric string: still the same pid, the baseline stays');
   assert.equal(w.pane_pid, a.pid);
-  await assert.rejects(h.owner('worker.update', { id: a.w.id, pane_pid: 'abc' }), e => e.code === 'INVALID_ARGUMENT');
+  for (const bad of ['abc', true, [a.child], { pid: a.child }, 1.5, -3, '12a'])
+    await assert.rejects(h.owner('worker.update', { id: a.w.id, pane_pid: bad }), e => e.code === 'INVALID_ARGUMENT', JSON.stringify(bad));
+  assert.equal((await h.owner('workers', { name: 'bd-start' }))[0].pane_pid, a.pid, 'refused reports leave the pid');
   assert.equal((await h.owner('workers', { name: 'bd-start' }))[0].pane_start, sentinel, 'a refused report changes nothing');
   w = await h.owner('worker.update', { id: a.w.id, pane_pid: a.child });
   assert.notEqual(w.pane_start, sentinel); assert.ok(w.pane_start, 'a new pid: read again');
@@ -871,4 +873,21 @@ test('spawn robust: daemon gone and the worker\'s tagged session renamed; the CL
   assert.equal(r.code, 1, r.stdout);
   assert.equal(r.json.cleanup.pane.gone, true, JSON.stringify(r.json.cleanup));
   assert.ok(!sessions(h).includes('elsewhere'), 'the renamed session was stopped'); assert.equal(alive(w.pid), false, 'its TUI is gone');
+});
+
+// Verify F5: the worker's pane moved into another (untagged) session while its tagged session stays open: the fallback
+// still finds the tagged session by name, stops the pane's tree and ends that session; the other session is left.
+test('spawn robust: daemon gone and the worker\'s pane moved out of its tagged session; the CLI stops it and ends the tagged session', async t => {
+  const h = await harness(t);
+  const child = h.start(['spawn', 'codex', '--name', 'moved', '--cwd', h.work, '--timeout', '6s', '--env', 'FAKE_CODEX_MODE=silent', '--env', 'FAKE_CODEX_STAY=1', '--json']);
+  const done = finished(child);
+  const w = await until(async () => { const [x] = await h.owner('workers', { name: 'moved' }); return x?.state === 'starting' && x.pid && x; }, 'joined');
+  await h.daemon.close();
+  h.tmux('new-session', '-d', '-s', 'host', 'sleep', '600');                // untagged
+  h.tmux('split-window', '-d', '-t', '=al-moved:', 'sleep', '600');          // keeps the tagged session open
+  h.tmux('join-pane', '-d', '-s', w.pane_id, '-t', '=host:');                // the worker's pane moves to `host`
+  const r = await done;
+  assert.equal(r.code, 1, r.stdout);
+  assert.equal(alive(w.pid), false, 'the worker\'s TUI was stopped'); assert.ok(!sessions(h).includes('al-moved'), 'the tagged session was ended');
+  assert.ok(sessions(h).includes('host'), 'the untagged session was left');
 });

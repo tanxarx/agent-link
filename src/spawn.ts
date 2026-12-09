@@ -75,25 +75,31 @@ async function stopLocally(bin: string, pane: { id: string; pid: number; socket:
   const empty = { processes_stopped: [] as number[], processes_alive: [] as number[], processes_unknown: [] as number[] };
   const left = (unconfirmed: string) => ({ session, gone: false, note: 'not this worker\'s session; left alone', ...empty, unconfirmed: [unconfirmed] });
   // Every later step targets the session by its id, which a same-named replacement never shares on this server. The
-  // session is found from the pane this process created (it may have been renamed), else by its recorded name.
+  // candidates are the session holding the pane this process created (it may have been renamed) and the session by its
+  // recorded name (the pane may have been moved out of it); the one carrying this worker's exact tag is acted on.
   const sessionId = async (target: string) => { const r = await at('display-message', '-p', '-t', target, '#{session_id}'); return r.code === 0 ? r.stdout.trim() : ''; };
-  let id = await sessionId(pane.id);
-  if (!/^\$\d+$/.test(id)) id = await sessionId(`=${session}:`);
-  if (!/^\$\d+$/.test(id)) {
-    const now = await state(`=${session}`);
-    if (now === 'gone') return { session, gone: true, ...empty, unconfirmed: [] as string[] };
-    return left(`pane: tmux session ${session} could not be inspected for this worker's tag; left alone`);
-  }
-  const tag = async () => {
-    const r = await at('show-environment', '-t', id, 'AGENT_LINK_WORKER');
+  const tagOf = async (target: string) => {
+    const r = await at('show-environment', '-t', target, 'AGENT_LINK_WORKER');
     // '' : the session has no tag at all; undefined: nothing could be read.
     // Exactly tmux's line, without its newline: no other trimming, so a tag that only resembles this one never matches.
     return r.code === 0 ? r.stdout.replace(/\n$/, '') : /unknown variable/.test(r.stderr) ? '' : undefined;
   };
   const ours = `AGENT_LINK_WORKER=${worker}`;
-  const first = await tag();
-  if (first === undefined) return left(`pane: tmux session ${session} could not be inspected for this worker's tag; left alone`);
-  if (first !== ours) return left(`pane: a tmux session ${session} exists without this worker's AGENT_LINK_WORKER tag; left alone`);
+  const candidates = [...new Set([await sessionId(pane.id), await sessionId(`=${session}:`)])].filter(c => /^\$\d+$/.test(c));
+  if (!candidates.length) {
+    const now = await state(`=${session}`);
+    if (now === 'gone') return { session, gone: true, ...empty, unconfirmed: [] as string[] };
+    return left(`pane: tmux session ${session} could not be inspected for this worker's tag; left alone`);
+  }
+  let id: string | undefined; let unreadable = false;
+  for (const candidate of candidates) {
+    const found = await tagOf(candidate);
+    if (found === ours) { id = candidate; break; }
+    if (found === undefined) unreadable = true;
+  }
+  if (!id) return left(unreadable ? `pane: tmux session ${session} could not be inspected for this worker's tag; left alone`
+    : `pane: a tmux session ${session} exists without this worker's AGENT_LINK_WORKER tag; left alone`);
+  const tag = () => tagOf(id!);
   const current = await at('display-message', '-p', '-t', pane.id, '#{pane_pid}');
   // Judged against the start read when the pane was created: a pid reused since is never adopted as the baseline.
   const trees = current.code === 0 && Number(current.stdout.trim()) === pane.pid
