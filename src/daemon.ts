@@ -138,9 +138,12 @@ export async function startDaemon() {
           .catch(error => console.error(String(error))).finally(() => { lastDiscovery = Date.now(); discovery = undefined; });
       }
       if (stubs && !projection) projection = stubs.refresh().catch(error => console.error(String(error))).finally(() => { projection = undefined; });
-      // One expiry pass per step, and the notices it raised are drained in the same step.
-      store!.pruneEvents(); codex?.flush(); grok?.flush(); workers!.tick(); router!.expire(); router!.drainNotices(service);
-      void router!.tick({ expire: false }).catch(error => console.error(String(error)));
+      // One expiry pass per step. The drain comes after the delivery step has started, so the notices raised in this step
+      // (by expiry, and by the delivery step's synchronous failures, such as a recipient that left) go out in it.
+      store!.pruneEvents(); codex?.flush(); grok?.flush(); workers!.tick(); router!.expire();
+      const delivering = router!.tick({ expire: false });
+      router!.drainNotices(service);
+      void delivering.catch(error => console.error(String(error)));
     };
     ready = true;
     tick();

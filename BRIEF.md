@@ -52,4 +52,11 @@ and no SQL remains outside `src/store.ts`.
 - Daemon step: `expire()`, then `drainNotices()`, then `tick({ expire: false })`. A direct `tick()` expires.
 - Handle: ES private `#db`. Tests use Store reads, or a separate `DatabaseSync` on the same file.
 - A defect found by the forced-failure test, from before this build: the Router's `void job.finally(...)` became an unhandled rejection when a delivery job failed. Node treats that as fatal, so a failed write in the thrown-error path would crash the daemon. Now `.catch(() => {})` on that bookkeeping copy; the failure still reaches `tick()`'s caller.
+- Review BLOCK (5) fixes:
+  - F1: the daemon step is expire, start delivery (its synchronous part runs), then drain, so notices raised synchronously by delivery go out in the same step.
+  - F2: an `async` function is refused before it runs; a plain function returning a promise still has its synchronous writes rolled back.
+  - F3: an empty notice reason is still a notice (`!== undefined`).
+  - F4: the dropped ids are appended one by one, not spread as arguments.
+  - F5: `READS` is frozen.
+  - agent-link-61's rollback guard: a failing ROLLBACK is attached to the body's error as `rollbackError`, never put in its place.
 

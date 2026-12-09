@@ -916,7 +916,7 @@ test('kill: mail accepted for the worker while its kill runs is failed with a no
 });
 
 // Build 5: one expiry pass per daemon step, and the notices it raised are drained in that step.
-test('daemon step: expire, then drain notices, then deliver without a second expiry', async t => {
+test('daemon step: expire, then deliver without a second expiry, then drain the notices raised in the step', async t => {
   const h = await harness(t);
   const r = h.daemon.router, calls = [], originals = {};
   for (const name of ['expire', 'drainNotices', 'tick']) {
@@ -928,5 +928,22 @@ test('daemon step: expire, then drain notices, then deliver without a second exp
   Object.assign(r, originals);
   const steps = calls.join(' ');
   assert.ok(calls.length >= 6, steps);
-  assert.match(steps, /^(expire drainNotices tick\(expire:false\) ?)+$/, steps);
+  assert.match(steps, /^(expire tick\(expire:false\) drainNotices ?)+$/, steps);
+});
+
+// Review F4: a large first-pass backlog does not abort the kill.
+test('kill: a worker with 150,000 queued messages is killed, and the report lists them all', async t => {
+  const h = await harness(t);
+  const sender = h.daemon.store.join({ native: 'sender', harness: 'claude', name: 'sender', cwd: h.work, binding: 'b', seen: Date.now() });
+  const w = (await h.cli(['spawn', 'codex', '--name', 'many', '--cwd', h.work, '--json'])).json;
+  h.daemon.router.fence(w.endpoint_id); // nothing is delivered while the backlog is built
+  const target = h.daemon.store.endpoint(w.endpoint_id), now = Date.now();
+  h.daemon.store.transaction(() => {
+    for (let i = 0; i < 150_000; i++) h.daemon.store.insert({ id: `msg_bulk_${i}`, conversation_id: 'conv_bulk', in_reply_to: null, kind: 'notification',
+      from_id: sender.id, from_gen: sender.generation, to_id: target.id, to_gen: target.generation, body: 'x', hop: 0, created: now, expires_at: now + 600_000,
+      state: 'queued', reason: null, turn_id: null, request_state: null });
+  });
+  const report = await h.daemon.workers.kill({ name: 'many', state: 'killed' });
+  assert.equal(report.dropped.length, 150_000);
+  assert.equal((await h.owner('workers', { name: 'many', all: true }))[0].state, 'killed');
 });

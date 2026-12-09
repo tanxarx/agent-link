@@ -41,8 +41,9 @@ const WORKER_FIELDS = ['state', 'reason', 'worktree', 'branch', 'endpoint_id', '
   'pane_id', 'pane_pid', 'pane_start', 'codex_bin', 'kickoff_turn', 'joined_ms', 'ready_ms', 'tmux_bin', 'tmux_tag'] as const;
 export const uid = (prefix: string) => `${prefix}_${randomUUID()}`;
 
-/** The mailbox reads, by name: the Store runs exactly these, and tests check their query plans. */
-export const READS = {
+/** The mailbox reads, by name: the Store runs exactly these, and tests check their query plans. Frozen: no importer can
+ * substitute a statement for the Store to run on its private connection. */
+export const READS = Object.freeze({
   queued: "SELECT * FROM messages WHERE state='queued' ORDER BY created,rowid",
   inbox: `SELECT m.* FROM messages m WHERE m.state='queued' AND m.to_id=? AND m.to_gen=? AND m.expires_at>?
     AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.message_id=m.id AND a.outcome='pending') ORDER BY m.created,m.rowid LIMIT ?`,
@@ -61,7 +62,7 @@ export const READS = {
   traceAttempts: 'SELECT * FROM attempts WHERE message_id=?',
   traceNotices: 'SELECT * FROM notices WHERE message_id=?',
   traceActions: 'SELECT * FROM owner_actions WHERE message_id=? OR new_message_id=? ORDER BY created,rowid',
-} as const;
+} as const);
 
 /** Only the daemon opens this database. Every acceptance and reply closure is atomic. */
 export class Store {
@@ -161,6 +162,8 @@ export class Store {
    * released on success and rolled back on a throw (then the error is rethrown), so an inner failure never leaves partial
    * writes even if a caller catches it and carries on. A body that returns a promise is refused: it would run outside. */
   transaction<T>(work: () => T): T {
+    // An async function is refused before it runs: everything after its first await would run outside this transaction.
+    if ((work as any)?.constructor?.name === 'AsyncFunction') throw new TypeError('a transaction body must be synchronous; an async body would run outside the transaction');
     const depth = this.#depth, savepoint = `frame_${depth}`;
     this.#db.exec(depth === 0 ? 'BEGIN IMMEDIATE' : `SAVEPOINT ${savepoint}`);
     this.#depth = depth + 1;
@@ -170,7 +173,12 @@ export class Store {
       this.#db.exec(depth === 0 ? 'COMMIT' : `RELEASE ${savepoint}`);
       return value;
     } catch (error) {
-      this.#db.exec(depth === 0 ? 'ROLLBACK' : `ROLLBACK TO ${savepoint}; RELEASE ${savepoint}`);
+      // The body's error is the one reported. SQLite may already have ended the transaction (an I/O or disk-full error,
+      // a RAISE(ROLLBACK)); a rollback that then fails is attached to it, never put in its place.
+      try { this.#db.exec(depth === 0 ? 'ROLLBACK' : `ROLLBACK TO ${savepoint}; RELEASE ${savepoint}`); }
+      catch (rollback) {
+        if (error instanceof Error) (error as any).rollbackError = String((rollback as Error)?.message ?? rollback);
+      }
       throw error;
     } finally { this.#depth = depth; }
   }
@@ -316,7 +324,7 @@ export class Store {
       const current = this.message(id);
       this.patch(id, { ...result.message, ...(result.deadline !== undefined && current.request_state === 'open'
         ? { expires_at: Math.max(current.expires_at, result.deadline) } : {}) });
-      if (result.notice) this.notice(current, result.notice);
+      if (result.notice !== undefined) this.notice(current, result.notice);
       return true;
     });
   }
@@ -345,7 +353,7 @@ export class Store {
     return this.transaction(() => {
       if (effect.resend) this.insert(effect.resend);
       if (effect.change) this.patch(m.id, effect.change);
-      if (effect.notice) this.notice(m, effect.notice);
+      if (effect.notice !== undefined) this.notice(m, effect.notice);
       const audit = uid('owner_action');
       this.#db.prepare('INSERT INTO owner_actions VALUES (?,?,?,?,?,?,?)')
         .run(audit, m.id, action, Date.now(), effect.resend?.id ?? null, m.state, confirmDuplicate ? 1 : 0);

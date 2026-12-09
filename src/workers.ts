@@ -231,8 +231,8 @@ export class Workers {
     }
     try {
       // First pass, before native clean-up: the queued mail, whose ids the report lists.
-      if (w.endpoint_id) report.dropped.push(...this.store.closeMailbox(w.endpoint_id, { reason: 'worker killed by owner',
-        queuedNotice: `worker ${w.name} killed before delivery` }));
+      if (w.endpoint_id) for (const id of this.store.closeMailbox(w.endpoint_id, { reason: 'worker killed by owner',
+        queuedNotice: `worker ${w.name} killed before delivery` })) report.dropped.push(id);
       if (w.thread_id) await this.native(w.thread_id, report);
       if (report.errors.length) unconfirmed.push(...report.errors.map((e: any) => `${e.step}: ${e.error}`));
       const roots = [...new Set([...report.terminals.map((t: any) => t.osPid).filter(Boolean), ...(w.thread_id ? this.procs.threadProcesses(w.thread_id) : [])])];

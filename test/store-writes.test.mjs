@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { Store } from '../dist/store.js';
+import { Store, READS } from '../dist/store.js';
 import { Router } from '../dist/router.js';
 import { open, read } from './sqlite.mjs';
 
@@ -57,7 +57,8 @@ test('store: a nested frame is a savepoint — an inner throw caught by the oute
 test('store: a transaction body that returns a promise is refused, and its synchronous writes are rolled back', async t => {
   const f = setup(t);
   const m = f.send('notification');
-  assert.throws(() => f.store.transaction(async () => { f.store.patch(m.id, { reason: 'async' }); }), /must be synchronous/);
+  // A plain function that returns a promise: what it wrote before returning is rolled back.
+  assert.throws(() => f.store.transaction(() => { f.store.patch(m.id, { reason: 'async' }); return Promise.resolve(); }), /must be synchronous/);
   assert.equal(f.store.message(m.id).reason, null);
   // The store is usable afterwards (no frame left open).
   f.store.transaction(() => f.store.patch(m.id, { reason: 'after' }));
@@ -144,4 +145,52 @@ test('expiry: a direct tick expires, also while paused; tick({ expire: false }) 
   assert.equal(f.store.message(m.id).state, 'queued');
   await f.router.tick();
   assert.equal(f.store.message(m.id).state, 'failed');
+});
+
+test('store: an async body is refused before it runs, so nothing it does after an await is written', async t => {
+  const f = setup(t);
+  const m = f.send('notification');
+  assert.throws(() => f.store.transaction(async () => { f.store.patch(m.id, { reason: 'before await' }); await sleep(10); f.store.patch(m.id, { turn_id: 'after await' }); }), /must be synchronous/);
+  await sleep(50);
+  assert.equal(f.store.message(m.id).reason, null); assert.equal(f.store.message(m.id).turn_id, null, 'the body never ran');
+});
+
+test('store: the read statements cannot be replaced at run time', () => {
+  assert.ok(Object.isFrozen(READS));
+  assert.throws(() => { READS.queued = 'DELETE FROM messages'; }, TypeError);
+});
+
+test('store: a body whose transaction SQLite already ended still surfaces its own error; the rollback failure is attached', t => {
+  const f = setup(t);
+  const m = f.send('notification');
+  const d = open(f.file, { write: true });
+  d.exec("CREATE TRIGGER t_rollback BEFORE INSERT ON notices BEGIN SELECT RAISE(ROLLBACK, 'forced rollback'); END;"); d.close();
+  const error = (() => { try { f.store.failMessage(m.id, 'expired', 'expired before delivery'); } catch (e) { return e; } })();
+  assert.match(String(error?.message), /forced rollback/, 'the original error, not the rollback complaint');
+  assert.match(String(error.rollbackError), /no transaction is active/);
+  const d2 = open(f.file, { write: true }); d2.exec('DROP TRIGGER t_rollback'); d2.close();
+  assert.equal(f.store.message(m.id).state, 'queued', 'SQLite rolled the whole transaction back');
+  f.store.failMessage(m.id, 'expired', 'expired before delivery'); // and the Store is usable again
+  assert.equal(f.store.message(m.id).state, 'failed');
+});
+
+test('submission: a refusal with an empty reason still raises its notice', async t => {
+  const f = setup(t);
+  f.router.adapters.set('claude', { async deliver() { return { state: 'refused', reason: '' }; } });
+  const m = f.send();
+  await f.router.tick();
+  assert.equal(f.store.message(m.id).state, 'failed');
+  assert.deepEqual(f.store.noticesFor(m.id).map(n => n.reason), ['']);
+});
+
+test('daemon step order: a notice the delivery step raises synchronously (a recipient that left) is drained in the same step', async t => {
+  const f = setup(t);
+  const service = f.store.join({ native: 'svc', harness: 'service', name: 'agent-link', cwd: '/', binding: 'svc', seen: Date.now() });
+  const m = f.send('notification');
+  f.store.leave(f.b.id);
+  // The daemon's step: expire, start delivery (its synchronous part runs now), drain.
+  f.router.expire(); const delivering = f.router.tick({ expire: false }); f.router.drainNotices(service); await delivering;
+  assert.equal(f.store.message(m.id).state, 'failed');
+  assert.deepEqual(f.store.unsentNotices(), [], 'drained in this step');
+  assert.ok(f.store.messages().some(x => x.from_id === service.id && x.to_id === f.a.id && x.body.includes(m.id)), 'the sender was told');
 });
