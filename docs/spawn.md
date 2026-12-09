@@ -34,8 +34,11 @@ The steps, in order:
 3. **Launch**: `codex app-server daemon start` (only when the daemon uses the managed app-server),
    then a detached tmux session `al-<name>` (200×50, in the cwd, with the caller's `PATH` and any
    `--env`) running `<state>/workers/<id>/launch.sh`:
-   `exec codex --remote unix://<proxy> -C <cwd> -c check_for_update_on_startup=false [-m M]
+   `cd <cwd> && exec codex --remote unix://<proxy> -C <cwd> -c check_for_update_on_startup=false [-m M]
    [-c model_reasoning_effort="E"] -- "$(cat kickoff.md)"`.
+   - The script enters the cwd itself because tmux's `-c` is not enough: a tmux server whose own folder
+     was deleted starts every new pane in that folder, and Codex then exits at once with
+     `Error loading configuration: No such file or directory (os error 2)`.
    - `codex` is the first `codex` on `PATH`, the same binary the launcher's `command codex` runs.
      Inside Superset that is Superset's wrapper, with its hook flags. `--codex-bin` overrides it,
      and the output reports `codex_bin`.

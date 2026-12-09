@@ -6,7 +6,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import WebSocket from 'ws';
 const argv = process.argv.slice(2);
-if (process.env.FAKE_CODEX_LOG) writeFileSync(join(process.env.FAKE_CODEX_LOG, `argv-${process.pid}.json`), JSON.stringify({ argv, pid: process.pid, env: { PATH: process.env.PATH, FAKE_MARK: process.env.FAKE_MARK } }));
+if (process.env.FAKE_CODEX_LOG) writeFileSync(join(process.env.FAKE_CODEX_LOG, `argv-${process.pid}.json`), JSON.stringify({ argv, pid: process.pid, cwd: (() => { try { return process.cwd(); } catch { return null; } })(), env: { PATH: process.env.PATH, FAKE_MARK: process.env.FAKE_MARK } }));
 if (argv[0] === 'app-server') process.exit(0);
 const mode = process.env.FAKE_CODEX_MODE ?? 'ok';
 const value = flag => argv[argv.indexOf(flag) + 1];
