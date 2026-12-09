@@ -2,7 +2,7 @@
 **Build**: b-20261209-comparator-and-watcher-v-96ce
 **Format**: 1
 **Started**: 2026-12-09 · **Owner's words**: "this is the agent @agent-link-ca who will do the task" … "it will do the full code and build, give it the full task, and guide it till completion." (relayed by agent-link-61: implement build 2 of docs/plan-2026-12-09-hardening.md)
-**Intent revision**: 2
+**Intent revision**: 3
 **Source**: docs/plan-2026-12-09-hardening.md (Build 2)
 
 ## Goal
@@ -40,6 +40,7 @@ for that candidate and a complete surface it has saved; anything less retries.
 <!-- append-only: one line per change to Goal, Success examples, Constraints or Exclusions:
      "D<n> (<date>, rev <N>): <owner | builder> — <what changed and why>" -->
 - D1 (2026-12-09, rev 2): agent-link-61 (for the owner) — `test/codex-watch.test.mjs:129`'s fake comparator also writes a *different* verdict to its `--verdict` path (assertions unchanged), and a new case asserts the same output with no verdict retries: the comparator–watcher contract is what this build changes.
+- D2 (2026-12-09, rev 3): agent-link-61 (for the owner) — admission requires a complete saved surface in `watchOnce` itself (option (a)); the fixture's stub compare step in `test/codex-watch.test.mjs` returns a small complete surface (assertions at 33, 55, 72 unchanged), and a new case asserts passing steps without a surface end `retrying`.
 
 ## Working notes
 - Defaults sent: rules in `src/codex-compare.ts` (`compareSurfaces(before, after, probes, rules)`, `PRODUCTION_RULES`); collection + probes stay in the script; `--verdict <file>` (default `.build/schema-cmp/<old>-<new>.verdict.json`), written atomically last; watcher passes `<runDir>/compare-verdict.json`, checks file + baseline/candidate + exit-code agreement, copies the surface into `<runDir>/surface` at once and verifies it; `Options.timeouts`; test 129's fake comparator writes a verdict (asked, Q6).
