@@ -50,4 +50,7 @@ hand-written persistence (Grok's token table, the Codex endpoint pid write) beco
   - F3: `owner_actions(message_id)` and `owner_actions(new_message_id)` indexes for `trace`.
   - Review limitation: the plan tests now explain the exact SQL the Store runs (`READS`).
   - `ex4-review-before-fix`: the F1/F2 cases fail with only those fixes reverted.
+- Verify BLOCK (F2 not fixed; F4, F5 new, all expiry timing and order), last repair:
+  - The re-reading pass is replaced by an exact equivalent of the old walk: `Store.live()` returns the rows the walk can act on (queued or open request, through the `due` partial index), in arrival order with no deadline bound, and the loop keeps its per-row clock check.
+  - `ex4-old-walk-same`: the expiry cases pass unchanged on the old whole-history walk.
 

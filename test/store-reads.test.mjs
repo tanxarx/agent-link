@@ -71,8 +71,9 @@ test('reads: inbox batch and remaining match the old slice, with ties, generatio
 test('reads: expiry, counts, pair window, sentBetween, kill targets and notices match the old filters and use indexes', t => {
   const store = large(t);
   const all = store.messages();
-  assert.deepEqual(ids(store.dueForExpiry(NOW)), ids(all.filter(m => m.expires_at <= NOW && (m.state === 'queued' || m.request_state === 'open'))));
-  let p = plan(store, 'due', NOW);
+  // The rows the expiry walk can act on, in its order; the rest of the history (delivered, failed, ...) it always skipped.
+  assert.deepEqual(ids(store.live()), ids(all.filter(m => m.state === 'queued' || m.request_state === 'open')));
+  let p = plan(store, 'live');
   assert.match(p, /USING INDEX due/, p); assert.doesNotMatch(p, /SCAN messages(?! USING)/, p);
   assert.deepEqual(store.counts(), { queued: all.filter(m => m.state === 'queued').length, unknown: all.filter(m => m.state === 'unknown').length });
   // Pair window: strictly after `since`, either direction.
@@ -186,4 +187,29 @@ test('reads: tracing one message finds its owner actions through indexes, on eit
   const p = plan(store, 'traceActions', 'msg_inflight', 'msg_inflight');
   assert.match(p, /owner_action_message/, p); assert.match(p, /owner_action_resend/, p); assert.doesNotMatch(p, /SCAN owner_actions/, p);
   for (const read of ['traceAttempts', 'traceNotices', 'noticesFor']) assert.doesNotMatch(plan(store, read, 'x'), /SCAN (attempts|notices)/, read);
+});
+
+/** Requests (or queued rows) in arrival order with given deadlines, a clock that advances 1 ms per read, one expire pass;
+ * returns each row's request state and the notices in the order they were raised. */
+function pass(t, rows) {
+  const store = new Store(join(runtime(t), 'mail.sqlite')); t.after(() => store.close());
+  const router = new Router(store);
+  const a = store.join({ native: 'a', harness: 'claude', name: 'a', cwd: '/', binding: 'a', seen: Date.now(), activity: 'idle' });
+  const b = store.join({ native: 'b', harness: 'claude', name: 'b', cwd: '/', binding: 'b', seen: Date.now(), activity: 'idle' });
+  const real = Date.now; let clock = 1000; t.after(() => { Date.now = real; });
+  const made = rows.map((deadline, i) => { const m = msg({ from_id: a.id, to_id: b.id, created: 100 + i, expires_at: deadline, state: 'delivered', kind: 'request', request_state: 'open' }); store.insert(m); return m; });
+  Date.now = () => ++clock;
+  router.expire();
+  Date.now = real;
+  const order = store.unsentNotices().map(n => made.findIndex(m => m.id === n.message_id));
+  return { states: made.map(m => store.message(m.id).request_state), order };
+}
+
+test('expire: the walk keeps the whole-history order and clock: later rows fall due as it reaches them, earlier ones wait', t => {
+  // Review F2: the first row is not due; the second falls due by the time the walk reaches it.
+  assert.deepEqual(pass(t, [1100, 1002]), { states: ['open', 'unanswered'], order: [1] });
+  // Review F4: an older request that falls due only after the walk passed it waits for the next pass (no second notice).
+  assert.deepEqual(pass(t, [1003, 1001]), { states: ['open', 'unanswered'], order: [1] });
+  // Review F5: A and C due at the start, B falls due while A is handled: notices in arrival order A, B, C.
+  assert.deepEqual(pass(t, [1001, 1002, 1000]), { states: ['unanswered', 'unanswered', 'unanswered'], order: [0, 1, 2] });
 });

@@ -48,7 +48,7 @@ export const READS = {
     AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.message_id=m.id AND a.outcome='pending') ORDER BY m.created,m.rowid LIMIT ?`,
   inboxCount: `SELECT COUNT(*) AS n FROM messages m WHERE m.state='queued' AND m.to_id=? AND m.to_gen=? AND m.expires_at>?
     AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.message_id=m.id AND a.outcome='pending')`,
-  due: "SELECT * FROM messages WHERE (state='queued' OR request_state='open') AND expires_at<=? ORDER BY created,rowid",
+  live: "SELECT * FROM messages WHERE (state='queued' OR request_state='open') ORDER BY created,rowid",
   count: 'SELECT COUNT(*) AS n FROM messages WHERE state=?',
   pair: 'SELECT COUNT(*) AS n FROM messages WHERE from_id=? AND to_id=? AND created>?',
   sentSince: 'SELECT 1 FROM messages WHERE from_id=? AND to_id=? AND created>=? LIMIT 1',
@@ -219,8 +219,9 @@ export class Store {
     const total = Number(this.db.prepare(READS.inboxCount).get(endpoint, generation, now)!.n);
     return { rows, remaining: total - rows.length };
   }
-  /** Messages whose deadline has passed and that expiry may still act on: queued, or a request still open. */
-  dueForExpiry(now: number): Message[] { return this.db.prepare(READS.due).all(now) as Message[]; }
+  /** The live mailbox in arrival order: every message expiry can still act on (queued, or a request still open). The
+   * deadline is checked by the caller row by row, so a deadline that passes during its pass is seen as before. */
+  live(): Message[] { return this.db.prepare(READS.live).all() as Message[]; }
   counts(): { queued: number; unknown: number } {
     const n = (state: string) => Number(this.db.prepare(READS.count).get(state)!.n);
     return { queued: n('queued'), unknown: n('unknown') };
