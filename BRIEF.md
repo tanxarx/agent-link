@@ -2,7 +2,7 @@
 **Build**: b-20261209-admit-codex-0-175-0-ccd6
 **Format**: 1
 **Started**: 2026-12-09 · **Owner's words**: "new update came [screenshot: Not Joined — Codex 0.175.0 is outside the tested 0.162.x–0.164.x, 0.165.0, 0.166.0, 0.167.0, 0.167.1, 0.167.2, 0.173.x, 0.174.0 range], make it work for codex"
-**Intent revision**: 1
+**Intent revision**: 2
 
 ## Goal
 Codex 0.175.0 sessions can join agent-link. The watcher stopped 0.175.0 at `needs-owner` only because the comparison
@@ -19,11 +19,13 @@ word can never open an unjoined TUI), and still fails for anything else. The wat
 2. Given synthetic surfaces, when a subcommand is removed, then the comparison passes only if agent-link passes it through and the new binary refuses it as an unrecognized subcommand; it fails when the new binary accepts the word (it would reach the TUI as a prompt), when the removed subcommand is a TUI one (`resume`/`fork`), and when there is no new binary to ask. Check: `node --test test/compare-codex.test.mjs`.
 3. Given an isolated watcher state, when the real watcher runs with 0.175.0 forced as the candidate against 0.174.0, then compare, steady, lifecycle and resume-fork all pass and 0.175.0 is admitted with evidence and an "admitted" notification. Check: `node scripts/watch-e2e.mjs --candidate 0.175.0 --baseline 0.174.0`.
 4. Given the change, when the full suite runs, then it passes. Check: `npm run build && npm test`.
+5. Given the owner's watcher state holding 0.175.0 at `needs-owner`, when `node dist/codex-watch.js --reset 0.175.0` and one watcher run go, then every step passes, 0.175.0 is in `~/.local/state/agent-link/codex-admitted.json`, and the owner's daemon reports it in `hello.tested.codex`. Check: `ex5`. (added 2026-12-09: implied by the goal — the owner's own 0.175.0 sessions join; authorized by the owner's "keep going")
 
 ## Constraints
 - The comparison's other rules (protocol surface, relied-upon definitions, methods, new-subcommand classification, hidden subcommands) stay unchanged.
 - The watcher's steps and admission rules (`src/codex-watch.ts`) stay as they are.
 - Do not touch the owner's running agent-link daemon or its state (`~/.local/state/agent-link`) without the owner's word; checks use isolated state.
+- Authorized: `node dist/codex-watch.js --reset 0.175.0` and a watcher run on the owner's state ("keep going", 2026-12-09, answering "Should I run the reset on your watcher state now, and fix F4/F5 with another review?")
 
 ## Exclusions
 - Grok version approval.
@@ -36,7 +38,7 @@ word can never open an unjoined TUI), and still fails for anything else. The wat
 ## Decisions
 <!-- append-only: one line per change to Goal, Success examples, Constraints or Exclusions:
      "D<n> (<date>, rev <N>): <owner | builder> — <what changed and why>" -->
-- none
+- D1 (2026-12-09, rev 2): owner — "keep going": authorized resetting 0.175.0 and running the watcher on the owner's state; builder added example 5 (admission on the owner's state), implied by the goal. Fresh repair budget for F4, F5.
 
 ## Working notes
 - Pre-existing, never stage: `docs/suggestions/claude-subagent-codex.md` (untracked). For review, hide it via `.git/info/exclude` (own line), restore after Finish.
@@ -44,7 +46,7 @@ word can never open an unjoined TUI), and still fails for anything else. The wat
 - After Finish, making the owner's live session join needs `node dist/codex-watch.js --reset 0.175.0` then a watcher run on the owner's state: outside this directory, so ask the owner.
 - Plan: ex1-before-fix → compare rule + stub-binary tests → ex1/ex2 → docs (codex-watch.md, install.ts comment) → ex3 live → ex4 → review.
 
-## Finish
+## Earlier finish: incomplete (2026-12-09)
 **Outcome**: incomplete
 **Candidate**: d764eeb64b42
 **Intent**: f37c3f57c899 (revision 1)
