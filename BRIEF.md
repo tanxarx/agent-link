@@ -45,3 +45,57 @@ report and the `workers` view keep their shapes exactly.
 - Review F1: a terminal's command is formatted inside the stop's terminal step, so a malformed row is a terminals error, as before. The test passes on the pre-move code too (`ex3-old-same`).
 - Verify F2: the stop result is copied one row at a time; the pre-existing `unconfirmed.push(...errors)` spread in the kill is replaced the same way. A stop reporting 200,000 terminals and errors completes.
 
+
+## Finish
+**Outcome**: ready
+**Candidate**: f6366a40568b
+**Intent**: 2af637f8cbb3 (revision 1)
+**Run**: `cd .build/lanes/hardening && npm run build && node --test --test-name-pattern='mid-kill|native refusal|no OS pid|detached snapshot' test/spawn.test.mjs`
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | `src/workers.ts` has no app-server methods, `tracks`, `tunnel` or backend path | pass | `ex1` |
+| 2 | A kill whose TUI connection drops midway finishes through the backend | pass | `ex2` (also passes on the pre-move code: `ex3-old-same`) |
+| 3 | Native refusal vs transport failure; terminal with no OS pid | pass | `ex3` (also passes on the pre-move code), plus a malformed row and a 200,000-row stop |
+| 4 | Detached status snapshot; kill report and view keep their keys | pass | `ex4` |
+| 5 | Full suite incl. codex-proxy and the spawn kill and event tests | pass | `tests` (181/181) |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| baseline | pass | 0 | 2026-12-09T14:33:35Z | 274 | 1 | STALE 1196ff0d18af | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ npm\ test\ 2\>\&1\ \\|\ grep\ -E\ \'\^not\ ok\\|\^#\ \(tests\\|pass\\|fail\)\'` |
+| ex3-old-same | pass | 0 | 2026-12-09T14:51:28Z | 7 | 2 | STALE d16e4ae09fbb | `bash -o pipefail -c node\ --test\ --test-name-pattern=\'mid-kill\\|native\ refusal\ on\ the\ TUI\\|no\ OS\ pid\\|malformed\ command\'\ test/spawn.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \'\^\(not\ \)\?ok\\|#\ \(pass\\|fail\)\'` |
+| ex1 | pass | 0 | 2026-12-09T14:57:50Z | 0 | 3 | current | `bash -o pipefail -c \!\ grep\ -nE\ \"\'\(thread\\|turn\\|item\\|serverRequest\)/\\|\\binitialize\\b\\|\\.tracks\\b\\|\\btunnel\\b\\|\\.backend\\b\\|\\bRPC\\b\\|NativeError\\|readonly\ backend\"\ src/workers.ts\ \&\&\ echo\ \"src/workers.ts:\ no\ app-server\ methods\,\ tracks\,\ tunnel\ or\ backend\ path\"\ \&\&\ \!\ grep\ -n\ \"workers\ =\ new\ Workers\(.\*backend\"\ src/daemon.ts` |
+| ex2 | pass | 0 | 2026-12-09T14:57:50Z | 4 | 3 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ --test-name-pattern=\'mid-kill\'\ test/spawn.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|error:\\|#\ \(pass\\|fail\)\"` |
+| ex3 | pass | 0 | 2026-12-09T14:57:54Z | 8 | 3 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ --test-name-pattern=\'native\ refusal\ on\ the\ TUI\\|no\ OS\ pid\\|thread/read\ failing\\|malformed\ command\\|200\,000\ terminals\'\ test/spawn.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|error:\\|#\ \(pass\\|fail\)\"` |
+| ex4 | pass | 0 | 2026-12-09T14:58:02Z | 5 | 3 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ node\ --test\ --test-name-pattern=\'detached\ snapshot\\|mid-kill\'\ test/spawn.test.mjs\ 2\>\&1\ \\|\ grep\ -E\ \"\^\(not\ \)\?ok\\|error:\\|#\ \(pass\\|fail\)\"` |
+| tests | pass | 0 | 2026-12-09T14:58:07Z | 295 | 3 | current | `bash -o pipefail -c npm\ run\ build\ \>/dev/null\ \&\&\ npm\ test\ 2\>\&1\ \\|\ grep\ -E\ \'\^not\ ok\\|\^#\ \(tests\\|pass\\|fail\)\'` |
+
+Source: .build/builds/b-20261209-codex-status-and-stop-in-43e9/checks.log — 7 check name(s) ran, 0 listed but not run, 2 stale. Current candidate: f6366a40568b.
+Latest output per check: /Users/tanujsharma/Projects/agent-link/.git/worktrees/hardening/build-lane/builds/b-20261209-codex-status-and-stop-in-43e9/output/<name>.log (outside the working tree, never committed).
+
+(Baseline at this branch's start: 175/175.)
+
+### Tests
+- `test/spawn.test.mjs` (new cases):
+  - a TUI drop mid-kill finishes through the backend;
+  - a native refusal is not retried; a terminal with no OS pid is still terminated;
+  - a malformed terminal row; a 200,000-row stop;
+  - a detached snapshot; the kill report and view key lists.
+- The fake app-server got the `interruptRefuse`, `terminalNoPid` and `terminalCommand` knobs.
+- The existing codex-proxy tests are unchanged, including their reach into `tunnels`, `goals` and `steering`.
+
+### Intent changes since the brief
+none
+
+### Limitations
+- The large-list test stubs `Codex.stop()`; it exercises the `Workers.kill()` path where the finding was.
+- Live checks not run.
+
+### Review
+**Open blockers**: none
+**Non-blocking limitations**: none
+- `Review: BLOCK — 1` (F1: command formatting outside the terminal step's error handling): fixed in 63cd89f.
+- `Review verify: BLOCK — 1` (F2: argument spread of the stop result): fixed in 36b6b44, together with the kill's pre-existing `unconfirmed` spread.
+- `Review verify: PASS (2 of 2 finding(s) fixed)`
