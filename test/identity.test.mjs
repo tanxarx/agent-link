@@ -9,7 +9,7 @@ import { createServer } from 'node:net';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, lstatSync, existsSync, chmodSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { observe, observeAll, readStart, systemProbe, validStart, legacyMatch } from '../dist/identity.js';
+import { observe, observeAll, readStart, systemProbe, validStart } from '../dist/identity.js';
 import { acquireLock } from '../dist/lock.js';
 import { stopTrees, snapshot } from '../dist/procs.js';
 
@@ -86,20 +86,14 @@ test('identity: only a real moment in the C layout is a start; anything else is 
   assert.equal(readStart(10, probe({ 10: 'Wed Dec 99 88:77:66 2026' })), undefined);
 });
 
-test('identity: starts are compared as moments; a legacy record matches only real lstart text for that moment', () => {
+test('identity: starts are compared as moments; a start on record that is not a valid C-layout start has no baseline', () => {
   assert.equal(observe({ pid: 10, start: 'Wed Dec  9 05:05:42 2026' }, probe({ 10: 'Wed Dec 09 05:05:42 2026' })), 'same', 'padding is not another process');
   assert.equal(observe({ pid: 10, start: 'Wed Dec 09 05:05:42 2026' }, probe({ 10: 'Wed Dec  9 05:05:43 2026' })), 'different');
-  const legacy = (read, value) => ({ ...probe({ 10: read }), legacyStart: () => value });
-  assert.equal(observe({ pid: 10, start: 'garbage' }, legacy(A, 'garbage')), 'unknown', 'equal text alone is not a start');
-  assert.equal(observe({ pid: 10, start: 'Mi.  9 Dez. 05:05:42 2026' }, legacy(A, 'Mi.  9 Dez. 05:05:42 2026')), 'same');
-  assert.equal(observe({ pid: 10, start: 'Mi.  9 Dez. 05:05:42 2026' }, legacy(B, 'Mi.  9 Dez. 05:05:42 2026')), 'unknown', 'the C read is another moment');
-  assert.equal(observe({ pid: 10, start: 'Mi.  9 Dez. 05:05:42 2026' }, legacy(A, undefined)), 'unknown', 'legacy read failed');
-  // The moment's numbers must all be there: year, h m s in order, day of month (A is Wed Dec 9 05:05:42 2026).
-  for (const text of ['x05:05:42 2026', 'Mi.  8 Dez. 05:05:42 2026', 'Mi.  9 Dez. 05:42:05 2026', 'Mi.  9 Dez. 05:05:42 2025', 'garbage'])
-    assert.equal(legacyMatch(A, text, text), false, text);
-  for (const text of ['Mi.  9 Dez. 05:05:42 2026', '2026년 12월  9일 수요일 05시 05분 42초', '水 12/ 9 05:05:42 2026', 'mer.  9 déc. 05:05:42 2026'])
-    assert.equal(legacyMatch(A, text, text), true, text);
-  assert.equal(legacyMatch(A, 'Mi.  9 Dez. 05:05:42 2026', 'Mi.  9 Dez. 05:05:43 2026'), false, 'ps must print exactly the record');
+  // A previous release's record under a non-C locale, or garbage: a live pid is unknown, a gone pid absent.
+  for (const start of ['Mi.  9 Dez. 05:05:42 2026', '2026년 12월  9일 수요일 05시 05분 42초', 'garbage', '']) {
+    assert.equal(observe({ pid: 10, start }, probe({ 10: A })), 'unknown', `live: ${start}`);
+    assert.equal(observe({ pid: 10, start }, probe({}, { 10: 'absent' })), 'absent', `gone: ${start}`);
+  }
 });
 
 test('identity: a ps that fails after printing a row gives no start (no partial output is evidence)', async t => {
@@ -110,25 +104,6 @@ test('identity: a ps that fails after printing a row gives no start (no partial 
   process.env.PATH = `${bin}:${prior}`;
   assert.equal(readStart(process.pid), undefined);
   assert.equal(observe({ pid: process.pid, start: real }), 'unknown', 'not different');
-});
-
-test('identity: a start on record in another locale layout (previous release) still matches as before; a mismatch is unknown', async t => {
-  const prior = process.env.LC_ALL;
-  t.after(() => { if (prior === undefined) delete process.env.LC_ALL; else process.env.LC_ALL = prior; });
-  const installed = execFileSync('locale', ['-a'], { encoding: 'utf8' }).split('\n');
-  for (const locale of ['de_DE.UTF-8', 'en_GB.UTF-8', 'fr_FR.UTF-8', 'ko_KR.UTF-8', 'ja_JP.UTF-8', 'zh_CN.UTF-8'].filter(l => installed.includes(l))) {
-    process.env.LC_ALL = locale;
-    const legacy = execFileSync('ps', ['-o', 'lstart=', '-p', String(process.pid)], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }).trim();
-    assert.equal(validStart(legacy), false, `${locale} prints another layout: ${legacy}`);
-    assert.equal(observe({ pid: process.pid, start: legacy }), 'same', `${locale}: ${legacy}`);
-    assert.equal(observe({ pid: process.pid, start: legacy.replace(/2026/, '1999') }), 'unknown', `${locale}: cannot tell reuse from layout`);
-  }
-  process.env.LC_ALL = 'de_DE.UTF-8';
-  // stopTrees takes a legacy record too.
-  const child = spawn('sleep', ['30'], { stdio: 'ignore' });
-  const childLegacy = execFileSync('ps', ['-o', 'lstart=', '-p', String(child.pid)], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }).trim();
-  assert.deepEqual(await stopTrees([child.pid], systemProbe, { recorded: [{ pid: child.pid, start: childLegacy }] }), { stopped: [child.pid], alive: [], unknown: [] });
-  assert.equal(alive(child.pid), false);
 });
 
 test('procs: the thread-process scan is best effort when ps cannot run, and never throws (kill and the reaper go on)', () => {
@@ -163,24 +138,28 @@ test('lock: only absent or different recovers; same and unknown leave the lock a
   s = await recorded(t, { pid: old, start: B });
   await assert.rejects(acquireLock(s.dir, probe(self)), /could not confirm whether the recorded daemon \(pid 4242\).*left alone, try again/);
   s.untouched();
-  // A legacy-layout start whose read fails now: retryable too, not the manual path.
+  // No usable start on record (missing, garbage, or a previous release's non-C layout) and a live pid: decided from the
+  // record alone, never "try again"; names the pid and the file; the recorded pid is read once.
+  for (const start of [undefined, 'garbage', 'Mi.  9 Dez. 06:00:00 2026']) {
+    s = await recorded(t, start === undefined ? { pid: old } : { pid: old, start });
+    let reads = 0; const counting = probe({ ...self, [old]: B });
+    await assert.rejects(acquireLock(s.dir, { ...counting, starts: pids => { if (pids.includes(old)) reads++; return counting.starts(pids); } }), e => {
+      assert.match(e.message, /has no usable start time/); assert.match(e.message, /pid 4242/); assert.ok(e.message.includes(join(s.dir, 'daemon.json')));
+      assert.doesNotMatch(e.message, /try again/); return true;
+    }, String(start));
+    assert.equal(reads, 1, 'no reread');
+    s.untouched();
+  }
+  // A valid start whose read fails now: "try again", also decided without a reread.
+  s = await recorded(t, { pid: old, start: B });
+  let reads = 0; const failing = probe(self);
+  await assert.rejects(acquireLock(s.dir, { ...failing, starts: pids => { if (pids.includes(old)) reads++; return failing.starts(pids); } }), /try again/);
+  assert.equal(reads, 1, 'no reread');
+  s.untouched();
+  // A previous release's non-C record whose daemon is gone: recovered like any absent one.
   s = await recorded(t, { pid: old, start: 'Mi.  9 Dez. 06:00:00 2026' });
-  await assert.rejects(acquireLock(s.dir, { ...probe(self), legacyStart: () => undefined }), /could not confirm whether the recorded daemon \(pid 4242\).*try again/);
-  s.untouched();
-  // A malformed start, with both reads working: retrying cannot repair it; the owner is told to check.
-  s = await recorded(t, { pid: old, start: 'garbage' });
-  await assert.rejects(acquireLock(s.dir, { ...probe({ ...self, [old]: B }), legacyStart: () => 'Wed  9 Dec 06:00:00 2026' }), e => {
-    assert.match(e.message, /\("garbage"\) that cannot be compared/); assert.match(e.message, /pid 4242/); assert.ok(e.message.includes(join(s.dir, 'daemon.json')));
-    assert.doesNotMatch(e.message, /try again/); return true;
-  });
-  s.untouched();
-  // unknown without a baseline (a record from a daemon that started while ps failed): says so, names pid and file.
-  s = await recorded(t, { pid: old });
-  await assert.rejects(acquireLock(s.dir, probe({ ...self, [old]: B })), e => {
-    assert.match(e.message, /has no start time to compare/); assert.match(e.message, /pid 4242/); assert.ok(e.message.includes(join(s.dir, 'daemon.json')));
-    assert.doesNotMatch(e.message, /try again/); return true;
-  });
-  s.untouched();
+  await (await acquireLock(s.dir, probe(self, { [old]: 'absent' }))).release();
+  assert.equal(existsSync(s.sock), false);
   // absent (also with no baseline) and different: the recorded sockets are removed and a new record is written with a start.
   for (const [record, seen] of [[{ pid: old, start: B }, probe(self, { [old]: 'absent' })], [{ pid: old }, probe(self, { [old]: 'absent' })], [{ pid: old, start: B }, probe({ ...self, [old]: A })]]) {
     s = await recorded(t, record);

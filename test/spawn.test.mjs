@@ -568,6 +568,27 @@ test('lease: a reused spawner pid reaps; an old row with no start is not reaped 
   assert.match((await until(async () => { const x = await stateOf(h, 'lease-old'); return x.state === 'failed' && x; }, 'reaped once gone', 10_000)).reason, /^spawn_abandoned/);
 });
 
+test('lease and kill: a start on record in a non-C layout (previous release) has no baseline — unknown while live, absent once gone', async t => {
+  const h = await harness(t);
+  const german = 'Mi.  9 Dez. 06:00:00 2026';
+  // Lease: a live spawner is left alone, a gone one is reaped.
+  const spawner = leaseHolder(t);
+  const r = await reserveLease(h, 'lease-de', spawner.pid);
+  h.daemon.store.db.prepare('UPDATE workers SET spawner_start=? WHERE id=?').run(german, r.id);
+  await sleep(4500);
+  assert.equal((await stateOf(h, 'lease-de')).state, 'spawning', 'live pid, no usable baseline: not reaped');
+  spawner.kill('SIGKILL');
+  assert.match((await until(async () => { const x = await stateOf(h, 'lease-de'); return x.state === 'failed' && x; }, 'reaped once gone', 10_000)).reason, /^spawn_abandoned/);
+  // Kill: the TUI is not stopped by its recorded identity and is reported unconfirmed; the pane stop still ends it.
+  const w = (await h.cli(['spawn', 'codex', '--name', 'tui-de', '--cwd', h.work, '--json'])).json;
+  h.daemon.store.db.prepare('UPDATE workers SET pid_start=? WHERE name=?').run(german, 'tui-de');
+  const k = await h.cli(['kill', 'tui-de', '--json']);
+  assert.equal(k.code, 1, k.stdout + k.stderr); assert.equal(k.json.state, 'kill_unconfirmed');
+  assert.deepEqual(k.json.tui.unknown, [w.pid]); assert.deepEqual(k.json.tui.stopped, []);
+  assert.ok(k.json.unconfirmed.some(u => /TUI processes not confirmed stopped \(identity unreadable\)/.test(u)), JSON.stringify(k.json.unconfirmed));
+  await until(() => !alive(w.pid), 'the pane stop ended the TUI', 10_000);
+});
+
 test('lease: a reservation whose spawner start cannot be read is refused and reserves nothing', async t => {
   const h = await harness(t);
   const spawner = leaseHolder(t);

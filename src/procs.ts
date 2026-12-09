@@ -86,7 +86,7 @@ export async function stopTrees(roots: number[], probe: Probe = systemProbe, opt
   for (const root of live) {
     if (recorded.has(root)) {
       const start = table.starts.get(root);
-      const seen = start === undefined ? (probe.presence(root) === 'absent' ? 'absent' : 'unknown') : judge(root, start, recorded.get(root), probe);
+      const seen = start === undefined ? (probe.presence(root) === 'absent' ? 'absent' : 'unknown') : judge(start, recorded.get(root));
       if (seen === 'unknown') { unknown.add(root); continue; }
       if (seen !== 'same') { stopped.add(root); continue; } // the recorded process is gone; its pid's new tree is not ours
     }
