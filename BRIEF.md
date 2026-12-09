@@ -33,11 +33,12 @@ The owner can run the live checks (`npm run check:ex5`, `npm run check:ex6`, and
 - none
 
 ## Working notes
+- 2026-12-10 resume (owner: "check the comment on the PR 12"): Codex connector P2 on scripts/tui-steady.mjs:25 — tui-steady --joins checks the standalone CLI's release, but its TUI runs --remote against the owner's app-server and the proxy admits the backend-reported thread.cliVersion; a split install (standalone unadmitted, backend admitted) is wrongly refused. Fix: tui-steady checks the backend's release from its initialize userAgent. With no backend there is no release to name, so that case reports the missing app-server (review F2's ordering no longer applies: its version was the wrong one). Example 3's text is unchanged.
 - Pre-existing work, never stage: `docs/suggestions/claude-subagent-codex.md` (owner's).
 - Working in the main checkout on branch `build/check-scripts-admit` (the only Superset workspace whose folder matches; live-codex needs that). `src/` untouched, so the deployed `dist/` stays as built from main 4cf4c8c; no `npm run build` needed.
 - Plan: `scripts/live-admit.mjs` (isolatedAdmissions / admitInto / requireAdmitted, built on `dist/admitted.js`); use it in live-codex, live-peers, live-steer, live-spawn, tui-steady (--joins only for the fail-fast); `test/live-admit.test.mjs` for 3–5 with a temp live state and a fake codex bin; live runs for 1, 2 and fail-fast runs for 3.
 
-## Finish
+## Earlier finish: ready with limitations (2026-12-09)
 **Outcome**: ready with limitations
 **Candidate**: 588f0cc10a64
 **Intent**: 3d8ed94a6ca2 (revision 1)
