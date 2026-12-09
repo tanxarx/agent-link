@@ -277,8 +277,9 @@ independent progress: a step starts work as today and does not wait for every pr
 
 **Success examples.**
 - Two daemons start in one process on two state directories without touching `process.env`.
-- A Grok tool call with a valid token reaches the right endpoint through the production dispatch; a stale
-  generation is refused.
+- A Grok tool call with a valid token reaches the right endpoint through the production dispatch. A token whose
+  session has left is refused, and after a session rejoins at a new generation a request still open for the old
+  generation cannot be answered.
 
 **Checks.** `test/mcp.test.mjs`, `test/owner-api.test.mjs` (99 for subscriptions),
 `test/daemon-queue.test.mjs:22`, `test/daemon-inbox.test.mjs`, `test/daemon-steer.test.mjs`,

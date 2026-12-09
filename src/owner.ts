@@ -5,16 +5,21 @@ import { Router, BODY_MAX } from './router.js';
 import { APIError, integer } from './errors.js';
 import { readAdmitted, admittedFile, testedCodex } from './admitted.js';
 import { stateDir } from './paths.js';
+import { OWNER_METHODS } from './dispatch.js';
+/** The advertised owner methods (derived from src/dispatch.ts's handler table), still importable from here. */
+export { OWNER_METHODS };
 
 const version: string = createRequire(import.meta.url)('../package.json').version;
-export const OWNER_METHODS = ['hello', 'endpoints', 'candidates', 'messages', 'subscribe', 'resolve', 'list', 'trace', 'status', 'pause', 'resume',
-  'workers', 'escalations', 'worker.reserve', 'worker.bind', 'worker.update', 'worker.kill'];
-/** Codex: the newest admitted release, including ones the watcher admitted since the daemon started. */
-export const tested = () => ({ codex: testedCodex(readAdmitted(admittedFile(stateDir()))), grok: '1.0.52' });
+/** Codex: the newest admitted release in the admission file, including ones the watcher admitted since start-up. The
+ * daemon passes the file it resolved at start-up; without one, the environment's state directory, as before. */
+export const tested = (admitted: string = admittedFile(stateDir())) => ({ codex: testedCodex(readAdmitted(admitted)), grok: '1.0.52' });
 export const publicEndpoint = (e: Endpoint) => ({ ...e, joined: Boolean(e.joined) });
-export function ownerRead(store: Store, router: Router, request: any): unknown {
+/** The daemon passes the admission file it resolved at start-up. Without one (a caller outside the daemon), the
+ * environment's state directory is used, as before. */
+export function ownerRead(store: Store, router: Router, request: any, options: { admitted?: string } = {}): unknown {
   switch (request.method) {
-    case 'hello': return { api: 1, version, seq: store.seq(), methods: OWNER_METHODS, limits: { ...router.limits, body_max: BODY_MAX }, tested: tested(),
+    case 'hello': return { api: 1, version, seq: store.seq(), methods: OWNER_METHODS, limits: { ...router.limits, body_max: BODY_MAX },
+      tested: tested(options.admitted),
       events: { retained: 10_000, batch: 256, buffer_max: 128 * 1024 }, pid: { codex: 'best-effort macOS kernel socket-pair lookup via lsof; null if unavailable or ambiguous' } };
     case 'endpoints':
       if (request.include_left !== undefined && typeof request.include_left !== 'boolean') throw new APIError('INVALID_ARGUMENT', 'include_left must be boolean');

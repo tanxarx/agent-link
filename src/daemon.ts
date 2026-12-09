@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { lstat, readFile, open } from 'node:fs/promises';
-import { join, dirname } from 'node:path';
+import { join, dirname, resolve } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { Store, type Endpoint } from './store.js';
+import { Store } from './store.js';
 import { Router } from './router.js';
 import { listen, privateDirectory, removeOwnedSocket } from './ipc.js';
 import { stateDir, toolSocket } from './paths.js';
@@ -13,8 +13,9 @@ import { Peers } from './peers.js';
 import { Stubs } from './stubs.js';
 import { acquireLock } from './lock.js';
 import { Grok, type GrokOptions } from './grok.js';
-import { ownerRead, Subscriptions } from './owner.js';
+import { Subscriptions } from './owner.js';
 import { APIError } from './errors.js';
+import { serve, type Deps } from './dispatch.js';
 import { Workers, type WorkerOptions } from './workers.js';
 
 export type Configuration = {
@@ -25,80 +26,55 @@ export type Configuration = {
   scopes?: string;
   workers?: Omit<WorkerOptions, 'scopes'>;
 };
-async function configuration(): Promise<Configuration> {
-  try { return JSON.parse(await readFile(join(stateDir(), 'config.json'), 'utf8')); }
+/** How a daemon is set up; each value is resolved once at start-up, with today's defaults. */
+export type DaemonSettings = {
+  /** The state directory (the mailbox, the lock, config.json). Default: AGENT_LINK_STATE or ~/.local/state/agent-link. */
+  state?: string;
+  /** The owner/tool socket. Default: <state>/tools.sock when `state` is given, else AGENT_LINK_SOCKET or that. */
+  socket?: string;
+  /** Router limits (pair budget and window, hop limit, message ttl), over today's values. */
+  limits?: Partial<Router['limits']>;
+  /** Milliseconds between steps (default 300); false runs no interval, only `step()`. */
+  tickMs?: number | false;
+  /** The admission file `hello` reports from. Default: <state>/codex-admitted.json. */
+  admitted?: string;
+};
+export const DEFAULT_LIMITS: Router['limits'] = { pair: 20, window: 600_000, hop: 6, ttl: 600_000 };
+async function configuration(dir: string): Promise<Configuration> {
+  try { return JSON.parse(await readFile(join(dir, 'config.json'), 'utf8')); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}; throw error; }
 }
-export async function startDaemon() {
-  const dir = stateDir(); await privateDirectory(dir);
-  const config = await configuration();
+export async function startDaemon(settings: DaemonSettings = {}) {
+  // Resolved once; nothing below reads the environment for these again.
+  const dir = resolve(settings.state ?? stateDir());
+  const socket = settings.socket ?? (settings.state !== undefined ? join(dir, 'tools.sock') : toolSocket());
+  const limits = { ...DEFAULT_LIMITS, ...settings.limits };
+  const tickMs = settings.tickMs ?? 300;
+  const admitted = settings.admitted ?? admittedFile(dir);
+  await privateDirectory(dir);
+  const config = await configuration(dir);
   const lock = await acquireLock(dir);
   let store: Store | undefined; let router: Router | undefined;
   let peers: Peers | undefined; let stubs: Stubs | undefined; let codex: Codex | undefined; let grok: Grok | undefined;
   let workers: Workers | undefined;
   const managedBackend = join(homedir(), '.codex', 'app-server-control', 'app-server-control.sock');
   const backend = config.codex === false ? undefined : config.codex?.backend ?? managedBackend;
-  let ready = false; let stopping = false; let subscriptions: Subscriptions | undefined;
-  const server = await listen(toolSocket(), async request => {
-    if (!store || !router || !ready) throw new APIError('STARTING', 'daemon is starting');
-    switch (request.method) {
-      case 'hello': case 'endpoints': case 'candidates': case 'messages': return ownerRead(store, router, request);
-      case 'resolve': return router.ownerResolve(request);
-      case 'workers': return workers!.list(request);
-      case 'escalations': return workers!.escalations();
-      case 'worker.reserve': return workers!.reserve(request);
-      case 'worker.bind': return workers!.bind(request);
-      case 'worker.update': return workers!.update(request);
-      case 'worker.kill': return workers!.kill(request);
-      case 'list': return store.endpoints().filter(e => e.joined);
-      case 'pause': store.pause(true); return { paused: true };
-      case 'resume': store.pause(false); return { paused: false };
-      case 'trace': return request.id ? store.trace(request.id) : store.messages();
-      case 'status': return { paused: store.paused(), endpoints: store.endpoints().filter(e => e.joined).length,
-        ...store.counts(),
-        proxy: codex ? join(dir, 'codex.sock') : null,
-        codex_backend: backend ?? null, managed_backend: backend === managedBackend,
-        readiness: { codex: !!codex, peers: !!peers, grok: !!grok } };
-      case 'tool': {
-        const meta = request.meta;
-        let e: Endpoint | undefined, key: string;
-        if (request.grokToken !== undefined) {
-          const identity = grok?.authenticate(request.grokToken);
-          if (!identity || typeof request.invocation !== 'string') throw new Error('Grok session is not joined at an authenticated native binding');
-          e = router.caller(identity.id, identity.generation);
-          key = `grok:${e.native}:${request.invocation}`;
-        } else {
-          const native = meta?.['x-codex-turn-metadata']?.thread_id;
-          if (typeof native !== 'string' || typeof meta?.callId !== 'string' ||
-              (meta.threadId && meta.threadId !== native)) throw new Error('missing or inconsistent harness-set Codex thread/call metadata');
-          e = store.endpoints().find(e => e.harness === 'codex' && e.native === native && e.joined);
-          if (!e) throw new Error('Codex thread is not joined; start a visible TUI through the agent-link launcher. Embedded, exec, helper and direct-upstream threads cannot use agent-link');
-          key = `${native}:${meta.callId}`;
-        }
-        const args = request.args ?? {};
-        switch (request.tool) {
-          case 'list_agents': return store.endpoints().filter(p => p.joined && (!args.filter || p.name.includes(args.filter)));
-          case 'send': return router.send(e.id, key, args);
-          case 'reply': return router.reply(e.id, key, args.message_id, args.body);
-          case 'message_status': return router.status(e.id, args.message_id);
-          case 'inbox': return router.inbox(e.id, key, args.limit);
-          default: throw new Error('unknown tool');
-        }
-      }
-      default: throw new APIError('UNKNOWN_METHOD', 'unknown owner-control method');
-    }
-  }, (request, conn) => {
+  let stopping = false; let subscriptions: Subscriptions | undefined;
+  /** Set once start-up is complete: until then every request is refused with STARTING. */
+  let deps: Deps | undefined;
+  const server = await listen(socket, request => serve(deps, request), (request, conn) => {
     if (request.method !== 'subscribe') return false;
-    if (!ready || !subscriptions) throw new APIError('STARTING', 'daemon is starting');
+    if (!deps || !subscriptions) throw new APIError('STARTING', 'daemon is starting');
     subscriptions.subscribe(request, conn); return true;
   }).catch(async error => { await lock.release(); throw error; });
-  await lock.socket(toolSocket());
-  const inode = (await lstat(toolSocket())).ino;
+  await lock.socket(socket);
+  const inode = (await lstat(socket)).ino;
   let interval: NodeJS.Timeout | undefined; let discovery: Promise<void> | undefined; let projection: Promise<void> | undefined;
+  let step: () => void = () => {};
   try {
     // Bind first: another daemon must not open/recover this database during a submission.
     const db = await open(join(dir, 'mail.sqlite'), 'a', 0o600); await db.close();
-    store = new Store(join(dir, 'mail.sqlite')); router = new Router(store);
+    store = new Store(join(dir, 'mail.sqlite')); router = new Router(store, limits);
     subscriptions = new Subscriptions(store);
     // The gateway consumes status acknowledgements without ever starting an answer turn.
     router.adapters.set('service', { async deliver() { return { state: 'delivered' as const }; } });
@@ -125,12 +101,14 @@ export async function startDaemon() {
       await codex.start(); await lock.socket(join(dir, 'codex.sock')); router.adapters.set('codex', codex);
     }
     if (config.grok !== false) {
-      grok = new Grok(store, router, { ...config.grok, mcpScript: fileURLToPath(new URL('./mcp.js', import.meta.url)), toolSocket: toolSocket() });
+      grok = new Grok(store, router, { ...config.grok, mcpScript: fileURLToPath(new URL('./mcp.js', import.meta.url)), toolSocket: socket });
       router.adapters.set('grok', grok);
     }
     workers = new Workers(store, router, codex, service, { ...config.workers, scopes: config.scopes });
     let lastDiscovery = 0;
-    const tick = () => {
+    /** One scheduler step, the interval's body: discovery and projection started (never awaited), the adapters' flushes,
+     * the workers tick, then one expiry pass, drain, delivery (started, not awaited), drain. A no-op once closing. */
+    step = () => {
       if (stopping) return;
       if (!discovery && Date.now() - lastDiscovery > 2000) {
         // Registry/leader loading can be slow. Never hold unrelated queues and expiry behind it.
@@ -147,12 +125,12 @@ export async function startDaemon() {
       void delivering.catch(error => console.error(String(error)));
       router!.drainNotices(service);
     };
-    ready = true;
-    tick();
-    interval = setInterval(() => { try { tick(); } catch (error) { console.error(String(error)); } }, 300);
+    deps = { store, router, workers, codex, peers, grok, dir, admitted, backend, managedBackend };
+    step();
+    if (tickMs !== false) interval = setInterval(() => { try { step(); } catch (error) { console.error(String(error)); } }, tickMs);
   } catch (error) {
     stopping = true; await codex?.close(); await grok?.close(); await discovery; await projection; await router?.settle(); await stubs?.close(); subscriptions?.close(); server.close(); store?.close();
-    await removeOwnedSocket(toolSocket(), inode); await lock.release(); throw error;
+    await removeOwnedSocket(socket, inode); await lock.release(); throw error;
   }
   async function close() {
     if (stopping) return; stopping = true;
@@ -160,13 +138,13 @@ export async function startDaemon() {
     await codex?.close(); await grok?.close(); await discovery; await projection; await router?.settle(); await stubs?.close();
     subscriptions?.close();
     await new Promise<void>(resolve => server.close(() => resolve()));
-    store?.close(); await removeOwnedSocket(toolSocket(), inode); await lock.release();
+    store?.close(); await removeOwnedSocket(socket, inode); await lock.release();
   }
-  return { store, router, workers, close };
+  return { store, router, workers, close, step: () => step(), settings: { state: dir, socket, limits, tickMs, admitted } };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   startDaemon().then(daemon => {
-    console.log(`agent-linkd listening on ${toolSocket()}`);
+    console.log(`agent-linkd listening on ${daemon.settings.socket}`);
     for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { void daemon.close(); });
   }).catch(error => { console.error(String(error)); process.exitCode = 1; });
 }
