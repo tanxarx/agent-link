@@ -67,7 +67,9 @@ peers registry's local-time comparison (`src/peers.ts:16-21`) and Grok's registr
 - With `ps` made to fail, a second daemon start exits with a retryable error; the first daemon's lock file and
   sockets are still there.
 - With `ps` made to fail, a spawning worker is not reaped; once the spawn CLI is verifiably gone it is.
-- A pid whose identity changes between TERM and KILL is not sent KILL and is reported as not confirmed.
+- A pid whose identity changes between TERM and KILL is not sent KILL. It is reported as stopped when the pid
+  verifiably belongs to another process now (the captured process is gone), and as not confirmed when its
+  identity cannot be read.
 
 **Checks.** Unit cases for same / different / absent / unknown at both consumers, failed self-start capture and
 an old row with a missing start. Keep `test/cli.test.mjs` (clean restart) and the two abandon tests in
