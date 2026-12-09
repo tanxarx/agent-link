@@ -51,4 +51,8 @@ so a test can start several daemons in one process and drive them without changi
 - `daemon.step()` is the interval body.
 - `ownerRead` keeps an environment fallback (`admittedFile(stateDir())`), but only for callers that pass no admission path. test/codex-proxy.test.mjs calls it with three arguments and steers it with `AGENT_LINK_STATE`, and it stays unchanged. The daemon always passes the path it resolved at start-up. The `request-paths` check: no `stateDir()`/`toolSocket()` in dispatch, router, workers, adapters or store; in daemon.ts only at start-up; in owner.ts only in that fallback.
 - No pre-change run for this build: the old `startDaemon` ignores settings and would open the owner's live state directory. Deliberately not run.
+- Review BLOCK (2) fixes:
+  - F1: `OWNER_METHODS` is still exported from dist/owner.js (re-exported from dispatch).
+  - F2: `tested()` with no path reads `<AGENT_LINK_STATE>/codex-admitted.json` as before.
+  - Tested in a child process with its own environment.
 

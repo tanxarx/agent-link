@@ -12,6 +12,7 @@ import { call } from '../dist/ipc.js';
 import { Store } from '../dist/store.js';
 import { Router } from '../dist/router.js';
 import { Grok } from '../dist/grok.js';
+import { execFileSync } from 'node:child_process';
 
 const state = t => {
   mkdirSync('.build/runtime', { recursive: true, mode: 0o700 });
@@ -109,4 +110,16 @@ test('owner methods: the advertised list is the handler table, in today\'s order
   assert.deepEqual((await call(d.settings.socket, { method: 'hello' })).methods, OWNER_METHODS);
   await assert.rejects(call(d.settings.socket, { method: 'nope' }), e => e.code === 'UNKNOWN_METHOD');
   await assert.rejects(call(d.settings.socket, { method: 'toString' }), e => e.code === 'UNKNOWN_METHOD', 'not a prototype method');
+});
+
+test('owner module: OWNER_METHODS is still exported, and tested() without a path reads the state directory as before', t => {
+  const dir = state(t);
+  writeFileSync(join(dir, 'codex-admitted.json'), JSON.stringify({ versions: [{ version: '0.999.1', admitted_at: new Date().toISOString(), evidence: 'test' }] }));
+  // In a child with its own environment: this process's environment is never set.
+  const script = `import { OWNER_METHODS, tested } from ${JSON.stringify(new URL('../dist/owner.js', import.meta.url).href)};
+    import { OWNER_METHODS as fromDispatch } from ${JSON.stringify(new URL('../dist/dispatch.js', import.meta.url).href)};
+    console.log(JSON.stringify({ same: OWNER_METHODS === fromDispatch, codex: tested().codex, explicit: tested(process.argv[1]).codex }));`;
+  const out = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script, join(dir, 'codex-admitted.json')],
+    { encoding: 'utf8', env: { ...process.env, AGENT_LINK_STATE: dir } }));
+  assert.deepEqual(out, { same: true, codex: '0.999.1', explicit: '0.999.1' });
 });
