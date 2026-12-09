@@ -53,4 +53,5 @@ hand-written persistence (Grok's token table, the Codex endpoint pid write) beco
 - Verify BLOCK (F2 not fixed; F4, F5 new, all expiry timing and order), last repair:
   - The re-reading pass is replaced by an exact equivalent of the old walk: `Store.live()` returns the rows the walk can act on (queued or open request, through the `due` partial index), in arrival order with no deadline bound, and the loop keeps its per-row clock check.
   - `ex4-old-walk-same`: the expiry cases pass unchanged on the old whole-history walk.
+- One full-suite run failed intermittently in build 3's test "kill: with thread/read failing": a late `turn/started` could restore the turn the test had cleared. The test now waits until the turn is tracked before clearing it (a test-only race; no production change). Seen as `not ok 141` in one `tests` run; it passed in three runs after the fix.
 
