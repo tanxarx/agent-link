@@ -9,3 +9,6 @@ This project uses the build lane (`/build <goal>`), not the spec kit: no spec ph
 - Stay inside this directory. A hook asks the owner before writes outside it, force-push, publish/deploy, sudo, or touching other repos.
 - Never report a check or review as passed when it did not run.
 <!-- build-lane:end -->
+
+## Local-only lane files
+`.build/` and `.claude/` are git-ignored (public repo). Build evidence (archived briefs, `checks.log`, reviews) stays on disk only: never `git add` or `git add -f` anything under `.build/`, and archive a finished brief with `mv BRIEF.md .build/builds/<id>/BRIEF.md && git rm --cached BRIEF.md` instead of `git mv`. The lane hook lives in `.claude/settings.local.json`.
