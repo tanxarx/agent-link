@@ -44,7 +44,7 @@ class Leader {
   version?: string;
   refusal?: { code: string; reason: string };
   /** The leader process last refused for an untested version, and when: discovery does not restart a stdio client for it every pass. */
-  untested?: { pid: number; at: number };
+  untested?: { pid: number; at: number; refusal: { code: string; reason: string } };
   loaded = new Map<string, Loaded>();
   constructor(readonly socket: string) {}
 }
@@ -172,10 +172,11 @@ export class Grok implements Adapter {
         if (!facts || !isGrok(facts.command)) { leader.refusal = { code: 'LEADER_UNAVAILABLE', reason: 'configured leader PID is not a live Grok process' }; continue; }
         unavailable.push({ leader, pid });
         // Same refused leader process within the back-off: keep its refusal, start no new handshake.
+        // The refusal is kept with it: a transient lookup failure in between overwrites leader.refusal, not the back-off.
         const untested = leader.untested;
-        if (!leader.rpc && untested?.pid === pid && Date.now() - untested.at < this.versionRetryMs && leader.refusal?.code === 'UNTESTED_VERSION') continue;
+        if (!leader.rpc && untested?.pid === pid && Date.now() - untested.at < this.versionRetryMs) { leader.refusal = untested.refusal; continue; }
         const rpc = await this.connect(leader);
-        if (!rpc) { if (leader.refusal?.code === 'UNTESTED_VERSION') leader.untested = { pid, at: Date.now() }; continue; }
+        if (!rpc) { if (leader.refusal?.code === 'UNTESTED_VERSION') leader.untested = { pid, at: Date.now(), refusal: leader.refusal }; continue; }
         leader.untested = undefined;
         const result = await rpc.call('_x.ai/sessions/list', {}, 5000);
         const sessions = result?.result?.sessions;

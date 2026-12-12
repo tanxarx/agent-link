@@ -254,6 +254,15 @@ test('untested version: the same refused leader is not handshaken every pass; a 
   assert.equal(f.diagnostics.filter(d => /9\.9\.9 not validated/.test(d)).length, 1);
   assert.deepEqual(joined(f.store), []);
 
+  // Review F1: a pass where the leader's process lookup fails (its lock names a dead pid) does not reset the back-off
+  // once the same leader process is seen again.
+  const lock = future.sock.replace(/\.sock$/, '') + '.lock';
+  writeFileSync(lock, '999999'); await g.refresh();
+  assert.ok(f.store.candidates().some(c => c.code === 'LEADER_UNAVAILABLE'), 'the lookup failure is reported');
+  writeFileSync(lock, String(future.child.pid)); await g.refresh(); await g.refresh();
+  assert.equal(handshakes(future), 1, 'still one handshake after a transient lookup failure');
+  assert.ok(f.store.candidates().some(c => c.native === w.session && c.code === 'UNTESTED_VERSION'), 'the version refusal is reported again');
+
   // A zero back-off handshakes every pass (the old behaviour), so the window above is what saved the handshakes.
   const eager = new Grok(f.store, f.router, { mcpScript: '/fixture/mcp.mjs', toolSocket: join(f.dir, 'tools.sock'), binary: fixture,
     leaderSockets: [future.sock], registry: join(f.dir, 'active_sessions.json'), diagnostic: () => {}, versionRetryMs: 0 });
