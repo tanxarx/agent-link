@@ -237,3 +237,35 @@ test('delivery: a pending attempt holds the automatic answer back whatever the r
   await until('answer forwarded', () => { g.flush(); return answers().length === 1; });
   assert.equal(answers()[0].body, 'ANSWER-P');
 });
+
+test('untested version: the same refused leader is not handshaken every pass; a new leader process or the back-off retries', async t => {
+  const f = setup(t);
+  let future = await f.leader('future', { FAKE_GROK_VERSION: '9.9.9' });
+  const w = await f.window(future);
+  const handshakes = l => l.events.filter(e => e.event === 'initialize').length;
+  const g = f.grok([future.sock]);
+  t.after(() => g.close());
+  const whole = f.store.endpoints.bind(f.store);
+  f.store.endpoints = () => { throw new Error('whole endpoint table read on a hot path'); };
+  for (let i = 0; i < 3; i++) await g.refresh();
+  f.store.endpoints = whole;
+  assert.equal(handshakes(future), 1, 'one handshake for three passes against the same refused leader');
+  assert.ok(f.store.candidates().some(c => c.native === w.session && c.code === 'UNTESTED_VERSION'), 'the refusal is still reported');
+  assert.equal(f.diagnostics.filter(d => /9\.9\.9 not validated/.test(d)).length, 1);
+  assert.deepEqual(joined(f.store), []);
+
+  // A zero back-off handshakes every pass (the old behaviour), so the window above is what saved the handshakes.
+  const eager = new Grok(f.store, f.router, { mcpScript: '/fixture/mcp.mjs', toolSocket: join(f.dir, 'tools.sock'), binary: fixture,
+    leaderSockets: [future.sock], registry: join(f.dir, 'active_sessions.json'), diagnostic: () => {}, versionRetryMs: 0 });
+  t.after(() => eager.close());
+  await eager.refresh(); await eager.refresh();
+  assert.equal(handshakes(future), 3);
+
+  // A different leader process on the same socket (an upgrade restarts it) is tried at once.
+  future.child.kill('SIGKILL');
+  await until('old leader gone', () => future.child.exitCode !== null || future.child.signalCode !== null);
+  rmSync(future.sock, { force: true });
+  future = await f.leader('future', { FAKE_GROK_VERSION: '9.9.9' });
+  await g.refresh();
+  assert.equal(handshakes(future), 1, 'the new leader process got a handshake without waiting out the back-off');
+});

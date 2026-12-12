@@ -82,6 +82,7 @@ function leader() {
       for (let i; (i = buf.indexOf('\n')) >= 0;) {
         const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
         if (m.method === undefined) { report({ event: 'client-response', message: m }); continue; }
+        if (m.method === 'initialize') report({ event: 'initialize' });
         if (m.method === 'initialize') write(c, { id: m.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, _meta: { agentVersion: version } } });
         else if (m.method === '_x.ai/sessions/list') write(c, { id: m.id, result: { result: { sessions: [...sessions.values()].map(roster) } } });
         else if (m.method === 'session/load') {

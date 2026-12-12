@@ -226,3 +226,44 @@ test('expire: the walk keeps the whole-history order and clock: later rows fall 
   // Review F5: A and C due at the start, B falls due while A is handled: notices in arrival order A, B, C.
   assert.deepEqual(pass(t, [1001, 1002, 1000]), { states: ['unanswered', 'unanswered', 'unanswered'], order: [0, 1, 2] });
 });
+
+/** A store whose endpoints are mostly history: 3,000 left Claude sessions interleaved with joined ones of every harness. */
+function endpointHistory(t) {
+  const store = opened(t, join(runtime(t), 'mail.sqlite'));
+  const harnesses = ['claude', 'pi', 'codex', 'grok'];
+  store.transaction(() => {
+    for (let i = 0; i < 3_000; i++) {
+      const harness = i % 50 === 0 ? harnesses[(i / 50) % 4] : 'claude';
+      const e = store.join({ native: `n${i}`, harness, name: `e${i}`, cwd: '/', binding: `b${i}`, seen: NOW, activity: 'idle', pid: i + 1 });
+      if (i % 50 !== 0) store.leave(e.id);
+    }
+  });
+  return store;
+}
+const endpointPlan = (store, name) => read(files.get(store), `EXPLAIN QUERY PLAN ${READS[name]}`, ...{ endpointById: ['x'], endpointByNative: ['claude', 'x'], joinedEndpoints: [] }[name])
+  .map(r => r.detail).join(' | ');
+
+test('reads: endpoint lookups by id, by native session and joined-only use an index and match the whole-table filter', t => {
+  const store = endpointHistory(t);
+  const all = store.endpoints();
+  assert.equal(all.length, 3_000);
+  const joined = all.filter(e => e.joined);
+  assert.equal(joined.length, 60);
+  assert.deepEqual(store.joinedEndpoints(), joined, 'same rows, same order, same shape (joined is a boolean)');
+  for (const e of [all[0], all[1], all[2_999], joined[7]]) {
+    assert.deepEqual(store.findEndpoint(e.id), e);
+    assert.deepEqual(store.endpoint(e.id), e);
+    assert.deepEqual(store.endpointFor(e.harness, e.native), all.find(o => o.harness === e.harness && o.native === e.native));
+  }
+  assert.equal(store.findEndpoint('ep_missing'), undefined);
+  assert.throws(() => store.endpoint('ep_missing'), /unknown endpoint/);
+  assert.equal(store.endpointFor('codex', all[1].native), undefined, 'a native id is looked up within its harness');
+  // Joining again finds the left row by its native session: same id, next generation (a new binding).
+  const again = store.join({ native: all[1].native, harness: 'claude', name: 'back', cwd: '/', binding: 'new', seen: NOW });
+  assert.equal(again.id, all[1].id); assert.equal(again.generation, all[1].generation + 1);
+  for (const name of ['endpointById', 'endpointByNative', 'joinedEndpoints']) {
+    const p = endpointPlan(store, name);
+    assert.doesNotMatch(p, /SCAN endpoints/, `${name}: ${p}`); assert.doesNotMatch(p, /TEMP B-TREE/, `${name}: ${p}`);
+  }
+  assert.match(endpointPlan(store, 'joinedEndpoints'), /USING (COVERING )?INDEX endpoints_joined \(joined=\?\)/);
+});

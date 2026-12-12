@@ -91,7 +91,7 @@ export class Workers {
   }
   private taken(name: string, except?: string) {
     return this.store.workers().some(w => w.name === name && LIVE_WORKER.includes(w.state) && w.id !== except) ||
-      this.store.endpoints().some(e => e.joined && e.name === name && e.id !== except);
+      this.store.joinedEndpoints().some(e => e.name === name && e.id !== except);
   }
   async reserve(r: any) {
     if (typeof r.name !== 'string' || !NAME.test(r.name)) throw new APIError('INVALID_ARGUMENT', 'name must be 1-32 of a-z, 0-9 and -, starting with a letter or digit');
@@ -114,7 +114,7 @@ export class Workers {
     if (typeof r.orchestrator === 'string') orchestrator = this.store.resolve(r.orchestrator);
     else if (Array.isArray(r.ancestors)) {
       // The spawning session is identified by process ancestry from harness metadata, never by a name it claims.
-      const peers = this.store.endpoints().filter(e => e.joined && ['claude', 'pi'].includes(e.harness) && e.pid);
+      const peers = this.store.joinedEndpoints().filter(e => ['claude', 'pi'].includes(e.harness) && e.pid);
       for (const pid of r.ancestors) { orchestrator = peers.find(e => e.pid === pid); if (orchestrator) break; }
     }
     const spawner = Number.isSafeInteger(r.spawner_pid) && r.spawner_pid > 0 ? r.spawner_pid as number : null;
@@ -151,7 +151,7 @@ export class Workers {
     if (!e.joined || e.harness !== 'codex') throw new APIError('INVALID_STATE', 'endpoint is not a joined Codex session');
     if (this.store.workers().some(o => o.id !== w.id && o.endpoint_id === e.id && LIVE_WORKER.includes(o.state)))
       throw new APIError('INVALID_STATE', 'endpoint already belongs to another worker');
-    if (this.store.endpoints().some(o => o.joined && o.name === w.name && o.id !== e.id))
+    if (this.store.joinedEndpoints().some(o => o.name === w.name && o.id !== e.id))
       throw new APIError('NAME_TAKEN', `the name ${w.name} was taken while spawning`);
     if (!e.pid) refuse('the endpoint has no process id yet');
     if (!w.pane_pid || !w.pane_start) refuse('its pane start is unknown (the pane was not recorded with its start)');
@@ -162,7 +162,7 @@ export class Workers {
     if (seen !== 'same') refuse(seen === 'unknown' ? `its pane process ${w.pane_pid} could not be confirmed` : `its pane process ${w.pane_pid} is gone or replaced`);
     const tree = new Set([w.pane_pid!, ...procs.descendants(w.pane_pid!, table!.parents)]);
     if (!tree.has(e.pid!)) refuse(`endpoint pid ${e.pid} is not the pane process ${w.pane_pid} or its descendant`);
-    const inPane = this.store.endpoints().filter(o => o.joined && o.harness === 'codex' && o.pid && tree.has(o.pid));
+    const inPane = this.store.joinedEndpoints().filter(o => o.harness === 'codex' && o.pid && tree.has(o.pid));
     if (inPane.length !== 1) refuse(`${inPane.length} joined Codex endpoints are in its pane`);
     this.store.transaction(() => {
       this.store.rename(e.id, w.name);
@@ -298,9 +298,9 @@ export class Workers {
     for (const error of stopped.errors) report.errors.push(error);
   }
   view(w: Worker) {
-    const e = w.endpoint_id ? this.store.endpoints().find(e => e.id === w.endpoint_id) : undefined;
+    const e = w.endpoint_id ? this.store.findEndpoint(w.endpoint_id) : undefined;
     const track = w.thread_id ? this.codex?.status(w.thread_id) : undefined;
-    const orchestrator = w.orchestrator ? this.store.endpoints().find(e => e.id === w.orchestrator) : undefined;
+    const orchestrator = w.orchestrator ? this.store.findEndpoint(w.orchestrator) : undefined;
     const live = LIVE_WORKER.includes(w.state);
     const waiting = live && track ? track.waiting.map(x => ({ request_id: x.request_id, method: x.method, since: x.since, waiting_ms: Date.now() - x.since })) : [];
     const first = track?.first;
@@ -338,7 +338,7 @@ export class Workers {
     if (!this.mark(w, key)) return;
     if (kind === 'worker_waiting_on_human' && this.options.notify_owner !== false) this.notify(`${w.name} needs you`, text);
     if (!w.orchestrator) return;
-    const target = this.store.endpoints().find(e => e.id === w.orchestrator);
+    const target = this.store.findEndpoint(w.orchestrator);
     if (!target?.joined) return;
     const budget = this.budget.get(target.id) ?? { times: [], suppressed: 0 }; this.budget.set(target.id, budget);
     const now = Date.now(); budget.times = budget.times.filter(t => t > now - 60_000);
@@ -361,7 +361,7 @@ export class Workers {
     if (now - this.last < 500) return; this.last = now;
     for (const [id, budget] of this.budget) {
       budget.times = budget.times.filter(t => t > now - 60_000);
-      const target = this.store.endpoints().find(e => e.id === id);
+      const target = this.store.findEndpoint(id);
       if (budget.suppressed && budget.times.length < EVENT_BUDGET && target?.joined) {
         budget.times.push(now);
         this.push(target, `[agent-link worker event] ${budget.suppressed} more worker event(s) were held back; run agent-link workers --json for current state. Status only.`);
