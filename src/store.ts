@@ -40,6 +40,7 @@ export const LIVE_WORKER: WorkerState[] = ['spawning', 'starting', 'ready'];
 const WORKER_FIELDS = ['state', 'reason', 'worktree', 'branch', 'endpoint_id', 'thread_id', 'pid', 'pid_start', 'tmux_session', 'tmux_socket',
   'pane_id', 'pane_pid', 'pane_start', 'codex_bin', 'kickoff_turn', 'joined_ms', 'ready_ms', 'tmux_bin', 'tmux_tag'] as const;
 export const uid = (prefix: string) => `${prefix}_${randomUUID()}`;
+const endpointRow = (e: any): Endpoint => ({ ...e, joined: Boolean(e.joined) });
 
 /** The mailbox reads, by name: the Store runs exactly these, and tests check their query plans. Frozen: no importer can
  * substitute a statement for the Store to run on its private connection. */
@@ -58,6 +59,11 @@ export const READS = Object.freeze({
   forTarget: "SELECT * FROM messages WHERE (state='queued' OR request_state='open') AND to_id=? ORDER BY created,rowid",
   queuedCount: "SELECT COUNT(*) AS n FROM messages WHERE state='queued' AND to_id=?",
   unsent: 'SELECT * FROM notices WHERE sent=0 ORDER BY rowid',
+  // Endpoint reads for the discovery, tick and delivery paths: left endpoints are never deleted (messages and workers
+  // name them), so these must not grow with them. rowid order is the order of the whole-table read (a rowid table).
+  endpointById: 'SELECT * FROM endpoints WHERE id=?',
+  endpointByNative: 'SELECT * FROM endpoints WHERE harness=? AND native=?',
+  joinedEndpoints: 'SELECT * FROM endpoints WHERE joined=1 ORDER BY rowid',
   noticesFor: 'SELECT reason,sent FROM notices WHERE message_id=?',
   traceAttempts: 'SELECT * FROM attempts WHERE message_id=?',
   traceNotices: 'SELECT * FROM notices WHERE message_id=?',
@@ -79,6 +85,7 @@ export class Store {
         generation INTEGER NOT NULL, name TEXT NOT NULL, cwd TEXT NOT NULL,
         joined INTEGER NOT NULL, seen INTEGER NOT NULL, binding TEXT NOT NULL,
         UNIQUE(harness, native));
+      CREATE INDEX IF NOT EXISTS endpoints_joined ON endpoints(joined);
       CREATE TABLE IF NOT EXISTS messages (
         id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, in_reply_to TEXT,
         kind TEXT NOT NULL, from_id TEXT NOT NULL, from_gen INTEGER NOT NULL,
@@ -186,17 +193,30 @@ export class Store {
     } finally { this.#depth = depth; }
   }
   close() { this.#db.close(); }
+  /** Every endpoint, joined and left: grows with history. Owner reads only; hot paths use the narrow reads below. */
   endpoints(): Endpoint[] {
-    return (this.#db.prepare('SELECT * FROM endpoints').all() as any[])
-      .map(e => ({ ...e, joined: Boolean(e.joined) }));
+    return (this.#db.prepare('SELECT * FROM endpoints').all() as any[]).map(endpointRow);
+  }
+  /** Joined endpoints only, in the same order as endpoints(). */
+  joinedEndpoints(): Endpoint[] {
+    return (this.#db.prepare(READS.joinedEndpoints).all() as any[]).map(endpointRow);
+  }
+  findEndpoint(id: string): Endpoint | undefined {
+    const e = this.#db.prepare(READS.endpointById).get(id);
+    return e ? endpointRow(e) : undefined;
+  }
+  /** The one endpoint (joined or left) for a native session of a harness: UNIQUE(harness, native). */
+  endpointFor(harness: Endpoint['harness'], native: string): Endpoint | undefined {
+    const e = this.#db.prepare(READS.endpointByNative).get(harness, native);
+    return e ? endpointRow(e) : undefined;
   }
   endpoint(id: string): Endpoint {
-    const e = this.endpoints().find(e => e.id === id);
+    const e = this.findEndpoint(id);
     if (!e) throw new APIError('UNKNOWN_ENDPOINT', 'unknown endpoint');
     return e;
   }
   join(input: Omit<Endpoint, 'id' | 'generation' | 'joined'>): Endpoint {
-    const old = this.endpoints().find(e => e.harness === input.harness && e.native === input.native);
+    const old = this.endpointFor(input.harness, input.native);
     const nativePeer = input.harness === 'claude' || input.harness === 'pi';
     const generation = old ? old.generation + (old.binding !== input.binding || (!old.joined && !nativePeer) ? 1 : 0) : 1;
     const row = { ...input, id: old?.id ?? uid('ep'), generation, joined: true, left_at: null,
@@ -214,7 +234,7 @@ export class Store {
     this.#db.prepare('UPDATE endpoints SET activity=? WHERE id=? AND joined=1').run(activity ?? 'unknown', id);
   }
   resolve(value: string): Endpoint {
-    const peers = this.endpoints().filter(e => e.joined);
+    const peers = this.joinedEndpoints();
     // The message frame names a sender as `<id>@<generation>`; a model answering it often copies that whole token.
     const at = /^(ep_[^@\s]+)@(\d+)$/.exec(value);
     if (at) {

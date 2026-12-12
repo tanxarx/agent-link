@@ -229,8 +229,8 @@ export class Codex implements Adapter {
             // A refusal recorded before the lookup finished still names the refused process.
             if (tunnel.alive) this.store.candidatesPid(tunnel.diagnosticKey, pid);
             if (!tunnel.alive || !tunnel.current) return;
-            const e = this.store.endpoints().find(e => e.joined && e.harness === 'codex' && e.native === tunnel.current);
-            if (e) this.store.endpointPid(e.id, pid);
+            const e = this.store.endpointFor('codex', tunnel.current);
+            if (e?.joined) this.store.endpointPid(e.id, pid);
           });
           downstream.on('message', (data, binary) => tunnel.fromTUI(data, binary));
           upstream.on('message', (data, binary) => tunnel.fromServer(data, binary));
@@ -262,7 +262,7 @@ export class Codex implements Adapter {
     if (t.current !== thread.id) this.unbind(t);
     t.current = thread.id;
     this.store.candidatesFrom(t.diagnosticKey, []);
-    const old = this.store.endpoints().find(e => e.harness === 'codex' && e.native === thread.id);
+    const old = this.store.endpointFor('codex', thread.id);
     // The native id is never inferred from timing/cwd. A successful TUI RPC response names it.
     // The first name seen (or the one spawn pinned) is kept: Codex retitles threads, and peers address by name.
     this.store.join({ native: thread.id, harness: 'codex', name: old?.name ?? (thread.name || `codex-${thread.id.slice(-8)}`),
@@ -273,7 +273,7 @@ export class Codex implements Adapter {
     const previous = t.current; t.current = undefined; t.active = undefined;
     if (t.owned) t.owned.clean = false;
     if (previous && ![...this.tunnels].some(other => other !== t && other.alive && other.current === previous)) {
-      const e = this.store.endpoints().find(e => e.harness === 'codex' && e.native === previous);
+      const e = this.store.endpointFor('codex', previous);
       if (e) this.store.leave(e.id);
     }
   }
@@ -288,7 +288,7 @@ export class Codex implements Adapter {
       if (event.method === 'thread/goal/updated') this.goals.set(t.current, { status: p.goal?.status ?? null, at: Date.now() });
       if (event.method === 'thread/goal/cleared') this.goals.set(t.current, { status: null, at: Date.now() });
       this.observe(this.track(t.current), event);
-      const e = this.store.endpoints().find(e => e.harness === 'codex' && e.native === t.current && e.joined);
+      const found = this.store.endpointFor('codex', t.current); const e = found?.joined ? found : undefined;
       if (e) {
         if (event.method === 'turn/started') this.store.activity(e.id, 'busy');
         if (event.method === 'turn/completed') this.store.activity(e.id, 'idle');

@@ -29,8 +29,8 @@ export function toolCaller(deps: Pick<Deps, 'store' | 'router' | 'grok'>, reques
   const native = meta?.['x-codex-turn-metadata']?.thread_id;
   if (typeof native !== 'string' || typeof meta?.callId !== 'string' ||
       (meta.threadId && meta.threadId !== native)) throw new Error('missing or inconsistent harness-set Codex thread/call metadata');
-  const endpoint = store.endpoints().find(e => e.harness === 'codex' && e.native === native && e.joined);
-  if (!endpoint) throw new Error('Codex thread is not joined; start a visible TUI through the agent-link launcher. Embedded, exec, helper and direct-upstream threads cannot use agent-link');
+  const endpoint = store.endpointFor('codex', native);
+  if (!endpoint?.joined) throw new Error('Codex thread is not joined; start a visible TUI through the agent-link launcher. Embedded, exec, helper and direct-upstream threads cannot use agent-link');
   return { endpoint, key: `${native}:${meta.callId}` };
 }
 
@@ -39,7 +39,7 @@ export function dispatchTool(deps: Pick<Deps, 'store' | 'router' | 'grok'>, requ
   const { endpoint: e, key } = toolCaller(deps, request);
   const args = request.args ?? {};
   switch (request.tool) {
-    case 'list_agents': return store.endpoints().filter(p => p.joined && (!args.filter || p.name.includes(args.filter)));
+    case 'list_agents': return store.joinedEndpoints().filter(p => !args.filter || p.name.includes(args.filter));
     case 'send': return router.send(e.id, key, args);
     case 'reply': return router.reply(e.id, key, args.message_id, args.body);
     case 'message_status': return router.status(e.id, args.message_id);
@@ -57,9 +57,9 @@ export const OWNER_HANDLERS: Record<string, ((deps: Deps, request: any) => unkno
   messages: (d, r) => ownerRead(d.store, d.router, r, { admitted: d.admitted }),
   subscribe: STREAM,
   resolve: (d, r) => d.router.ownerResolve(r),
-  list: d => d.store.endpoints().filter(e => e.joined),
+  list: d => d.store.joinedEndpoints(),
   trace: (d, r) => r.id ? d.store.trace(r.id) : d.store.messages(),
-  status: d => ({ paused: d.store.paused(), endpoints: d.store.endpoints().filter(e => e.joined).length,
+  status: d => ({ paused: d.store.paused(), endpoints: d.store.joinedEndpoints().length,
     ...d.store.counts(),
     proxy: d.codex ? join(d.dir, 'codex.sock') : null,
     codex_backend: d.backend ?? null, managed_backend: d.backend === d.managedBackend,

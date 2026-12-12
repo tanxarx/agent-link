@@ -78,7 +78,7 @@ export async function startDaemon(settings: DaemonSettings = {}) {
     subscriptions = new Subscriptions(store);
     // The gateway consumes status acknowledgements without ever starting an answer turn.
     router.adapters.set('service', { async deliver() { return { state: 'delivered' as const }; } });
-    for (const e of store.endpoints()) if (e.harness !== 'service') store.leave(e.id);
+    for (const e of store.joinedEndpoints()) if (e.harness !== 'service') store.leave(e.id);
     const service = store.join({ native: 'agent-link-status', harness: 'service', name: 'agent-link', cwd: process.cwd(), binding: 'local-service', seen: Date.now() });
     if (config.peers !== false) {
       const registry = config.peers?.registry ?? join(homedir(), '.claude', 'sessions');

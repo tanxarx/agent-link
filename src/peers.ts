@@ -88,14 +88,14 @@ export class Peers implements Adapter {
     this.rows = fresh;
     const joined = new Set<string>();
     for (const p of this.rows) {
-      const old = this.store.endpoints().find(e => e.harness === p.harness && e.native === p.sessionId);
+      const old = this.store.endpointFor(p.harness, p.sessionId);
       const binding = `${p.pid}:${p.procStart}:${p.sock}`;
       const e = this.store.join({ native: p.sessionId, harness: p.harness, name: p.name, cwd: p.cwd,
         binding, seen: p.status === 'idle' && old?.binding === binding ? old.seen : Date.now(), pid: p.pid,
         activity: p.status === 'idle' ? 'idle' : ['busy', 'working', 'active'].includes(p.status) ? 'busy' : 'unknown' });
       joined.add(e.id);
     }
-    for (const e of this.store.endpoints()) if ((e.harness === 'claude' || e.harness === 'pi') && !joined.has(e.id)) this.store.leave(e.id);
+    for (const e of this.store.joinedEndpoints()) if ((e.harness === 'claude' || e.harness === 'pi') && !joined.has(e.id)) this.store.leave(e.id);
   }
   async deliver(e: Endpoint, m: Message, text: string): Promise<Delivery> {
     // Discovery is repeated before using the stored address; names are not re-resolved.

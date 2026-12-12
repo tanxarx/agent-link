@@ -16,7 +16,7 @@ export class Stubs {
   constructor(readonly router: Router, readonly peers: Peers, readonly registry: string, readonly socketDir: string) {}
   socket(id: string) { return this.rows.get(id)?.socket; }
   async refresh() {
-    const joined = this.router.store.endpoints().filter(e => e.joined && ['codex', 'grok', 'service'].includes(e.harness));
+    const joined = this.router.store.joinedEndpoints().filter(e => ['codex', 'grok', 'service'].includes(e.harness));
     // A renamed endpoint (a spawned worker's pinned name) re-registers so Claude addresses it by that name.
     for (const [id, stub] of this.rows) if (!joined.some(e => e.id === id && e.generation === stub.endpoint.generation && e.name === stub.endpoint.name)) await this.remove(stub);
     for (const e of joined) if (!this.rows.has(e.id)) await this.add(e);
@@ -72,8 +72,8 @@ export class Stubs {
       throw new Error('invalid peer frame');
     const sender = this.peers.rows.find(p => `uds:${p.sock}` === frame.from && processStart(p.pid) === p.procStart);
     if (!sender) throw new Error('unknown or dead native sender');
-    const endpoint = this.router.store.endpoints().find(e => e.joined && e.native === sender.sessionId && e.harness === sender.harness);
-    if (!endpoint) throw new Error('sender no longer joined');
+    const endpoint = this.router.store.endpointFor(sender.harness, sender.sessionId);
+    if (!endpoint?.joined) throw new Error('sender no longer joined');
     this.router.inbound(endpoint, target, `peer:${sender.sessionId}:${frame.msg_id}`, stripEnvelope(frame.message.content));
     // No synthetic "delivered" control receipt: Claude interprets that status as approval release.
     // Socket close means transport accepted; durable delivery state is inspected via message_status/trace.

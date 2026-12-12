@@ -92,3 +92,41 @@ test('native stubs: pinned name — a renamed endpoint re-registers under its ne
   await stubs.refresh();
   assert.deepEqual(await names(), ['w1']);
 });
+
+test('discovery: peer refresh, stub refresh and native frames never read the whole endpoint table', async t => {
+  await mkdir('.build/runtime', { recursive: true, mode: 0o700 });
+  const root = await mkdtemp(resolve('.build/runtime/st-'));
+  const registry = join(root, 'registry'), sockets = join(root, 's');
+  await mkdir(registry, { mode: 0o700 }); await mkdir(sockets, { mode: 0o700 });
+  const store = new Store(join(root, 'mail.sqlite')); const router = new Router(store);
+  // History: many sessions that have left. Discovery must not grow with them.
+  store.transaction(() => { for (let i = 0; i < 500; i++) store.leave(store.join({ native: `old-${i}`, harness: 'claude', name: `old-${i}`, cwd: root, binding: `b${i}`, seen: 1 }).id); });
+  const peerSocket = join(sockets, 'peer.sock');
+  const native = createServer(c => { c.resume(); c.on('error', () => {}); });
+  await new Promise(resolve => native.listen(peerSocket, resolve));
+  const { chmod } = await import('node:fs/promises'); await chmod(peerSocket, 0o600);
+  await writeFile(join(registry, `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: 'native-claude-scan', name: 'claude-scan', cwd: root,
+    procStart: execFileSync('ps', ['-o', 'lstart=', '-p', String(process.pid)], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }).trim(),
+    peerProtocol: 1, entrypoint: 'claude', status: 'idle', messagingSocketPath: peerSocket }), { mode: 0o600 });
+  let stubs;
+  const peers = new Peers(store, registry, [sockets], id => stubs.socket(id));
+  stubs = new Stubs(router, peers, registry, sockets);
+  t.after(async () => { await stubs.close(); await new Promise(r => native.close(r)); store.close(); await rm(root, { recursive: true }); });
+  const target = store.join({ native: 'codex-scan', name: 'codex-scan', harness: 'codex', cwd: root, binding: 'codex-scan', seen: Date.now() });
+  const whole = store.endpoints.bind(store);
+  store.endpoints = () => { throw new Error('whole endpoint table read on a hot path'); };
+  await peers.refresh(); await peers.refresh();
+  await stubs.refresh();
+  const sender = store.endpointFor('claude', 'native-claude-scan');
+  assert.equal(sender?.joined, true, 'the live peer joined');
+  const from = `uds:${peerSocket}`;
+  await writeFrame(stubs.socket(target.id), { msgV: 1, type: 'user', msg_id: 'scan-1', from, message: { role: 'user', content: envelope('hello', from, 'x') } });
+  await sleep(30);
+  assert.deepEqual(store.messages().map(m => [m.from_id, m.to_id, m.body]), [[sender.id, target.id, 'hello']]);
+  await router.tick();
+  await rm(join(registry, `${process.pid}.json`)); for (let i = 0; i < 3; i++) await peers.refresh();
+  store.endpoints = whole;
+  assert.equal(store.endpoint(sender.id).joined, false, 'a peer missing from three scans leaves');
+  assert.equal(store.endpoints().filter(e => e.joined).length, 1, 'only the Codex target is still joined; left history untouched');
+  assert.equal(store.endpoints().length, 502);
+});

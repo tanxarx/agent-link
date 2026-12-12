@@ -27,6 +27,9 @@ export type GrokOptions = {
   stallMs?: number;
   submitMs?: number;
   interactionMs?: number;
+  /** After a leader process is refused for an untested version, wait this long before handshaking with it again.
+   * A different leader process is tried at once. Default 10 minutes. */
+  versionRetryMs?: number;
 };
 
 type Registered = { session_id: string; pid: number; pid_start: number; cwd: string };
@@ -40,6 +43,8 @@ class Leader {
   connecting?: Promise<RPC | undefined>;
   version?: string;
   refusal?: { code: string; reason: string };
+  /** The leader process last refused for an untested version, and when: discovery does not restart a stdio client for it every pass. */
+  untested?: { pid: number; at: number; refusal: { code: string; reason: string } };
   loaded = new Map<string, Loaded>();
   constructor(readonly socket: string) {}
 }
@@ -106,6 +111,7 @@ export class Grok implements Adapter {
   private readonly stallMs: number;
   private readonly submitMs: number;
   private readonly interactionMs: number;
+  private readonly versionRetryMs: number;
   constructor(readonly store: Store, readonly router: Router, readonly options: GrokOptions) {
     this.binary = options.binary ?? 'grok';
     this.sockets = (options.leaderSockets ?? [join(homedir(), '.grok', 'leader.sock')]).map(s => resolve(s));
@@ -114,6 +120,7 @@ export class Grok implements Adapter {
     this.stallMs = options.stallMs ?? 300_000;
     this.submitMs = options.submitMs ?? 15_000;
     this.interactionMs = options.interactionMs ?? 10_000;
+    this.versionRetryMs = options.versionRetryMs ?? 600_000;
     for (const socket of this.sockets) this.leaders.set(socket, new Leader(socket));
     // One stable token per native session (the Store's grok_tokens): a leader keeps an attached MCP server (and its env) across reloads.
   }
@@ -122,8 +129,9 @@ export class Grok implements Adapter {
   authenticate(token: string): { id: string; generation: number } | undefined {
     if (typeof token !== 'string' || token.length < 32) return;
     const native = this.store.grokNative(token);
-    const e = native && this.store.endpoints().find(e => e.harness === 'grok' && e.native === native && e.joined);
-    return e ? { id: e.id, generation: e.generation } : undefined;
+    const e = native ? this.store.endpointFor('grok', native) : undefined;
+    if (!e?.joined) return undefined;
+    return { id: e.id, generation: e.generation };
   }
 
   async refresh() {
@@ -136,13 +144,13 @@ export class Grok implements Adapter {
       catch (error) { this.diagnostic(`Grok session ${live.session} not joined: load failed: ${String(error)}`); refuse('LOAD_FAILED', 'native conversation could not be loaded'); continue; }
       // A conversation with no turn yet is not on screen (the TUI shows its home view): not a visible recipient.
       if (loaded.history < 1) { refuse('HOME_SCREEN', 'Grok home screen has no conversation turn yet'); continue; }
-      const old = this.store.endpoints().find(e => e.harness === 'grok' && e.native === live.session);
+      const old = this.store.endpointFor('grok', live.session);
       const e = this.store.join({ native: live.session, harness: 'grok', name: `grok-${live.session.slice(-8)}`, cwd: live.cwd,
         binding: live.binding, seen: live.activity === 'idle' && old?.joined && old.binding === live.binding ? old.seen : Date.now(),
         pid: live.tui, activity: nativeActivity(live.activity) });
       joined.add(e.id);
     }
-    for (const e of this.store.endpoints()) if (e.harness === 'grok' && e.joined && !joined.has(e.id)) this.store.leave(e.id);
+    for (const e of this.store.joinedEndpoints()) if (e.harness === 'grok' && !joined.has(e.id)) this.store.leave(e.id);
     this.store.candidatesFrom('grok-load', rejected);
     this.flush();
   }
@@ -163,8 +171,13 @@ export class Grok implements Adapter {
         const facts = await processFacts(pid);
         if (!facts || !isGrok(facts.command)) { leader.refusal = { code: 'LEADER_UNAVAILABLE', reason: 'configured leader PID is not a live Grok process' }; continue; }
         unavailable.push({ leader, pid });
+        // Same refused leader process within the back-off: keep its refusal, start no new handshake.
+        // The refusal is kept with it: a transient lookup failure in between overwrites leader.refusal, not the back-off.
+        const untested = leader.untested;
+        if (!leader.rpc && untested?.pid === pid && Date.now() - untested.at < this.versionRetryMs) { leader.refusal = untested.refusal; continue; }
         const rpc = await this.connect(leader);
-        if (!rpc) continue;
+        if (!rpc) { if (leader.refusal?.code === 'UNTESTED_VERSION') leader.untested = { pid, at: Date.now(), refusal: leader.refusal }; continue; }
+        leader.untested = undefined;
         const result = await rpc.call('_x.ai/sessions/list', {}, 5000);
         const sessions = result?.result?.sessions;
         if (!Array.isArray(sessions)) throw new Error('unexpected roster shape');
@@ -291,8 +304,8 @@ export class Grok implements Adapter {
     const p = m.params ?? {};
     if (m.method === '_x.ai/sessions/changed') {
       for (const row of p.upserted ?? []) {
-        const e = this.store.endpoints().find(e => e.harness === 'grok' && e.joined && e.native === row.sessionId);
-        if (e && e.binding.startsWith(`${leader.socket}|`)) this.store.activity(e.id, nativeActivity(row.activity));
+        const e = typeof row.sessionId === 'string' ? this.store.endpointFor('grok', row.sessionId) : undefined;
+        if (e?.joined && e.binding.startsWith(`${leader.socket}|`)) this.store.activity(e.id, nativeActivity(row.activity));
       }
     }
     if (m.id !== undefined) {
