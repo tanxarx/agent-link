@@ -8,7 +8,7 @@
  * which is what Codex's own SessionStart hook would have sent from that pane. It is event-driven (no polling of the
  * daemon) and exits when the launching shell is gone or on any terminating signal; it never writes to the terminal.
  * Usage: pane-session.js <notify.sh> <shell pid> [pid of an earlier job of that shell, whose Codex is not this one]... */
-import { execFile } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { connect, type Socket } from 'node:net';
 import { pathToFileURL } from 'node:url';
 import { realpathSync } from 'node:fs';
@@ -38,8 +38,9 @@ export function descends(pid: number, root: number, table: ProcessTable) {
 }
 /** A thread id that is safe to put into notify.sh's hand-parsed JSON. Codex thread ids are UUIDs. */
 const plainId = (id: unknown): id is string => typeof id === 'string' && /^[A-Za-z0-9._:-]{1,200}$/.test(id);
-const codexRow = (r: EndpointRow) => r.harness === 'codex' && r.joined !== false && r.left_at == null && plainId(r.native)
-  && Number.isInteger(r.pid) && (r.pid as number) > 1;
+/** Rows come from `endpoints` (joined: boolean) and from event snapshots (joined: 0/1, as stored). */
+const codexRow = (r: EndpointRow) => r.harness === 'codex' && (r.joined === true || r.joined === 1) && r.left_at == null
+  && plainId(r.native) && Number.isInteger(r.pid) && (r.pid as number) > 1;
 /** This pane's Codex thread: the one thread id among joined Codex endpoints whose process is `ours`, or undefined when
  * there is none or more than one (a wrong id would resume another session, so an ambiguous pane reports nothing). */
 export function paneThread(rows: EndpointRow[], ours: (pid: number) => boolean): string | undefined {
@@ -48,33 +49,52 @@ export function paneThread(rows: EndpointRow[], ours: (pid: number) => boolean):
 }
 
 export type ReporterOptions = { notify: string; shell: number; excluded?: number[]; socket?: string; retryMs?: number };
-/** Runs until stop(): reports each new thread id of the shell's Codex endpoint through notify.sh. */
+type Step = { snapshot: true } | { row: EndpointRow & { id?: unknown } };
+/** Runs until stop(): reports each new thread id of the shell's Codex endpoint through notify.sh.
+ * Endpoint events are applied one at a time, in stream order, to a local copy of the Codex rows (seeded from an
+ * `endpoints` snapshot), so every thread the pane passes through is reported in order, even while an earlier
+ * notification is still running. */
 export function reporter(options: ReporterOptions) {
   const socket = options.socket ?? toolSocket(), retryMs = options.retryMs ?? 2000, excluded = options.excluded ?? [];
   const ours = new Map<number, boolean>(); // pid -> descends from the shell (and not from an excluded job)
+  const rows = new Map<string, EndpointRow>(); // endpoint id -> latest Codex row
+  const steps: Step[] = [];
   let last: string | undefined, conn: Socket | undefined, retry: NodeJS.Timeout | undefined, stopped = false;
-  let running = false, again = false;
-  const notify = (id: string) => new Promise<void>(resolve => execFile(options.notify,
-    [JSON.stringify({ hook_event_name: 'SessionStart', session_id: id })],
-    { env: { ...process.env, SUPERSET_HOOK_HARNESS: 'codex' }, timeout: 15000 }, () => resolve()));
-  async function evaluate() {
-    const rows: EndpointRow[] = await call(socket, { method: 'endpoints' });
-    if (!Array.isArray(rows)) return;
-    const unknown = rows.filter(r => codexRow(r) && !ours.has(r.pid as number));
+  let draining = false, child: ChildProcess | undefined;
+  /** notify.sh runs in its own process group, so stop() can end it together with anything it started (curl). */
+  const notify = (id: string) => new Promise<void>(resolve => {
+    const c = child = spawn(options.notify, [JSON.stringify({ hook_event_name: 'SessionStart', session_id: id })],
+      { env: { ...process.env, SUPERSET_HOOK_HARNESS: 'codex' }, stdio: 'ignore', detached: true });
+    const timer = setTimeout(() => kill(c), 15000);
+    const done = () => { clearTimeout(timer); if (child === c) child = undefined; resolve(); };
+    c.on('exit', done); c.on('error', done);
+  });
+  const keep = (row: EndpointRow & { id?: unknown }) => {
+    if (typeof row.id !== 'string' || row.harness !== 'codex') return;
+    if (codexRow(row)) rows.set(row.id, row); else rows.delete(row.id);
+  };
+  async function apply(step: Step) {
+    if ('snapshot' in step) {
+      const list = await call(socket, { method: 'endpoints' });
+      if (!Array.isArray(list)) return;
+      rows.clear(); for (const row of list) keep(row);
+    } else keep(step.row);
+    const current = [...rows.values()];
+    const unknown = current.filter(r => !ours.has(r.pid as number));
     if (unknown.length) {
       const table = await processTable();
       for (const r of unknown) { const pid = r.pid as number;
         ours.set(pid, descends(pid, options.shell, table) && !excluded.some(job => descends(pid, job, table))); }
     }
-    const id = paneThread(rows, pid => ours.get(pid) === true);
+    const id = paneThread(current, pid => ours.get(pid) === true);
     if (id && id !== last && !stopped) { last = id; await notify(id); }
   }
-  /** One evaluation at a time; events that arrive meanwhile cause exactly one more. */
-  async function schedule() {
-    if (running) { again = true; return; }
-    running = true;
-    try { do { again = false; await evaluate().catch(() => undefined); } while (again && !stopped); }
-    finally { running = false; }
+  function enqueue(step: Step) { steps.push(step); void drain(); }
+  async function drain() {
+    if (draining) return;
+    draining = true;
+    try { while (steps.length && !stopped) await apply(steps.shift()!).catch(() => undefined); }
+    finally { draining = false; }
   }
   async function subscribe() {
     retry = undefined;
@@ -84,14 +104,16 @@ export function reporter(options: ReporterOptions) {
     if (stopped) return;
     const c = conn = connect(socket); let buffer = '';
     c.setEncoding('utf8');
-    c.on('connect', () => { c.write(JSON.stringify({ method: 'subscribe', after_seq: seq }) + '\n'); void schedule(); });
+    // Events after `seq` replay behind the snapshot; replaying them in order converges on the current rows.
+    c.on('connect', () => { c.write(JSON.stringify({ method: 'subscribe', after_seq: seq }) + '\n'); enqueue({ snapshot: true }); });
     c.on('data', (chunk: string) => {
       buffer += chunk; let at: number;
       while ((at = buffer.indexOf('\n')) >= 0) {
         const line = buffer.slice(0, at); buffer = buffer.slice(at + 1);
         try {
           const event = JSON.parse(line);
-          if (event.type === 'resync' || (String(event.type).startsWith('endpoint.') && event.data?.harness === 'codex')) void schedule();
+          if (event.type === 'resync') enqueue({ snapshot: true });
+          else if (String(event.type).startsWith('endpoint.') && event.data?.harness === 'codex') enqueue({ row: event.data });
         } catch { /* not an event line */ }
       }
       if (buffer.length > 4 << 20) c.destroy();
@@ -101,10 +123,15 @@ export function reporter(options: ReporterOptions) {
   }
   void subscribe();
   return {
-    stop() { stopped = true; if (retry) clearTimeout(retry); conn?.destroy(); },
+    /** Ends the subscription and any notification still running. */
+    stop() { stopped = true; steps.length = 0; if (retry) clearTimeout(retry); conn?.destroy(); if (child) kill(child); },
     /** The last thread id reported, for tests. */
     get reported() { return last; },
   };
+}
+
+function kill(c: ChildProcess) {
+  try { if (c.pid) process.kill(-c.pid, 'SIGTERM'); } catch { try { c.kill('SIGTERM'); } catch { /* already gone */ } }
 }
 
 function alive(pid: number) {

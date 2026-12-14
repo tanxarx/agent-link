@@ -66,15 +66,20 @@ process.exit(+(process.env.FAKE_ENSURE_EXIT ?? 0));\n`);
   const home = join(base, `pane home ${awkward}`), notifyLog = join(base, 'notify.jsonl');
   mkdirSync(join(home, 'hooks'), { recursive: true });
   const notify = join(home, 'hooks', 'notify.sh');
+  const notifyDelay = join(base, 'notify-delay'); // milliseconds each notification takes, when present
   writeFileSync(notify, `#!${node}
-require('node:fs').appendFileSync(${JSON.stringify(notifyLog)}, JSON.stringify({ argv: process.argv.slice(2),
-  terminal: process.env.SUPERSET_TERMINAL_ID ?? null, harness: process.env.SUPERSET_HOOK_HARNESS ?? null }) + '\\n');\n`);
+const fs = require('node:fs');
+fs.appendFileSync(${JSON.stringify(notifyLog)}, JSON.stringify({ argv: process.argv.slice(2),
+  terminal: process.env.SUPERSET_TERMINAL_ID ?? null, harness: process.env.SUPERSET_HOOK_HARNESS ?? null }) + '\\n');
+const delay = fs.existsSync(${JSON.stringify(notifyDelay)}) ? +fs.readFileSync(${JSON.stringify(notifyDelay)}, 'utf8') : 0;
+if (delay) setTimeout(() => {}, delay);\n`);
   chmodSync(notify, 0o755);
   const pane = Object.fromEntries(paneVars.map(k => [k, `${k.toLowerCase()} ${awkward}`]));
   const paradev = { ...pane, SUPERSET_HOME_DIR: home };
   const notified = () => existsSync(notifyLog) ? readFileSync(notifyLog, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : [];
-  const reporters = () => execFileSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8' }).split('\n')
-    .filter(l => l.includes('pane-session.js') && l.includes(home));
+  const processes = () => execFileSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8' }).split('\n');
+  const reporters = () => processes().filter(l => l.includes('pane-session.js') && l.includes(home));
+  const notifying = () => processes().filter(l => l.includes(notify) && !l.includes('pane-session.js'));
   const owner = ownerServer(t);
   // Runs the launcher without blocking this process (the owner stand-in must answer); the TUI holds until released.
   const launch = (args, env = {}, script = 'codex "$@"') => {
@@ -91,7 +96,7 @@ require('node:fs').appendFileSync(${JSON.stringify(notifyLog)}, JSON.stringify({
     const calls = () => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : [];
     return { child, done, tui, release, calls };
   };
-  return { base, root, state, work, files, run, launch, pane, paradev, home, notify, notified, reporters, owner };
+  return { base, root, state, work, files, run, launch, pane, paradev, home, notify, notified, notifyDelay, reporters, notifying, owner };
 }
 
 /** agent-link's owner socket as the reporter uses it: hello, endpoints (joined rows) and a subscribe stream. */
@@ -112,10 +117,13 @@ function ownerServer(t) {
   });
   server.listen(path);
   t.after(() => { for (const c of owner.subscribers) c.destroy(); server.close(); rmSync(dir, { recursive: true, force: true }); });
-  /** Replace the endpoint rows and announce one endpoint change, as the daemon does on join, leave, pid or activity. */
-  owner.set = (rows, harness = 'codex') => {
+  /** Replace the joined endpoint rows and announce each change as the daemon does: one event per row, carrying the
+   * stored row (joined as 0/1); rows no longer present leave. */
+  owner.set = rows => {
+    const gone = owner.rows.filter(old => !rows.some(r => r.id === old.id));
     owner.rows = rows;
-    for (const c of owner.subscribers) c.write(JSON.stringify({ seq: ++owner.seq, type: 'endpoint.changed', data: { harness } }) + '\n');
+    const events = [...gone.map(r => ['endpoint.left', { ...r, joined: 0 }]), ...rows.map(r => ['endpoint.changed', { ...r, joined: r.joined ? 1 : 0 }])];
+    for (const c of owner.subscribers) for (const [type, data] of events) c.write(JSON.stringify({ seq: ++owner.seq, type, data }) + '\n');
   };
   return owner;
 }
@@ -234,6 +242,38 @@ test('launcher in a Paradev pane: the reporter stops when the launching shell di
     process.kill(earlier); await run.release();
     await until('the subscription to close', () => owner.subscribers.size === 0);
   }
+});
+
+test('launcher in a Paradev pane: threads that change during a slow notification are all reported, in order', async t => {
+  const { launch, paradev, notified, notifyDelay, reporters, notifying, owner } = setup(t);
+  const run = launch(['hi'], paradev, 'codex "$@"; s=$?; sleep 3; exit $s');
+  const tui = await run.tui();
+  await until('the reporter to subscribe', () => owner.subscribers.size === 1);
+  writeFileSync(notifyDelay, '400');
+  for (const id of ['thread-a', 'thread-b', 'thread-c']) owner.set([codexRow(id, tui)]); // A -> B -> C while A's runs
+  await until('three notifications', () => notified().length === 3, 4000);
+  assert.deepEqual(notified().map(n => n.argv), ['thread-a', 'thread-b', 'thread-c'].map(sessionStart));
+  // A notification still running when Codex returns ends with the reporter.
+  writeFileSync(notifyDelay, '20000');
+  owner.set([codexRow('thread-d', tui)]);
+  await until('thread-d to start', () => notified().length === 4 && notifying().length === 1);
+  const ended = run.release();
+  await until('the reporter and its notification to stop', () => reporters().length === 0 && notifying().length === 0, 1500);
+  assert.equal((await ended).status, 7);
+});
+
+test('launcher in a Paradev pane without the reporter: says so, and still starts the daemon without the pane identity', async t => {
+  const { launch, root, paradev, owner } = setup(t);
+  rmSync(join(root, 'dist', 'pane-session.js'));
+  const run = launch(['hi'], paradev);
+  await run.tui();
+  const calls = run.calls();
+  assert.deepEqual(calls.map(c => c.kind), ['codex', 'ensure', 'codex']);
+  assert.deepEqual(calls[0].pane, {});
+  const end = await run.release();
+  assert.equal(end.status, 7);
+  assert.match(end.stderr, /pane-session\.js is missing, so Paradev gets no session id for this Codex pane/);
+  assert.deepEqual(owner.requests, []);
 });
 
 test('launcher outside a Paradev pane: unchanged calls and no reporter', async t => {

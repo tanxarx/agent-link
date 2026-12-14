@@ -68,17 +68,22 @@ executable file. There the launcher changes two things; everywhere else it runs 
    pane's identity. An app-server that is already running keeps the environment it started with
    until it is restarted.
 2. While the TUI runs, `node <root>/dist/pane-session.js <notify.sh> <shell pid> [job pids]` runs
-   in the background (disowned, no terminal output). It follows the owner socket's `subscribe`
-   stream and, on each Codex endpoint event, reads `endpoints`. The joined Codex endpoint whose
+   in the background (disowned, no terminal output). It seeds its copy of the Codex endpoint rows
+   from `endpoints`, then applies the owner socket's `subscribe` events one at a time, in stream
+   order, so a thread that changes while an earlier notification is still running is reported
+   too. The joined Codex endpoint whose
    `pid` descends from the launching shell (and not from a job the shell already held, such as a
    suspended Codex) is this pane's. Each time its thread id changes (start, `/new`, `/resume`) the
    reporter runs, in the pane's environment,
    `SUPERSET_HOOK_HARNESS=codex notify.sh '{"hook_event_name":"SessionStart","session_id":"<thread id>"}'`,
    the same call Codex's own SessionStart hook makes. If more than one endpoint matches, it reports
    nothing rather than a wrong id. It is event-driven: no polling of the daemon, and one `ps` only
-   when an unknown Codex pid appears. The launcher kills it when Codex returns (a zsh `always`
-   block, so also on an interrupt); if the shell itself dies, the reporter notices within 2 s and
-   exits. If `dist/pane-session.js` is missing, only step 1's change applies.
+   when an unknown Codex pid appears. notify.sh runs in its own process group, so stopping the
+   reporter also ends a notification still in flight. The launcher kills the reporter when Codex
+   returns (a zsh `always` block, so also on an interrupt); if the shell itself dies, the reporter
+   notices within 2 s and exits. If `dist/pane-session.js` is missing (a launcher rendered for a
+   checkout that has not been rebuilt), the launcher says so on stderr before Codex starts, and
+   only step 1's change applies.
 
 Trade-off: Codex's native Stop and SessionEnd hooks no longer reach Paradev from a pane. Turn start
 still comes from Paradev's wrapper (it watches the TUI's own session log), and the session's end
@@ -107,8 +112,9 @@ regressions; those check receipts remain in `.build/checks.log`. These local tes
 construction and failure handling, not native TUI behavior. The Paradev tests add a recording
 notify.sh and a stand-in owner socket: the daemon start sees no pane identity, the reporter sends
 each new thread id of this pane's Codex (a grandchild of the shell) and never another pane's, a
-departed one or a non-Codex one, earlier jobs are skipped, and the reporter is gone when Codex
-returns or the shell is killed.
+departed one or a non-Codex one, threads that change during a slow notification are all sent in
+order, earlier jobs are skipped, the reporter and any notification it is running are gone when
+Codex returns or the shell is killed, and a missing reporter is announced.
 
 `npm run check:ex6` separately passed real native Codex request/reply, close, resume and fork:
 resume preserved the original endpoint with a new generation, fork joined a distinct native

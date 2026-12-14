@@ -108,7 +108,9 @@ agent_link_codex() {
   local -a extra; extra=(--remote "unix://$proxy")
   (( cd )) || extra+=(-C "$PWD")
   local -i reporter=0
-  if [[ -n $notify && -f $session ]]; then
+  if [[ -n $notify && ! -f $session ]]; then
+    print -ru2 -- "agent-link: $session is missing, so Paradev gets no session id for this Codex pane; run 'npm run build' in agent-link."
+  elif [[ -n $notify ]]; then
     # Codex jobs this shell already holds (suspended or in the background) are not this launch.
     local job; local -a held; held=()
     for job in \${(v)jobstates}; do held+=(\${\${(@)\${(s.:.)job}[3,-1]}%%=*}); done
