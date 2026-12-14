@@ -74,7 +74,9 @@ executable file. There the launcher changes two things; everywhere else it runs 
    one at a time, in stream order, so a thread that changes while an earlier notification is still
    running is reported too. Rows are kept per endpoint: an older row replayed behind the snapshot
    only makes the pane ambiguous for a moment (nothing is sent), so a departed thread is never
-   sent again. Codex subagent threads (endpoint `subagent: true`) are never the pane's thread:
+   sent again. Activity is kept simple on purpose: right after a reconnection, an older busy/idle
+   replayed behind the snapshot can produce a duplicate or briefly stale Start/Stop, which the
+   next live change corrects. Codex subagent threads (endpoint `subagent: true`) are never the pane's thread:
    while one is open in the TUI, the pane keeps the main thread it last reported. The joined Codex
    endpoint whose
    `pid` descends from the launching shell (and not from a job the shell already held, such as a

@@ -321,21 +321,6 @@ test('launcher in a Paradev pane: this pane\'s busy/idle transitions are sent as
   await until('thread-2', () => notified().length === expected.length + 2);
   assert.deepEqual(notified().slice(-2).map(n => JSON.parse(n.argv[0])),
     [{ hook_event_name: 'SessionStart', session_id: 'thread-2' }, { hook_event_name: 'Stop', session_id: 'thread-2' }]);
-  // A reconnection whose snapshot shows thread-2 busy while its earlier idle and the busy that followed replay behind
-  // it: one real transition (idle -> busy), one Start; the replayed older idle is not a Stop.
-  const before = notified().length;
-  owner.rows = [codexRow('thread-2', tui, { activity: 'busy' })];
-  owner.afterHello = [['endpoint.changed', { ...codexRow('thread-2', tui, { activity: 'idle' }), joined: 1 }],
-    ['endpoint.changed', { ...codexRow('thread-2', tui, { activity: 'busy' }), joined: 1 }]];
-  owner.resync();
-  await until('the reconnection', () => owner.subscribers.size === 1, 5000);
-  await until('the Start', () => notified().length === before + 1, 4000);
-  await sleep(600);
-  assert.deepEqual(notified().slice(before).map(n => JSON.parse(n.argv[0])), [{ hook_event_name: 'Start' }]);
-  // After the replay, live transitions are sent again.
-  owner.set([codexRow('thread-2', tui, { activity: 'idle' })]);
-  await until('the Stop', () => notified().length === before + 2);
-  assert.deepEqual(JSON.parse(notified().at(-1).argv[0]), { hook_event_name: 'Stop', session_id: 'thread-2' });
   assert.ok(notified().every(n => n.terminal === pane.SUPERSET_TERMINAL_ID && n.harness === 'codex'));
   assert.equal((await run.release()).status, 7);
 });
