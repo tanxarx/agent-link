@@ -53,14 +53,17 @@ export function paneThread(rows: EndpointRow[], ours: (pid: number) => boolean):
 
 export type ReporterOptions = { notify: string; shell: number; excluded?: number[]; socket?: string; retryMs?: number };
 type Row = EndpointRow & { id?: unknown };
-type Step = { snapshot: Row[] } | { row: Row };
+/** A snapshot, with the seq read just after it; an event row, with its seq. */
+type Step = { snapshot: Row[]; through: number } | { row: Row; seq: unknown };
 /** Runs until stop(): reports each new thread id of the shell's Codex endpoint through notify.sh.
  * Endpoint events are applied one at a time, in stream order, to a local copy of the Codex rows, so every thread the
  * pane passes through is reported in order, even while an earlier notification is still running. The copy is seeded,
  * on every (re)connection, from an `endpoints` snapshot read after `hello` and before subscribing from that `hello`
  * seq; events replayed behind it may repeat changes it already shows. Rows are kept per endpoint, so a replayed older
  * row of another thread only makes the pane ambiguous for a moment (nothing is sent) and never replaces the current
- * thread. A thread that both began and ended before the snapshot was read is not reported: it is already gone. */
+ * thread. A thread that both began and ended before the snapshot was read is not reported: it is already gone.
+ * Replayed events up to the seq read just after the snapshot may predate it, so they update the rows without sending
+ * Start/Stop: an older activity replayed behind a newer snapshot is not a transition. */
 export function reporter(options: ReporterOptions) {
   const socket = options.socket ?? toolSocket(), retryMs = options.retryMs ?? 2000, excluded = options.excluded ?? [];
   const ours = new Map<number, boolean>(); // pid -> descends from the shell (and not from an excluded job)
@@ -69,6 +72,7 @@ export function reporter(options: ReporterOptions) {
   let last: string | undefined, conn: Socket | undefined, retry: NodeJS.Timeout | undefined, stopped = false;
   let draining = false, child: ChildProcess | undefined;
   let activity: 'busy' | 'idle' | undefined; // the reported thread's last known activity
+  let through = 0; // events up to this seq may already be reflected in the latest snapshot
   /** notify.sh runs in its own process group, so stop() can end it together with anything it started (curl). */
   const notify = (payload: Record<string, string>) => new Promise<void>(resolve => {
     const c = child = spawn(options.notify, [JSON.stringify(payload)],
@@ -82,8 +86,9 @@ export function reporter(options: ReporterOptions) {
     if (codexRow(row)) rows.set(row.id, row); else rows.delete(row.id);
   };
   async function apply(step: Step) {
-    if ('snapshot' in step) { rows.clear(); for (const row of step.snapshot) keep(row); }
+    if ('snapshot' in step) { rows.clear(); for (const row of step.snapshot) keep(row); through = step.through; }
     else keep(step.row);
+    const replayed = 'seq' in step && !(typeof step.seq === 'number' && step.seq > through);
     const current = [...rows.values()];
     const unknown = current.filter(r => !ours.has(r.pid as number));
     if (unknown.length) {
@@ -100,7 +105,7 @@ export function reporter(options: ReporterOptions) {
       await notify({ hook_event_name: 'SessionStart', session_id: id });
     } else if (known && known !== activity) {
       const previous = activity; activity = known;
-      if (previous) await notify(known === 'busy' ? { hook_event_name: 'Start' } : { hook_event_name: 'Stop', session_id: id });
+      if (previous && !replayed) await notify(known === 'busy' ? { hook_event_name: 'Start' } : { hook_event_name: 'Stop', session_id: id });
     }
   }
   function enqueue(step: Step) { steps.push(step); void drain(); }
@@ -113,17 +118,18 @@ export function reporter(options: ReporterOptions) {
   async function subscribe() {
     retry = undefined;
     if (stopped) return;
-    let seq: number, snapshot: Row[];
+    let seq: number, snapshot: Row[], after: number;
     try {
       seq = (await call(socket, { method: 'hello' })).seq;
       snapshot = await call(socket, { method: 'endpoints' });
       if (!Array.isArray(snapshot)) throw new Error('endpoints did not return rows');
+      after = (await call(socket, { method: 'hello' })).seq;
     } catch { retry = setTimeout(subscribe, retryMs); return; }
     if (stopped) return;
     const c = conn = connect(socket); let buffer = '';
     c.setEncoding('utf8');
     // Events after `seq` replay behind the snapshot; replaying them in order converges on the current rows.
-    c.on('connect', () => { enqueue({ snapshot }); c.write(JSON.stringify({ method: 'subscribe', after_seq: seq }) + '\n'); });
+    c.on('connect', () => { enqueue({ snapshot, through: after }); c.write(JSON.stringify({ method: 'subscribe', after_seq: seq }) + '\n'); });
     c.on('data', (chunk: string) => {
       buffer += chunk; let at: number;
       while ((at = buffer.indexOf('\n')) >= 0) {
@@ -131,7 +137,7 @@ export function reporter(options: ReporterOptions) {
         try {
           const event = JSON.parse(line);
           // A resync is followed by the daemon closing this connection; the reconnection reads a new snapshot.
-          if (String(event.type).startsWith('endpoint.') && event.data?.harness === 'codex') enqueue({ row: event.data });
+          if (String(event.type).startsWith('endpoint.') && event.data?.harness === 'codex') enqueue({ row: event.data, seq: event.seq });
         } catch { /* not an event line */ }
       }
       if (buffer.length > 4 << 20) c.destroy();

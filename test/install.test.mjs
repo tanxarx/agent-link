@@ -103,7 +103,9 @@ if (delay) setTimeout(() => {}, delay);\n`);
 function ownerServer(t) {
   const dir = mkdtempSync(join(tmpdir(), 'al-owner-'));
   const path = join(dir, 'tools.sock');
-  const owner = { path, rows: [], seq: 10, subscribers: new Set(), requests: [], backlog: [] };
+  // afterHello: events that happen just after the next `hello` is answered (between a client's hello and its snapshot);
+  // the daemon then replays them to that client's subscription, whose after_seq is the earlier hello's seq.
+  const owner = { path, rows: [], seq: 10, subscribers: new Set(), requests: [], backlog: [], afterHello: [] };
   const server = createServer(conn => {
     let buffer = '';
     conn.on('error', () => {});
@@ -111,11 +113,12 @@ function ownerServer(t) {
       buffer += d; if (!buffer.includes('\n')) return;
       const request = JSON.parse(buffer.slice(0, buffer.indexOf('\n'))); owner.requests.push(request.method);
       if (request.method === 'subscribe') { // replays events after the client's hello seq first, as the daemon does
-        for (const [type, data] of owner.backlog.splice(0)) conn.write(JSON.stringify({ seq: ++owner.seq, type, data }) + '\n');
+        for (const [seq, type, data] of owner.backlog.splice(0)) conn.write(JSON.stringify({ seq, type, data }) + '\n');
         owner.subscribers.add(conn); conn.on('close', () => owner.subscribers.delete(conn)); return;
       }
       const result = request.method === 'hello' ? { api: 1, seq: owner.seq } : request.method === 'endpoints' ? owner.rows : null;
       conn.end(JSON.stringify(result === null ? { error: { code: 'UNKNOWN_METHOD', message: 'no' } } : { result }) + '\n');
+      if (request.method === 'hello') for (const [type, data] of owner.afterHello.splice(0)) owner.backlog.push([++owner.seq, type, data]);
     });
   });
   server.listen(path);
@@ -271,10 +274,10 @@ test('launcher in a Paradev pane: threads that change during a slow notification
   // A reconnection whose snapshot already shows the switch from thread-t to thread-u while the events that led to it
   // (an activity update of thread-t, its departure, thread-u's join) replay behind it: thread-u is sent exactly once,
   // thread-t is never sent again, and no activity of thread-t is reported.
-  owner.resync();
   owner.rows = [codexRow('thread-u', tui)];
-  owner.backlog = [['endpoint.changed', { ...codexRow('thread-t', tui, { activity: 'busy' }), joined: 1 }],
+  owner.afterHello = [['endpoint.changed', { ...codexRow('thread-t', tui, { activity: 'busy' }), joined: 1 }],
     ['endpoint.left', { ...codexRow('thread-t', tui), joined: 0 }], ['endpoint.joined', { ...codexRow('thread-u', tui), joined: 1 }]];
+  owner.resync();
   await until('the reconnection', () => owner.subscribers.size === 1, 5000);
   await until('thread-u', () => notified().length === 7, 4000);
   await sleep(600);
@@ -318,6 +321,21 @@ test('launcher in a Paradev pane: this pane\'s busy/idle transitions are sent as
   await until('thread-2', () => notified().length === expected.length + 2);
   assert.deepEqual(notified().slice(-2).map(n => JSON.parse(n.argv[0])),
     [{ hook_event_name: 'SessionStart', session_id: 'thread-2' }, { hook_event_name: 'Stop', session_id: 'thread-2' }]);
+  // A reconnection whose snapshot shows thread-2 busy while its earlier idle and the busy that followed replay behind
+  // it: one real transition (idle -> busy), one Start; the replayed older idle is not a Stop.
+  const before = notified().length;
+  owner.rows = [codexRow('thread-2', tui, { activity: 'busy' })];
+  owner.afterHello = [['endpoint.changed', { ...codexRow('thread-2', tui, { activity: 'idle' }), joined: 1 }],
+    ['endpoint.changed', { ...codexRow('thread-2', tui, { activity: 'busy' }), joined: 1 }]];
+  owner.resync();
+  await until('the reconnection', () => owner.subscribers.size === 1, 5000);
+  await until('the Start', () => notified().length === before + 1, 4000);
+  await sleep(600);
+  assert.deepEqual(notified().slice(before).map(n => JSON.parse(n.argv[0])), [{ hook_event_name: 'Start' }]);
+  // After the replay, live transitions are sent again.
+  owner.set([codexRow('thread-2', tui, { activity: 'idle' })]);
+  await until('the Stop', () => notified().length === before + 2);
+  assert.deepEqual(JSON.parse(notified().at(-1).argv[0]), { hook_event_name: 'Stop', session_id: 'thread-2' });
   assert.ok(notified().every(n => n.terminal === pane.SUPERSET_TERMINAL_ID && n.harness === 'codex'));
   assert.equal((await run.release()).status, 7);
 });
