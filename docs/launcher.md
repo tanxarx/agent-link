@@ -72,13 +72,20 @@ executable file. There the launcher changes two things; everywhere else it runs 
    from `endpoints` (read after `hello` and before subscribing from its `seq`, on every
    reconnection, including after a `resync`), then applies the owner socket's `subscribe` events
    one at a time, in stream order, so a thread that changes while an earlier notification is still
-   running is reported too. Rows are kept per Codex process: its newest thread replaces the
-   previous one. The joined Codex endpoint whose
+   running is reported too. Rows are kept per endpoint: an older row replayed behind the snapshot
+   only makes the pane ambiguous for a moment (nothing is sent), so a departed thread is never
+   sent again. Codex subagent threads (endpoint `subagent: true`) are never the pane's thread:
+   while one is open in the TUI, the pane keeps the main thread it last reported. The joined Codex
+   endpoint whose
    `pid` descends from the launching shell (and not from a job the shell already held, such as a
    suspended Codex) is this pane's. Each time its thread id changes (start, `/new`, `/resume`) the
    reporter runs, in the pane's environment,
    `SUPERSET_HOOK_HARNESS=codex notify.sh '{"hook_event_name":"SessionStart","session_id":"<thread id>"}'`,
-   the same call Codex's own SessionStart hook makes. If more than one endpoint matches, it reports
+   the same call Codex's own SessionStart hook makes. After that, each change in that thread's
+   `activity` is sent the same way: idle → busy as `{"hook_event_name":"Start"}`, busy → idle as
+   `{"hook_event_name":"Stop","session_id":"<thread id>"}`. The first state seen for a thread is a
+   baseline (nothing is sent), a repeated state sends nothing, and `unknown` neither sends nor
+   resets. If more than one endpoint matches, it reports
    nothing rather than a wrong id. It is event-driven: no polling of the daemon, and one `ps` only
    when an unknown Codex pid appears. notify.sh runs in its own process group, so stopping the
    reporter also ends a notification still in flight. The launcher kills the reporter when Codex
@@ -87,9 +94,10 @@ executable file. There the launcher changes two things; everywhere else it runs 
    checkout that has not been rebuilt), the launcher says so on stderr before Codex starts, and
    only step 1's change applies.
 
-Trade-off: Codex's native Stop and SessionEnd hooks no longer reach Paradev from a pane. Turn start
-still comes from Paradev's wrapper (it watches the TUI's own session log), and the session's end
-from the wrapper's exit report; turn completion has no source until something forwards it.
+Trade-off: Codex's native hooks no longer reach Paradev from a pane. The reporter's Start/Stop
+stand in for them (turn completion comes from agent-link's `activity`, which also goes busy for a
+peer-message turn in that pane); Paradev's wrapper still sends Start on each typed turn (so a
+duplicate Start is possible) and reports the session's end when Codex exits.
 
 ## Packaged CLI
 

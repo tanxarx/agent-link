@@ -268,22 +268,79 @@ test('launcher in a Paradev pane: threads that change during a slow notification
   for (const id of ['thread-s', 'thread-t']) owner.set([codexRow(id, tui)]);
   await until('both changes after the reconnection', () => notified().length === 6, 4000);
   assert.deepEqual(notified().slice(3).map(n => n.argv), ['thread-r', 'thread-s', 'thread-t'].map(sessionStart));
-  // A snapshot that already shows the newest thread while the events that led to it replay behind it: the replayed
-  // thread is still reported (this process's newest row replaces its previous one), and the pane ends on the newest.
+  // A reconnection whose snapshot already shows the switch from thread-t to thread-u while the events that led to it
+  // (an activity update of thread-t, its departure, thread-u's join) replay behind it: thread-u is sent exactly once,
+  // thread-t is never sent again, and no activity of thread-t is reported.
   owner.resync();
-  owner.rows = [codexRow('thread-v', tui)];
-  owner.backlog = [['endpoint.left', { ...codexRow('thread-t', tui), joined: 0 }], ['endpoint.joined', { ...codexRow('thread-u', tui), joined: 1 }],
-    ['endpoint.left', { ...codexRow('thread-u', tui), joined: 0 }], ['endpoint.joined', { ...codexRow('thread-v', tui), joined: 1 }]];
-  await until('the replayed threads', () => notified().length === 9, 6000);
-  assert.deepEqual(notified().slice(6).map(n => n.argv), ['thread-v', 'thread-u', 'thread-v'].map(sessionStart));
-  await until('the reconnection', () => owner.subscribers.size === 1);
+  owner.rows = [codexRow('thread-u', tui)];
+  owner.backlog = [['endpoint.changed', { ...codexRow('thread-t', tui, { activity: 'busy' }), joined: 1 }],
+    ['endpoint.left', { ...codexRow('thread-t', tui), joined: 0 }], ['endpoint.joined', { ...codexRow('thread-u', tui), joined: 1 }]];
+  await until('the reconnection', () => owner.subscribers.size === 1, 5000);
+  await until('thread-u', () => notified().length === 7, 4000);
+  await sleep(600);
+  assert.deepEqual(notified().slice(6).map(n => n.argv), [sessionStart('thread-u')], 'one notification for one real change');
   // A notification still running when Codex returns ends with the reporter.
   writeFileSync(notifyDelay, '20000');
   owner.set([codexRow('thread-d', tui)]);
-  await until('thread-d to start', () => notified().length === 10 && notifying().length === 1);
+  await until('thread-d to start', () => notified().length === 8 && notifying().length === 1);
   const ended = run.release();
   await until('the reporter and its notification to stop', () => reporters().length === 0 && notifying().length === 0, 1500);
   assert.equal((await ended).status, 7);
+});
+
+test('launcher in a Paradev pane: this pane\'s busy/idle transitions are sent as Start and Stop, once each', async t => {
+  const { launch, paradev, pane, notified, owner } = setup(t);
+  const run = launch(['hi'], paradev);
+  const tui = await run.tui();
+  await until('the reporter to subscribe', () => owner.subscribers.size === 1);
+  const other = activity => codexRow('other-pane', process.pid, { activity });
+  const steps = [
+    ['idle', 'busy', [['SessionStart', 'thread-1']]], // the first state seen is a baseline, not a transition
+    ['busy', 'busy', [['Start']]],
+    ['busy', 'idle', []], // same state again (another pane went idle): nothing
+    ['idle', 'idle', [['Stop', 'thread-1']]],
+    ['unknown', 'busy', []], // unknown neither sends nor resets
+    ['idle', 'busy', []], // still idle as last known: nothing
+    ['busy', 'idle', [['Start']]],
+    ['idle', 'busy', [['Stop', 'thread-1']]],
+  ];
+  const expected = [];
+  for (const [mine, theirs, sends] of steps) {
+    owner.set([other(theirs), codexRow('thread-1', tui, { activity: mine })]);
+    for (const [event, id] of sends) expected.push(id ? { hook_event_name: event, session_id: id } : { hook_event_name: event });
+    await until(`${expected.length} notifications`, () => notified().length === expected.length);
+    await sleep(200);
+    assert.deepEqual(notified().map(n => JSON.parse(n.argv[0])), expected, `after ${mine}/${theirs}`);
+  }
+  // A new thread starts over: SessionStart, its first state is the baseline, then its own transitions.
+  owner.set([codexRow('thread-2', tui, { activity: 'busy' })]);
+  owner.set([codexRow('thread-2', tui, { activity: 'idle' })]);
+  await until('thread-2', () => notified().length === expected.length + 2);
+  assert.deepEqual(notified().slice(-2).map(n => JSON.parse(n.argv[0])),
+    [{ hook_event_name: 'SessionStart', session_id: 'thread-2' }, { hook_event_name: 'Stop', session_id: 'thread-2' }]);
+  assert.ok(notified().every(n => n.terminal === pane.SUPERSET_TERMINAL_ID && n.harness === 'codex'));
+  assert.equal((await run.release()).status, 7);
+});
+
+test('launcher in a Paradev pane: a Codex subagent thread is never reported as the pane\'s session', async t => {
+  const { launch, paradev, notified, owner } = setup(t);
+  const run = launch(['hi'], paradev);
+  const tui = await run.tui();
+  await until('the reporter to subscribe', () => owner.subscribers.size === 1);
+  owner.set([codexRow('main', tui, { activity: 'idle' })]);
+  await until('main', () => notified().length === 1);
+  // Opening a subagent in the TUI rebinds this pane's endpoint to the subagent thread: nothing about it is sent.
+  owner.set([codexRow('sub-1', tui, { subagent: true, activity: 'idle' })]);
+  owner.set([codexRow('sub-1', tui, { subagent: true, activity: 'busy' })]);
+  owner.set([codexRow('sub-1', tui, { subagent: true, activity: 'idle' })]);
+  // A subagent row beside the main thread does not make the pane ambiguous; back on main, the session is unchanged.
+  owner.set([codexRow('sub-2', tui, { subagent: true }), codexRow('main', tui, { activity: 'idle' })]);
+  owner.set([codexRow('main', tui, { activity: 'busy' })]);
+  await until('main\'s own Start', () => notified().length === 2);
+  await sleep(300);
+  assert.deepEqual(notified().map(n => JSON.parse(n.argv[0])),
+    [{ hook_event_name: 'SessionStart', session_id: 'main' }, { hook_event_name: 'Start' }]);
+  assert.equal((await run.release()).status, 7);
 });
 
 test('launcher in a Paradev pane without the reporter: says so, and still starts the daemon without the pane identity', async t => {
