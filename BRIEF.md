@@ -109,3 +109,68 @@ none
 Review: BLOCK — 3 blocking finding(s) (codex, base 39d5822)
 Review verify: BLOCK — 2 unresolved (F1, F2) at ad64b20: F3 fixed (notify.sh in its own process group, ended by stop()).
 Review verify: BLOCK — 2 unresolved (1 not fixed, 1 new from the fixes; ids: F1, F4), latest fixes ad64b20..eb4fe11: F2 fixed (snapshot read before subscribing, applied in order), F3 still fixed; F4 new from the pid-keyed rows.
+
+## Finish
+**Outcome**: blocked
+**Candidate**: 404097f520a0
+**Intent**: fdd24bccbba6 (revision 3)
+**Run**: `source /Users/tanujsharma/Projects/agent-link/.build/install/paradev-pane-session-20261214/agent-link-codex.trial.zsh` in a new Paradev pane, then `codex`
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | Daemon start runs without the pane identity; ensure and TUI keep it | pass | `ex1` |
+| 2 | Pane reports its own thread id on start and each change; never other panes' | pass in code (`ex2`, `ex6` live); FAIL as delivered (review F1) | the final launcher (main checkout) has no reporter until this branch is merged and built there; the trial launcher has it |
+| 3 | Reporter stops with Codex, leaves nothing, never writes to the terminal | pass | `ex3` |
+| 4 | Outside Paradev: unchanged, no reporter | pass | `ex4` |
+| 5 | Paradev resume relaunch stays on agent-link | pass | `ex5` |
+| 6 | Live read-only: reporter sends each real pane's thread id; live processes untouched | pass | `ex6` (shells 7441, 3316, 46479; app-servers, daemon, shells and TUIs unchanged) |
+| 7 | Launchers in a fresh directory; validated launcher byte-identical | pass | `ex7` |
+| 8 | Busy/idle sent as Start/Stop on transitions only, this pane only | pass (live transitions; duplicates right after a reconnection accepted, D2) | `ex8` |
+| 9 | Overlapping snapshot and replay: one SessionStart per real change | FAIL (review F3) | `ex9` passes for the single-pane overlap; the review found a cross-pane case (thread B reopened from another pane during the reconnection) that briefly re-sends A |
+| 10 | Subagent thread never reported as the pane's session | pass with the new daemon (`ex10`); FAIL with the trial launcher (review F2) | the trial launcher still uses main's running daemon, which does not flag subagents |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| build | pass | 0 | 2026-12-14T07:18:05Z | 1 | 7 | current | `npx tsc` |
+| install-tests | pass | 0 | 2026-12-14T07:22:39Z | 24 | 18 | current | `node --test test/install.test.mjs` |
+| mutations | pass | 0 | 2026-12-14T07:30:34Z | 418 | 12 | current | `/private/tmp/claude-501/s/358679376262/scratchpad/mutate.sh /Users/tanujsharma/Projects/agent-link/.build/w` |
+| ex6 | pass | 0 | 2026-12-14T07:29:53Z | 5 | 8 | current | `/private/tmp/claude-501/s/358679376262/scratchpad/ex6.sh /Users/tanujsharma/Projects/agent-link/.build/w` |
+| ex7 | pass | 0 | 2026-12-14T07:29:57Z | 0 | 9 | current | `/private/tmp/claude-501/s/358679376262/scratchpad/ex7.sh /Users/tanujsharma/Projects/agent-link/.build/w` |
+| tests | pass | 0 | 2026-12-14T07:18:06Z | 272 | 7 | current | `npm test` |
+| ex1 | pass | 0 | 2026-12-14T07:23:03Z | 4 | 7 | current | `node --test --test-name-pattern=shared\ daemon\ starts\ without\ the\ pane\ identity\\|without\ the\ reporter test/install.test.mjs` |
+| ex2 | pass | 0 | 2026-12-14T07:23:07Z | 17 | 6 | current | `node --test --test-name-pattern=shared\ daemon\ starts\ without\ the\ pane\ identity\\|skips\ earlier\ jobs\\|slow\ notification test/install.test.mjs` |
+| ex3 | pass | 0 | 2026-12-14T07:23:24Z | 18 | 6 | current | `node --test --test-name-pattern=shared\ daemon\ starts\ without\ the\ pane\ identity\\|reporter\ stops\ when\ the\ launching\ shell\ dies\\|slow\ notification test/install.test.mjs` |
+| ex4 | pass | 0 | 2026-12-14T07:23:42Z | 4 | 6 | current | `node --test --test-name-pattern=outside\ a\ Paradev\ pane\\|TUI\ launches\ attach\\|failed\ daemon\ start test/install.test.mjs` |
+| ex5 | pass | 0 | 2026-12-14T07:23:46Z | 5 | 6 | current | `node --test --test-name-pattern=TUI\ launches\ attach\\|shared\ daemon\ starts\ without\ the\ pane\ identity test/install.test.mjs` |
+| store-proxy | pass | 0 | 2026-12-14T06:11:47Z | 1 | 1 | STALE 6e4cf13b2340 | `node --test --test-name-pattern=subagent\\|cursor:\ migration test/codex-proxy.test.mjs test/owner-api.test.mjs` |
+| ex8 | pass | 0 | 2026-12-14T07:23:51Z | 2 | 3 | current | `node --test --test-name-pattern=busy/idle\ transitions test/install.test.mjs` |
+| ex9 | pass | 0 | 2026-12-14T07:23:53Z | 10 | 3 | current | `node --test --test-name-pattern=slow\ notification test/install.test.mjs` |
+| ex10 | pass | 0 | 2026-12-14T07:24:03Z | 1 | 3 | current | `node --test --test-name-pattern=subagent\\|cursor:\ migration test/install.test.mjs test/codex-proxy.test.mjs test/owner-api.test.mjs` |
+
+Source: .build/builds/b-20261214-codex-panes-report-their-7b3e/checks.log — 15 check name(s) ran, 0 listed but not run, 1 stale. Current candidate: 404097f520a0.
+Latest output per check: /Users/tanujsharma/Projects/agent-link/.git/worktrees/codex-pane-session/build-lane/builds/b-20261214-codex-panes-report-their-7b3e/output/<name>.log (outside the working tree, never committed).
+
+### Tests
+- `test/install.test.mjs`: Paradev pane tests (identity, own thread, earlier jobs, shell death, slow notifications, resync and snapshot/replay overlap, Start/Stop transitions, subagent rows, missing reporter, non-Paradev variants), Paradev resume relaunch argv case.
+- `test/codex-proxy.test.mjs`: subagent threads join flagged; main, forked and older-release threads do not.
+- `test/owner-api.test.mjs`: an old mailbox's endpoint triggers are rebuilt so events carry `subagent`.
+- `mutations`: 19 code mutations and the reporters at ba3a47f, ad64b20 and a1dc1d8 all fail the tests. Full suite 213/213.
+
+### Intent changes since the brief
+- D1 (2026-12-14, rev 2): owner — fix F4 with the eager snapshot and rows per endpoint (example 9); build busy/idle forwarding (example 8); report only a pane's main thread (example 10); leave F1 as it is.
+- D2 (2026-12-14, rev 3): owner ("yeah let it be simple") — no reconnection settling for activity; duplicate or briefly stale Start/Stop right after a reconnection accepted.
+
+### Limitations
+- F1 (owner action): the final launcher needs `dist/pane-session.js` in the main checkout: merge this branch and run `npm run build` there. Until then it warns and only the identity-free daemon start applies; the trial launcher works now.
+- F2 (owner action): the subagent flag lives in the daemon (src/codex.ts, src/store.ts), so example 10 holds only once the main checkout's daemon runs this code (merge, build, daemon restart). With the trial launcher a subagent thread opened in the TUI can still be reported.
+- F3 (open, not repaired per D2's "keep it simple"): during a reconnection, an older `left` event for a thread that was open elsewhere and has since rejoined this pane deletes the newer snapshot row, so the previous thread is re-sent once before the pane ends on the right one. One-line fix: in `keep()`, ignore a row whose `generation` is lower than the stored row's.
+- The running app-server (8142) keeps the first pane's identity until it is restarted.
+- Paradev binding a SessionStart without launchId: unverified live (the requesting session read the host code and expects it to bind).
+- Worktree lives at `.build/w`: from a longer path, `npm test` hangs on macOS's 104-byte socket path limit.
+
+### Review
+**Open blockers**: 3. broken-example: F1 (#2), F2 (#10), F3 (#9). F1 and F2 need the owner's merge, build and daemon restart; F3 has a one-line fix not applied.
+**Non-blocking limitations**: 3 (Paradev host acceptance unverified; app-server keeps its original identity; activity duplicates after reconnection, accepted under D2)
+Review: BLOCK — 3 blocking finding(s) (codex, base 39d5822), revision 3 full review after D2. Earlier rounds this build: revision 1 BLOCK → verify (F3 fixed) → verify (F2 fixed, F4 new); revision 2 BLOCK → verify (F2 fixed, F4 new) → owner simplified (D2).
