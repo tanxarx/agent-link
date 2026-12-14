@@ -2,7 +2,7 @@
 **Build**: b-20261214-codex-panes-report-their-7b3e
 **Format**: 1
 **Started**: 2026-12-14 · **Owner's words**: "Codex panes report their own session id to Paradev (peer request from the "Paradev session resumption after restart" session): the generated launcher starts the shared app-server without the pane's identity and reports the thread id from the pane itself, so Codex panes resume after a crash or restart." (relayed by that session for Tanuj: in Paradev, Codex hooks run inside the shared `codex app-server`, which inherited the first pane's SUPERSET_TERMINAL_ID, so every Codex session's SessionStart/Stop/SessionEnd lands on that pane and most Codex bindings have no resumable id)
-**Intent revision**: 1
+**Intent revision**: 2
 
 ## Goal
 In a Paradev pane, the generated Codex launcher (`agent-link-codex.zsh` from `src/install.ts`) starts the shared app-server without the pane's identity, so shared-server hooks no longer report against the wrong pane, and reports the pane's own Codex thread id to Paradev (SessionStart with `session_id`) each time it changes, so Paradev can resume every Codex pane after a crash or restart. Outside Paradev the launcher behaves as today.
@@ -15,6 +15,9 @@ In a Paradev pane, the generated Codex launcher (`agent-link-codex.zsh` from `sr
 5. Given Paradev's resume relaunch `codex --dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust resume <id>`, when the launcher runs it, then `--remote unix://<proxy>` and `-C "$PWD"` go after `resume`, both bypass flags stay where they were, and the session stays on agent-link.
 6. Given the owner's running agent-link daemon and Codex panes, when the reporter is run read-only against it for an existing Codex pane's shell (with a recording stand-in for notify.sh), then it reports exactly that pane's current thread id as `agent-link list` shows it, and the app-server, daemon and TUIs are untouched (same pids before and after).
 7. Given the finished build, when the new launcher is generated, then it lands in a fresh directory whose path is reported, and `.build/install/validated/agent-link-codex.zsh` in the main checkout is byte-identical before and after.
+8. (added 2026-12-14, D1) Given a Paradev pane, when this pane's matched Codex endpoint's activity goes idle → busy, then notify.sh gets `{"hook_event_name":"Start"}`, and busy → idle gives `{"hook_event_name":"Stop","session_id":"<thread id>"}` (same call, `SUPERSET_HOOK_HARNESS=codex`); a repeated state sends nothing, and activity of an endpoint that is not this pane's is never reported.
+9. (added 2026-12-14, D1) Given a reconnection whose `endpoints` snapshot overlaps events replayed behind it (an activity update of thread A and an A → B switch), when the reporter applies them, then notify.sh gets exactly one SessionStart per real thread change (B once) and the pane ends on the current thread; a departed thread is never re-sent.
+10. (added 2026-12-14, D1) Given a Codex subagent thread (Codex marks it with `parentThreadId` or `source.subAgent`) opened in this pane's TUI, when agent-link binds it, then the reporter does not report it as the pane's session, and the pane's main thread stays the reported one.
 
 ## Constraints
 - Do not kill or restart the running Codex app-server (pid 8142), the agent-link daemon or any Codex TUI: the owner's live sessions use them. Live checks only read.
@@ -24,7 +27,7 @@ In a Paradev pane, the generated Codex launcher (`agent-link-codex.zsh` from `sr
 - No permission, approval or sandbox option is added to or removed from any Codex call.
 
 ## Exclusions
-- Forwarding agent-link idle/busy activity as Start/Stop events: proposed in the report, not built.
+- (Moved into scope by D1: busy/idle forwarding is example 8.)
 - Restarting the existing app-server so it drops the first pane's identity: owner action after switching launchers.
 - Any change to Paradev (notify.sh, its codex wrapper, host).
 - Pushing or opening a PR: not asked for.
@@ -36,16 +39,17 @@ In a Paradev pane, the generated Codex launcher (`agent-link-codex.zsh` from `sr
 - A Codex process already running under this shell when the launcher starts (a suspended job) is not this launch's: its endpoints are excluded.
 
 ## Decisions
-- none
+- D1 (2026-12-14, rev 2): owner (relayed by the "Paradev session resumption after restart" session) — fix review F4 with the eager snapshot and rows keyed by endpoint id (example 9); build busy/idle forwarding as Start/Stop (example 8, removed from Exclusions); report only a pane's main thread if agent-link can tell subagent threads apart (example 10; Codex 0.177.4's Thread has `parentThreadId` and `source.subAgent`, so it can); leave F1 as it is (no merge, push or build in main; regenerate the trial launcher if it changes).
 
 ## Working notes
 - Pre-existing work, never stage: the main checkout's uncommitted `docs/spawn.md`, `skills/agent-link/SKILL.md`, `src/router.ts`, `src/workers.ts`, `test/router.test.mjs`, `test/spawn.test.mjs`, `docs/suggestions/claude-subagent-codex.md` (another session's, 2026-12-13). This worktree (`.claude/worktrees/codex-pane-session`, branch `build/codex-pane-session` from 247fc42) does not carry them.
 - Facts found: the Codex proxy unbinds (endpoint leaves) and joins a new endpoint when a tunnel's thread changes; the pid is filled in after join by an lsof lookup (`endpoint.changed`). Endpoint rows changing emit `endpoint.*` events on the owner `subscribe` stream. Paradev's wrapper runs the real binary as a child and, with pane identity, reports SessionEnd when even `codex app-server daemon start` exits; dropping the identity for that call also stops that.
 - Worktree moved (2026-12-14) from `.claude/worktrees/codex-pane-session` to `.build/w` (git-ignored in the main checkout): from the longer path, other test files' unix sockets under `<checkout>/.build/runtime/…` exceeded macOS's 104-byte limit (111) and `npm test` hung; from `.build/w` they fit. Not caused by this change.
 - Deliverable launchers in `/Users/tanujsharma/Projects/agent-link/.build/install/paradev-pane-session-20261214/`: `agent-link-codex.zsh` (rendered for the main checkout's `dist/`; its reporter needs `dist/pane-session.js` there, i.e. this branch merged and `npm run build` in main; until then it warns and only the identity-free daemon start applies) and `agent-link-codex.trial.zsh` (identical except `session=` points at this worktree's built reporter, so it works now; `ensure` still runs from main's dist, so no daemon is ever started from the worktree). Review F1: building main's `dist/` is outside this build's constraints, hence the trial file.
+- Resume 2026-12-14 (D1): fresh repair budget. Subagent plan: additive `subagent` column on endpoints (store migration like left_at/activity/pid), set by the proxy's bind() from `parentThreadId`/`source.subAgent`, exposed as boolean by `endpoints`, raw 0/1 in events; the reporter ignores subagent rows (the pane keeps its last main thread). Peer behaviour of agent-link unchanged. Activity: per matched thread, the first state seen is the baseline (no event), later busy/idle transitions send Start/Stop; `unknown` neither sends nor resets. Paradev side (peer read notifications.ts:90-189): launchId optional, agentSessionId stored from agent.sessionId; not verified live.
 - Plan: `src/pane-session.ts` (dist/pane-session.js): subscribe to the owner socket, on start and on each Codex endpoint event read `endpoints`, match by pid ancestry (`ps -axo pid=,ppid=`, cached per endpoint), run notify.sh on a new id, exit when the shell is gone or on SIGTERM. Launcher: Paradev mode = terminal id + executable notify.sh; `env -u` for daemon start; start the reporter `&!` with output to /dev/null; `always` block kills it after Codex returns.
 
-## Finish
+## Earlier finish: incomplete (2026-12-14)
 **Outcome**: incomplete
 **Candidate**: 15371940e3f2
 **Intent**: 6c069ff5075c (revision 1)
