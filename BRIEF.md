@@ -44,3 +44,62 @@ In a Paradev pane, the generated Codex launcher (`agent-link-codex.zsh` from `sr
 - Worktree moved (2026-12-14) from `.claude/worktrees/codex-pane-session` to `.build/w` (git-ignored in the main checkout): from the longer path, other test files' unix sockets under `<checkout>/.build/runtime/…` exceeded macOS's 104-byte limit (111) and `npm test` hung; from `.build/w` they fit. Not caused by this change.
 - Deliverable launchers in `/Users/tanujsharma/Projects/agent-link/.build/install/paradev-pane-session-20261214/`: `agent-link-codex.zsh` (rendered for the main checkout's `dist/`; its reporter needs `dist/pane-session.js` there, i.e. this branch merged and `npm run build` in main; until then it warns and only the identity-free daemon start applies) and `agent-link-codex.trial.zsh` (identical except `session=` points at this worktree's built reporter, so it works now; `ensure` still runs from main's dist, so no daemon is ever started from the worktree). Review F1: building main's `dist/` is outside this build's constraints, hence the trial file.
 - Plan: `src/pane-session.ts` (dist/pane-session.js): subscribe to the owner socket, on start and on each Codex endpoint event read `endpoints`, match by pid ancestry (`ps -axo pid=,ppid=`, cached per endpoint), run notify.sh on a new id, exit when the shell is gone or on SIGTERM. Launcher: Paradev mode = terminal id + executable notify.sh; `env -u` for daemon start; start the reporter `&!` with output to /dev/null; `always` block kills it after Codex returns.
+
+## Finish
+**Outcome**: incomplete
+**Candidate**: 15371940e3f2
+**Intent**: 6c069ff5075c (revision 1)
+**Run**: `source /Users/tanujsharma/Projects/agent-link/.build/install/paradev-pane-session-20261214/agent-link-codex.trial.zsh` in a new Paradev pane, then `codex`
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | Daemon start runs without the 8 pane-identity vars; ensure and TUI keep them | pass | `ex1` |
+| 2 | Pane reports its own thread id on start and each change; never other panes', departed or non-Codex | FAIL (review F1, F4 open) | `ex2` passes, but review F4: when a reconnection snapshot overlaps replayed events, a departed thread can be re-sent (A → B → A → B) before it settles on the current one; F1: the main-checkout launcher has no reporter until this branch is merged and built there |
+| 3 | Reporter stops with Codex (normal, error, signal), leaves nothing, never writes to the terminal | pass | `ex3` (F3 fixed and verified) |
+| 4 | Outside Paradev: unchanged calls, no reporter | pass | `ex4` |
+| 5 | Paradev resume relaunch keeps --remote/-C after `resume` | pass | `ex5` |
+| 6 | Live, read-only: reporter sends the real pane's thread id; live processes untouched | pass | `ex6` (shells 7960 and 3316; app-server 8142, daemon 1446 and both TUIs unchanged) |
+| 7 | Launcher generated into a fresh directory; validated launcher byte-identical | pass | `ex7` |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| build | pass | 0 | 2026-12-14T05:42:27Z | 1 | 3 | current | `npx tsc` |
+| install-tests | pass | 0 | 2026-12-14T05:46:51Z | 22 | 10 | current | `node --test test/install.test.mjs` |
+| mutations | pass | 0 | 2026-12-14T05:48:02Z | 242 | 5 | current | `/private/tmp/claude-501/s/358679376262/scratchpad/mutate.sh /Users/tanujsharma/Projects/agent-link/.build/w` |
+| ex6 | pass | 0 | 2026-12-14T05:52:05Z | 3 | 4 | current | `/private/tmp/claude-501/s/358679376262/scratchpad/ex6.sh /Users/tanujsharma/Projects/agent-link/.build/w 7960 3316` |
+| ex7 | pass | 0 | 2026-12-14T05:52:07Z | 0 | 6 | current | `/private/tmp/claude-501/s/358679376262/scratchpad/ex7.sh /Users/tanujsharma/Projects/agent-link/.build/w` |
+| tests | pass | 0 | 2026-12-14T05:42:28Z | 263 | 3 | current | `npm test` |
+| ex1 | pass | 0 | 2026-12-14T05:47:13Z | 4 | 3 | current | `node --test --test-name-pattern=shared\ daemon\ starts\ without\ the\ pane\ identity\\|without\ the\ reporter test/install.test.mjs` |
+| ex2 | pass | 0 | 2026-12-14T05:47:17Z | 18 | 3 | current | `node --test --test-name-pattern=shared\ daemon\ starts\ without\ the\ pane\ identity\\|skips\ earlier\ jobs\\|slow\ notification test/install.test.mjs` |
+| ex3 | pass | 0 | 2026-12-14T05:47:35Z | 18 | 3 | current | `node --test --test-name-pattern=shared\ daemon\ starts\ without\ the\ pane\ identity\\|reporter\ stops\ when\ the\ launching\ shell\ dies\\|slow\ notification test/install.test.mjs` |
+| ex4 | pass | 0 | 2026-12-14T05:47:53Z | 4 | 3 | current | `node --test --test-name-pattern=outside\ a\ Paradev\ pane\\|TUI\ launches\ attach\\|failed\ daemon\ start test/install.test.mjs` |
+| ex5 | pass | 0 | 2026-12-14T05:47:57Z | 5 | 3 | current | `node --test --test-name-pattern=TUI\ launches\ attach\\|shared\ daemon\ starts\ without\ the\ pane\ identity test/install.test.mjs` |
+
+Source: .build/builds/b-20261214-codex-panes-report-their-7b3e/checks.log — 11 check name(s) ran, 0 listed but not run, 0 stale. Current candidate: 15371940e3f2.
+Latest output per check: /Users/tanujsharma/Projects/agent-link/.git/worktrees/codex-pane-session/build-lane/builds/b-20261214-codex-panes-report-their-7b3e/output/<name>.log (outside the working tree, never committed).
+
+### Tests
+- `test/install.test.mjs` extended: fixture codex records pane vars and can hold as a TUI with a grandchild process; stand-in owner socket (hello, endpoints, subscribe with per-row events, resync, replay backlog); recording notify.sh with an adjustable delay. New tests: Paradev pane end to end, shell death and earlier jobs, slow notifications/resync/replay, missing reporter warning, non-Paradev variants; Paradev resume relaunch added to the argv table.
+- `mutations`: 14 mutations (incl. the reviewed and first-verified reporters) all fail the tests.
+- Full suite reused: 210/210.
+
+### Intent changes since the brief
+none
+
+### Limitations
+- F4 (regression, open): rows are kept per Codex pid since a1dc1d8; a replayed older row for the same pid then replaces the newer snapshot row and is re-sent. Suggested fix: keep the eager snapshot from a1dc1d8 (it is what fixed F2) but key rows by endpoint id again, as in ad64b20; drop the replay-overlap test's expectation of re-sending.
+- F1 (broken-example #2, open): `agent-link-codex.zsh` (for the main checkout) has a reporter only once this branch is merged and `npm run build` runs in main; until then it warns on stderr and only the identity-free daemon start applies. `agent-link-codex.trial.zsh` uses this worktree's built reporter and works now (`ensure` still from main). Building main's `dist/` was out of bounds: it holds another session's uncommitted edits and is the live install.
+- The existing app-server (pid 8142) keeps the first pane's identity until it restarts; restarting it is the owner's call.
+- Paradev binding a SessionStart sent outside a Codex hook (no launchId) is unverified: no new Paradev pane was started.
+- Trade-off: Codex's native Stop/SessionEnd no longer reach Paradev from a pane. Proposal, not built: the reporter already sees each endpoint's `activity` (busy/idle) and could send Start/Stop for this pane's thread.
+- Each reporter holds one owner `subscribe` connection, one per Codex pane.
+- A Codex subagent thread opened in the TUI would rebind the pane's endpoint and could be reported as the pane's session.
+
+### Review
+**Open blockers**: 2. broken-example: F1; regression: F4
+**Non-blocking limitations**: 1 (Paradev host acceptance unverified)
+Review: BLOCK — 3 blocking finding(s) (codex, base 39d5822)
+Review verify: BLOCK — 2 unresolved (F1, F2) at ad64b20: F3 fixed (notify.sh in its own process group, ended by stop()).
+Review verify: BLOCK — 2 unresolved (1 not fixed, 1 new from the fixes; ids: F1, F4), latest fixes ad64b20..eb4fe11: F2 fixed (snapshot read before subscribing, applied in order), F3 still fixed; F4 new from the pid-keyed rows.
