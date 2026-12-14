@@ -50,6 +50,40 @@ Argument rules:
   and any call that already names `--remote` or `--no-daemon`.
 - No permission, approval or sandbox option is ever added or removed; the caller's are kept.
 
+### In a Paradev pane
+
+Under agent-link every Codex pane runs `codex --remote`, so Codex's native hooks (SessionStart,
+Stop, SessionEnd) fire inside the shared `codex app-server`, not in the pane. The server inherits
+the environment of whichever pane started it, so without the steps below every Codex session's
+hooks report against that one pane, and Paradev records no resumable session id for the others.
+
+A pane counts as a Paradev pane when it has a terminal id (`SUPERSET_TERMINAL_ID`, or
+`PARADEV_TERMINAL_ID`) and `$SUPERSET_HOME_DIR/hooks/notify.sh` (or `$PARADEV_HOME_DIR/…`) is an
+executable file. There the launcher changes two things; everywhere else it runs as above.
+
+1. Step 1 runs with `SUPERSET_`/`PARADEV_` `TERMINAL_ID`, `TAB_ID`, `PANE_ID` and `WORKSPACE_ID`
+   unset, for that command only. notify.sh then exits early for hooks that fire in the shared
+   server instead of reporting them against the wrong pane. (Paradev's codex wrapper also stops
+   reporting a SessionEnd for the pane when `daemon start` returns.) `ensure` and the TUI keep the
+   pane's identity. An app-server that is already running keeps the environment it started with
+   until it is restarted.
+2. While the TUI runs, `node <root>/dist/pane-session.js <notify.sh> <shell pid> [job pids]` runs
+   in the background (disowned, no terminal output). It follows the owner socket's `subscribe`
+   stream and, on each Codex endpoint event, reads `endpoints`. The joined Codex endpoint whose
+   `pid` descends from the launching shell (and not from a job the shell already held, such as a
+   suspended Codex) is this pane's. Each time its thread id changes (start, `/new`, `/resume`) the
+   reporter runs, in the pane's environment,
+   `SUPERSET_HOOK_HARNESS=codex notify.sh '{"hook_event_name":"SessionStart","session_id":"<thread id>"}'`,
+   the same call Codex's own SessionStart hook makes. If more than one endpoint matches, it reports
+   nothing rather than a wrong id. It is event-driven: no polling of the daemon, and one `ps` only
+   when an unknown Codex pid appears. The launcher kills it when Codex returns (a zsh `always`
+   block, so also on an interrupt); if the shell itself dies, the reporter notices within 2 s and
+   exits. If `dist/pane-session.js` is missing, only step 1's change applies.
+
+Trade-off: Codex's native Stop and SessionEnd hooks no longer reach Paradev from a pane. Turn start
+still comes from Paradev's wrapper (it watches the TUI's own session log), and the session's end
+from the wrapper's exit report; turn completion has no source until something forwards it.
+
 ## Packaged CLI
 
 - `agent-link ensure` (`node <root>/dist/cli.js ensure`): honour `AGENT_LINK_STATE`; start
@@ -70,7 +104,11 @@ Argument rules:
 TOML with Python's `tomllib` and the plist with `plutil`, and checks that rendering creates no
 files. Authoring-time mutation checks in the isolated launcher lane killed all six tested
 regressions; those check receipts remain in `.build/checks.log`. These local tests own argv
-construction and failure handling, not native TUI behavior.
+construction and failure handling, not native TUI behavior. The Paradev tests add a recording
+notify.sh and a stand-in owner socket: the daemon start sees no pane identity, the reporter sends
+each new thread id of this pane's Codex (a grandchild of the shell) and never another pane's, a
+departed one or a non-Codex one, earlier jobs are skipped, and the reporter is gone when Codex
+returns or the shell is killed.
 
 `npm run check:ex6` separately passed real native Codex request/reply, close, resume and fork:
 resume preserved the original endpoint with a new generation, fork joined a distinct native

@@ -6,14 +6,21 @@
 // resume/fork behaviour, which the parent checks against real Codex.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync, execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
+import { createServer } from 'node:net';
 import { templates } from '../dist/install.js';
 
 const node = process.execPath;
 const awkward = `it's $HOME "q" \`x\` \\ & <y>`;
+const paneVars = ['TERMINAL_ID', 'TAB_ID', 'PANE_ID', 'WORKSPACE_ID'].flatMap(v => [`SUPERSET_${v}`, `PARADEV_${v}`]);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function until(what, fn, ms = 5000) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(25)) { const v = fn(); if (v) return v; }
+  throw new Error(`timed out waiting for ${what}`);
+}
 
 function setup(t) {
   mkdirSync('.build/runtime', { recursive: true, mode: 0o700 });
@@ -26,11 +33,20 @@ function setup(t) {
   const record = kind => `#!${node}
 const { appendFileSync } = require('node:fs');
 appendFileSync(${JSON.stringify(log)}, JSON.stringify({ kind: ${JSON.stringify(kind)}, argv: process.argv.slice(2),
-  state: process.env.AGENT_LINK_STATE ?? null }) + '\\n');`;
+  state: process.env.AGENT_LINK_STATE ?? null,
+  pane: Object.fromEntries(${JSON.stringify(paneVars)}.filter(k => k in process.env).map(k => [k, process.env[k]])) }) + '\\n');`;
   writeFileSync(join(bin, 'codex'), `${record('codex')}
 const a = process.argv.slice(2);
 if (a.join(' ') === 'app-server daemon start') { process.stdout.write('{"status":"started"}\\n'); process.exit(+(process.env.FAKE_DAEMON_EXIT ?? 0)); }
-process.exit(7);\n`);
+const hold = process.env.FAKE_TUI_HOLD;
+if (hold) { // a TUI that runs until released; its grandchild stands in for the real binary under a wrapper
+  const tui = require('node:child_process').spawn('/bin/sleep', ['600'], { stdio: 'ignore' });
+  require('node:fs').writeFileSync(hold + '/pid', String(tui.pid));
+  const started = Date.now(), { existsSync } = require('node:fs');
+  setInterval(() => { // released, its test gone, or a stuck test: never outlive it
+    if (existsSync(hold + '/release') || !existsSync(hold) || Date.now() - started > 60000) { tui.kill(); process.exit(7); }
+  }, 25);
+} else process.exit(7);\n`);
   chmodSync(join(bin, 'codex'), 0o755);
   writeFileSync(join(root, 'dist', 'cli.js'), `${record('ensure').replace(/^#!.*\n/, '')}
 process.stdout.write(process.env.FAKE_ENSURE_OUT ?? '/tmp/agent-link proxy.sock\\n');
@@ -45,7 +61,63 @@ process.exit(+(process.env.FAKE_ENSURE_EXIT ?? 0));\n`);
     const calls = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : [];
     return { status: r.status, stderr: r.stderr, calls };
   };
-  return { base, root, state, work, files, run };
+  symlinkSync(resolve('dist/pane-session.js'), join(root, 'dist', 'pane-session.js'));
+  // A Paradev pane: its identity, a recording notify.sh, and a stand-in for agent-link's owner socket.
+  const home = join(base, `pane home ${awkward}`), notifyLog = join(base, 'notify.jsonl');
+  mkdirSync(join(home, 'hooks'), { recursive: true });
+  const notify = join(home, 'hooks', 'notify.sh');
+  writeFileSync(notify, `#!${node}
+require('node:fs').appendFileSync(${JSON.stringify(notifyLog)}, JSON.stringify({ argv: process.argv.slice(2),
+  terminal: process.env.SUPERSET_TERMINAL_ID ?? null, harness: process.env.SUPERSET_HOOK_HARNESS ?? null }) + '\\n');\n`);
+  chmodSync(notify, 0o755);
+  const pane = Object.fromEntries(paneVars.map(k => [k, `${k.toLowerCase()} ${awkward}`]));
+  const paradev = { ...pane, SUPERSET_HOME_DIR: home };
+  const notified = () => existsSync(notifyLog) ? readFileSync(notifyLog, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : [];
+  const reporters = () => execFileSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8' }).split('\n')
+    .filter(l => l.includes('pane-session.js') && l.includes(home));
+  const owner = ownerServer(t);
+  // Runs the launcher without blocking this process (the owner stand-in must answer); the TUI holds until released.
+  const launch = (args, env = {}, script = 'codex "$@"') => {
+    rmSync(log, { force: true });
+    const hold = mkdtempSync(join(base, 'hold-'));
+    const child = spawn('/bin/zsh', ['-f', '-c', `source "$1"; shift; ${script}`, 'zsh', launcher, ...args],
+      { cwd: work, env: { PATH: `${bin}:/usr/bin:/bin`, HOME: base, AGENT_LINK_SOCKET: owner.path, FAKE_TUI_HOLD: hold, ...env } });
+    let stdout = '', stderr = '';
+    child.stdout.on('data', d => stdout += d); child.stderr.on('data', d => stderr += d);
+    const done = new Promise(r => child.on('exit', (status, signal) => r({ status, signal, stdout, stderr })));
+    t.after(() => { try { writeFileSync(join(hold, 'release'), ''); } catch {} child.kill('SIGKILL'); });
+    const tui = () => until('the TUI', () => existsSync(join(hold, 'pid')) && +readFileSync(join(hold, 'pid'), 'utf8'));
+    const release = () => { writeFileSync(join(hold, 'release'), ''); return done; };
+    const calls = () => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : [];
+    return { child, done, tui, release, calls };
+  };
+  return { base, root, state, work, files, run, launch, pane, paradev, home, notify, notified, reporters, owner };
+}
+
+/** agent-link's owner socket as the reporter uses it: hello, endpoints (joined rows) and a subscribe stream. */
+function ownerServer(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'al-owner-'));
+  const path = join(dir, 'tools.sock');
+  const owner = { path, rows: [], seq: 10, subscribers: new Set(), requests: [] };
+  const server = createServer(conn => {
+    let buffer = '';
+    conn.on('error', () => {});
+    conn.on('data', d => {
+      buffer += d; if (!buffer.includes('\n')) return;
+      const request = JSON.parse(buffer.slice(0, buffer.indexOf('\n'))); owner.requests.push(request.method);
+      if (request.method === 'subscribe') { owner.subscribers.add(conn); conn.on('close', () => owner.subscribers.delete(conn)); return; }
+      const result = request.method === 'hello' ? { api: 1, seq: owner.seq } : request.method === 'endpoints' ? owner.rows : null;
+      conn.end(JSON.stringify(result === null ? { error: { code: 'UNKNOWN_METHOD', message: 'no' } } : { result }) + '\n');
+    });
+  });
+  server.listen(path);
+  t.after(() => { for (const c of owner.subscribers) c.destroy(); server.close(); rmSync(dir, { recursive: true, force: true }); });
+  /** Replace the endpoint rows and announce one endpoint change, as the daemon does on join, leave, pid or activity. */
+  owner.set = (rows, harness = 'codex') => {
+    owner.rows = rows;
+    for (const c of owner.subscribers) c.write(JSON.stringify({ seq: ++owner.seq, type: 'endpoint.changed', data: { harness } }) + '\n');
+  };
+  return owner;
 }
 
 test('launcher: TUI launches attach to the proxy in the caller folder; other commands pass through', t => {
@@ -59,6 +131,9 @@ test('launcher: TUI launches attach to the proxy in the caller folder; other com
     [['resume', '--last'], ['resume', ...remote, ...here, '--last']],
     [['-m', 'o3', 'resume', 'abc-id', 'continue'], ['-m', 'o3', 'resume', ...remote, ...here, 'abc-id', 'continue']],
     [['fork', 'abc-id'], ['fork', ...remote, ...here, 'abc-id']],
+    // Paradev's resume relaunch after a crash or restart stays on agent-link.
+    [['--dangerously-bypass-approvals-and-sandbox', '--dangerously-bypass-hook-trust', 'resume', 'abc-id'],
+      ['--dangerously-bypass-approvals-and-sandbox', '--dangerously-bypass-hook-trust', 'resume', ...remote, ...here, 'abc-id']],
     [['resume', '-C', '/elsewhere', '--last'], ['resume', ...remote, '-C', '/elsewhere', '--last']],
     [['-C/x', 'hi'], [...remote, '-C/x', 'hi']],
     [['--cd=/x'], [...remote, '--cd=/x']],
@@ -99,6 +174,85 @@ test('launcher: a failed daemon start or ensure stops the launch with its exit s
     assert.equal(bad.status, 1, JSON.stringify(out));
     assert.match(bad.stderr, /one absolute socket path/);
     assert.deepEqual(bad.calls.map(c => c.kind), ['codex', 'ensure']);
+  }
+});
+
+const resumeArgs = ['--dangerously-bypass-approvals-and-sandbox', '--dangerously-bypass-hook-trust', 'resume', 'abc-id'];
+const codexRow = (native, pid, extra = {}) => ({ id: `ep_${native}`, harness: 'codex', native, joined: true, left_at: null, pid, ...extra });
+const sessionStart = id => [JSON.stringify({ hook_event_name: 'SessionStart', session_id: id })];
+
+test('launcher in a Paradev pane: the shared daemon starts without the pane identity; the pane reports its own thread', async t => {
+  const { launch, work, pane, paradev, notified, reporters, owner } = setup(t);
+  // The shell outlives Codex, as an interactive pane's does: the launcher itself must stop the reporter.
+  const run = launch(resumeArgs, paradev, 'codex "$@"; s=$?; sleep 3; exit $s');
+  const tui = await run.tui();
+  const calls = run.calls();
+  assert.deepEqual(calls.map(c => [c.kind, c.argv]), [['codex', ['app-server', 'daemon', 'start']], ['ensure', ['ensure']],
+    ['codex', [...resumeArgs.slice(0, 3), '--remote', 'unix:///tmp/agent-link proxy.sock', '-C', work, 'abc-id']]]);
+  assert.deepEqual(calls[0].pane, {}, 'daemon start must not inherit any pane identity');
+  assert.deepEqual(calls[1].pane, pane); assert.deepEqual(calls[2].pane, pane, 'ensure and the TUI keep the pane identity');
+
+  await until('the reporter to subscribe', () => owner.subscribers.size === 1);
+  assert.equal(reporters().length, 1);
+  // Other panes' Codex, a departed endpoint and a non-Codex endpoint in this pane are never this pane's thread;
+  // if any of them counted, the pane would be ambiguous and report nothing.
+  const others = [codexRow('other-pane', process.pid), codexRow('departed', tui, { left_at: 5 }),
+    { ...codexRow('claude-here', tui), harness: 'claude' }];
+  owner.set([...others, codexRow('thread-1', tui)]);
+  await until('thread-1', () => notified().length === 1);
+  owner.set([...others, codexRow('thread-1', tui, { activity: 'busy' })]); // same thread again: not re-sent
+  owner.set([...others, codexRow('thread-2', tui)]); // /new or /resume in the TUI
+  await until('thread-2', () => notified().length === 2);
+  await sleep(300);
+  assert.deepEqual(notified(), ['thread-1', 'thread-2'].map(id =>
+    ({ argv: sessionStart(id), terminal: pane.SUPERSET_TERMINAL_ID, harness: 'codex' })));
+
+  const ended = run.release();
+  await until('the reporter to stop when Codex returns', () => reporters().length === 0, 1500);
+  assert.equal(run.child.exitCode, null, 'stopped by the launcher, not by the shell exiting');
+  const end = await ended;
+  assert.equal(end.status, 7, "Codex's exit status is the launcher's");
+  assert.equal(end.stdout + end.stderr, '', 'nothing reaches the terminal');
+});
+
+test('launcher in a Paradev pane: the reporter stops when the launching shell dies, and skips earlier jobs', async t => {
+  const { launch, paradev, notified, reporters, owner } = setup(t);
+  for (const signal of ['SIGKILL', 'SIGHUP']) {
+    const run = launch(['hi'], paradev, 'sleep 600 & codex "$@"');
+    const tui = await run.tui();
+    await until('the reporter to subscribe', () => owner.subscribers.size === 1);
+    const earlier = +execFileSync('pgrep', ['-P', String(run.child.pid), 'sleep'], { encoding: 'utf8' }).trim();
+    t.after(() => { try { process.kill(earlier); } catch {} });
+    const before = notified().length;
+    // A Codex the shell already ran as a job is not this launch's: excluded, so this pane is not ambiguous.
+    owner.set([codexRow(`earlier-${signal}`, earlier), codexRow(`mine-${signal}`, tui)]);
+    await until('this launch\'s thread', () => notified().length === before + 1);
+    assert.deepEqual(notified().at(-1).argv, sessionStart(`mine-${signal}`));
+    run.child.kill(signal);
+    await run.done;
+    await until(`the reporter to stop after ${signal}`, () => reporters().length === 0, 4500);
+    process.kill(earlier); await run.release();
+    await until('the subscription to close', () => owner.subscribers.size === 0);
+  }
+});
+
+test('launcher outside a Paradev pane: unchanged calls and no reporter', async t => {
+  const { launch, notify, pane, paradev, reporters, owner } = setup(t);
+  const variants = [
+    ['no terminal id', { SUPERSET_HOME_DIR: paradev.SUPERSET_HOME_DIR }, {}],
+    ['notify.sh missing', { ...pane, SUPERSET_HOME_DIR: '/nonexistent' }, pane],
+    ['notify.sh not executable', paradev, pane],
+  ];
+  for (const [what, env, inherited] of variants) {
+    if (what === 'notify.sh not executable') chmodSync(notify, 0o644);
+    const run = launch(['hi'], env);
+    await run.tui(); await sleep(600);
+    const calls = run.calls();
+    assert.deepEqual(calls.map(c => c.kind), ['codex', 'ensure', 'codex'], what);
+    for (const c of calls) assert.deepEqual(c.pane, inherited, `${what}: ${c.kind} keeps the caller's environment`);
+    assert.deepEqual(owner.requests, [], `${what}: no reporter contacted agent-link`);
+    assert.equal(reporters().length, 0, what);
+    assert.equal((await run.release()).status, 7);
   }
 });
 
