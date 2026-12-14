@@ -2,7 +2,7 @@
 **Build**: b-20261214-codex-panes-report-their-7b3e
 **Format**: 1
 **Started**: 2026-12-14 · **Owner's words**: "Codex panes report their own session id to Paradev (peer request from the "Paradev session resumption after restart" session): the generated launcher starts the shared app-server without the pane's identity and reports the thread id from the pane itself, so Codex panes resume after a crash or restart." (relayed by that session for Tanuj: in Paradev, Codex hooks run inside the shared `codex app-server`, which inherited the first pane's SUPERSET_TERMINAL_ID, so every Codex session's SessionStart/Stop/SessionEnd lands on that pane and most Codex bindings have no resumable id)
-**Intent revision**: 2
+**Intent revision**: 3
 
 ## Goal
 In a Paradev pane, the generated Codex launcher (`agent-link-codex.zsh` from `src/install.ts`) starts the shared app-server without the pane's identity, so shared-server hooks no longer report against the wrong pane, and reports the pane's own Codex thread id to Paradev (SessionStart with `session_id`) each time it changes, so Paradev can resume every Codex pane after a crash or restart. Outside Paradev the launcher behaves as today.
@@ -28,6 +28,7 @@ In a Paradev pane, the generated Codex launcher (`agent-link-codex.zsh` from `sr
 
 ## Exclusions
 - (Moved into scope by D1: busy/idle forwarding is example 8.)
+- Exact Start/Stop across a reconnection to agent-link (D2): right after the reporter reconnects, an older busy/idle replayed behind the snapshot may produce a duplicate or briefly stale Start/Stop; the next live change corrects it. Thread ids (SessionStart) stay exact (example 9).
 - Restarting the existing app-server so it drops the first pane's identity: owner action after switching launchers.
 - Any change to Paradev (notify.sh, its codex wrapper, host).
 - Pushing or opening a PR: not asked for.
@@ -40,6 +41,7 @@ In a Paradev pane, the generated Codex launcher (`agent-link-codex.zsh` from `sr
 
 ## Decisions
 - D1 (2026-12-14, rev 2): owner (relayed by the "Paradev session resumption after restart" session) — fix review F4 with the eager snapshot and rows keyed by endpoint id (example 9); build busy/idle forwarding as Start/Stop (example 8, removed from Exclusions); report only a pane's main thread if agent-link can tell subagent threads apart (example 10; Codex 0.177.4's Thread has `parentThreadId` and `source.subAgent`, so it can); leave F1 as it is (no merge, push or build in main; regenerate the trial launcher if it changes).
+- D2 (2026-12-14, rev 3): owner ("yeah let it be simple", after asking why so much was needed) — no reconnection settling for activity: the reporter as of 5c140f3 (eager snapshot, rows per endpoint, no second hello or replay window). Duplicate or briefly stale Start/Stop right after a reconnection is accepted (Exclusions); the review's activity-replay findings (rev 2 F2, verify F4) are covered by this exclusion.
 
 ## Working notes
 - Pre-existing work, never stage: the main checkout's uncommitted `docs/spawn.md`, `skills/agent-link/SKILL.md`, `src/router.ts`, `src/workers.ts`, `test/router.test.mjs`, `test/spawn.test.mjs`, `docs/suggestions/claude-subagent-codex.md` (another session's, 2026-12-13). This worktree (`.claude/worktrees/codex-pane-session`, branch `build/codex-pane-session` from 247fc42) does not carry them.
