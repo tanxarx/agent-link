@@ -363,6 +363,28 @@ test('native Codex proxy: pinned name survives a rejoin with a new generation an
   assert.equal(back.name, 'codex-00000001', 'a non-spawned Codex endpoint keeps its first name');
 });
 
+// A subagent thread opened in the TUI joins like any thread, but flagged, so owners can tell it from the main thread
+// (the Paradev pane reporter never reports it as the pane's session). Codex marks one with parentThreadId or source.subAgent.
+test('native Codex proxy: subagent threads join flagged; main and forked threads do not', async t => {
+  const f = await scripted(t);
+  const tui = await f.tui(); await tui.rpc('initialize', { clientInfo: { name: 'sub' } });
+  const cases = [
+    ['main-thread', { source: 'cli', parentThreadId: null }, false],
+    ['spawned-sub', { source: { subAgent: { thread_spawn: { parent_thread_id: 'main-thread', depth: 1 } } }, parentThreadId: 'main-thread' }, true],
+    ['review-sub', { source: { subAgent: 'review' } }, true],
+    ['parent-only', { parentThreadId: 'main-thread' }, true],
+    ['forked', { source: 'cli', forkedFromId: 'main-thread', parentThreadId: null }, false],
+    ['older-release', {}, false],
+  ];
+  for (const [native, fields, subagent] of cases) {
+    f.replies.push(f.thread(native, '0.164.0', { ephemeral: false, ...fields })); await tui.rpc('thread/start');
+    const e = await until(() => f.store.endpoints().find(e => e.native === native && e.joined));
+    assert.equal(e.subagent, subagent, native);
+    const joined = f.store.events(0, 10000).filter(ev => ev.type === 'endpoint.joined' && ev.data.native === native).at(-1);
+    assert.equal(joined.data.subagent, subagent, `${native}: the owner event carries the flag`);
+  }
+});
+
 // Goal mode: Codex starts the next goal turn the moment one ends, so the thread is never idle. A busy thread whose
 // goal is active is steered without the owner's codex.steer; any other goal state waits for idle as before.
 test('native Codex proxy: goal — an active goal is steered without opt-in; paused, cleared or unknown goals wait', async t => {

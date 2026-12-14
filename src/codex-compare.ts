@@ -43,7 +43,7 @@ export type Rules = {
 };
 
 export const PRODUCTION_RULES: Rules = {
-  // src/codex.ts: thread.{id,cwd,cliVersion,ephemeral,threadSource,status.type,name}; start/resume/fork results;
+  // src/codex.ts: thread.{id,cwd,cliVersion,ephemeral,threadSource,status.type,name,parentThreadId,source}; start/resume/fork results;
   // thread/read; turn/start; turn/started|completed; thread/status/changed; item/completed agentMessage final_answer;
   // TUI-originated thread/unsubscribe and turn/start|steer|interrupt (threadId); opt-in peer turn/steer
   // (threadId, expectedTurnId, input -> turnId).

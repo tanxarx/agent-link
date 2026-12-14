@@ -10,6 +10,8 @@ export type Endpoint = {
   id: string; native: string; harness: Harness; generation: number; name: string;
   cwd: string; joined: boolean; seen: number; binding: string;
   left_at?: number | null; activity?: 'idle' | 'busy' | 'unknown'; pid?: number | null;
+  /** A Codex subagent thread (Codex sets `parentThreadId` or `source.subAgent`), not a session's main thread. */
+  subagent?: boolean;
 };
 export type Message = {
   id: string; conversation_id: string; in_reply_to: string | null;
@@ -40,7 +42,7 @@ export const LIVE_WORKER: WorkerState[] = ['spawning', 'starting', 'ready'];
 const WORKER_FIELDS = ['state', 'reason', 'worktree', 'branch', 'endpoint_id', 'thread_id', 'pid', 'pid_start', 'tmux_session', 'tmux_socket',
   'pane_id', 'pane_pid', 'pane_start', 'codex_bin', 'kickoff_turn', 'joined_ms', 'ready_ms', 'tmux_bin', 'tmux_tag'] as const;
 export const uid = (prefix: string) => `${prefix}_${randomUUID()}`;
-const endpointRow = (e: any): Endpoint => ({ ...e, joined: Boolean(e.joined) });
+const endpointRow = (e: any): Endpoint => ({ ...e, joined: Boolean(e.joined), subagent: Boolean(e.subagent) });
 
 /** The mailbox reads, by name: the Store runs exactly these, and tests check their query plans. Frozen: no importer can
  * substitute a statement for the Store to run on its private connection. */
@@ -117,6 +119,7 @@ export class Store {
         this.#db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${declaration}`);
     };
     add('endpoints', 'left_at', 'INTEGER'); add('endpoints', 'activity', "TEXT NOT NULL DEFAULT 'unknown'"); add('endpoints', 'pid', 'INTEGER');
+    add('endpoints', 'subagent', 'INTEGER NOT NULL DEFAULT 0');
     add('messages', 'updated_seq', 'INTEGER NOT NULL DEFAULT 0'); add('messages', 'resent_from', 'TEXT');
     add('workers', 'tmux_bin', 'TEXT'); add('workers', 'spawner_pid', 'INTEGER'); add('workers', 'spawner_start', 'TEXT'); add('workers', 'tmux_tag', 'INTEGER');
     // The pane process's start, read by the daemon when the pane is reported: worker.bind checks the pane is still it.
@@ -138,6 +141,12 @@ export class Store {
     // SQL triggers cover all mutation paths, including recovery and adapter-owned writes.
     const json = (table: string, prefix: string) => (this.#db.prepare(`PRAGMA table_info(${table})`).all() as any[])
       .map(c => `'${c.name}',${prefix}.${c.name}`).join(',');
+    // An endpoint event carries every column the trigger was built with: rebuild a trigger that predates a column.
+    const columns = (this.#db.prepare('PRAGMA table_info(endpoints)').all() as any[]).map(c => c.name as string);
+    for (const op of ['INSERT', 'UPDATE']) {
+      const trigger = this.#db.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?").get(`owner_endpoint_${op}`) as any;
+      if (trigger && columns.some(c => !String(trigger.sql).includes(`'${c}',NEW.${c}`))) this.#db.exec(`DROP TRIGGER owner_endpoint_${op}`);
+    }
     for (const op of ['INSERT', 'UPDATE'] as const) {
       this.#db.exec(`CREATE TRIGGER IF NOT EXISTS owner_message_${op} AFTER ${op === 'UPDATE' ? 'UPDATE OF state,reason,turn_id,request_state' : op} ON messages
         ${op === 'UPDATE' ? 'WHEN OLD.state IS NOT NEW.state OR OLD.reason IS NOT NEW.reason OR OLD.turn_id IS NOT NEW.turn_id OR OLD.request_state IS NOT NEW.request_state' : ''}
@@ -147,7 +156,7 @@ export class Store {
           UPDATE events SET data=(SELECT json_object(${json('messages', 'm')}) FROM messages m WHERE m.id=NEW.id) WHERE seq=last_insert_rowid();
         END;`);
       this.#db.exec(`CREATE TRIGGER IF NOT EXISTS owner_endpoint_${op} AFTER ${op} ON endpoints
-        ${op === 'UPDATE' ? 'WHEN OLD.joined IS NOT NEW.joined OR OLD.generation IS NOT NEW.generation OR OLD.name IS NOT NEW.name OR OLD.cwd IS NOT NEW.cwd OR OLD.activity IS NOT NEW.activity OR OLD.pid IS NOT NEW.pid OR OLD.seen IS NOT NEW.seen OR OLD.binding IS NOT NEW.binding OR OLD.left_at IS NOT NEW.left_at' : ''}
+        ${op === 'UPDATE' ? 'WHEN OLD.joined IS NOT NEW.joined OR OLD.generation IS NOT NEW.generation OR OLD.name IS NOT NEW.name OR OLD.cwd IS NOT NEW.cwd OR OLD.activity IS NOT NEW.activity OR OLD.pid IS NOT NEW.pid OR OLD.seen IS NOT NEW.seen OR OLD.binding IS NOT NEW.binding OR OLD.left_at IS NOT NEW.left_at OR OLD.subagent IS NOT NEW.subagent' : ''}
         BEGIN INSERT INTO events(type,data) VALUES(${op === 'INSERT' ? "'endpoint.joined'" : "CASE WHEN OLD.joined=0 AND NEW.joined=1 THEN 'endpoint.joined' WHEN OLD.joined=1 AND NEW.joined=0 THEN 'endpoint.left' ELSE 'endpoint.changed' END"},json_object(${json('endpoints', 'NEW')})); END;`);
       for (const [table, type] of [['attempts', 'attempt'], ['notices', 'notice'], ['settings', 'paused']]) {
         this.#db.exec(`CREATE TRIGGER IF NOT EXISTS owner_${table}_${op} AFTER ${op} ON ${table}
@@ -220,12 +229,12 @@ export class Store {
     const nativePeer = input.harness === 'claude' || input.harness === 'pi';
     const generation = old ? old.generation + (old.binding !== input.binding || (!old.joined && !nativePeer) ? 1 : 0) : 1;
     const row = { ...input, id: old?.id ?? uid('ep'), generation, joined: true, left_at: null,
-      activity: input.activity ?? 'unknown', pid: input.pid ?? null };
-    this.#db.prepare(`INSERT INTO endpoints(id,native,harness,generation,name,cwd,joined,seen,binding,left_at,activity,pid) VALUES (?,?,?,?,?,?,?,?,?,NULL,?,?)
+      activity: input.activity ?? 'unknown', pid: input.pid ?? null, subagent: Boolean(input.subagent) };
+    this.#db.prepare(`INSERT INTO endpoints(id,native,harness,generation,name,cwd,joined,seen,binding,left_at,activity,pid,subagent) VALUES (?,?,?,?,?,?,?,?,?,NULL,?,?,?)
       ON CONFLICT(harness,native) DO UPDATE SET generation=excluded.generation,
       name=excluded.name,cwd=excluded.cwd,joined=1,seen=excluded.seen,binding=excluded.binding,
-      left_at=NULL,activity=excluded.activity,pid=excluded.pid`)
-      .run(row.id, row.native, row.harness, generation, row.name, row.cwd, 1, row.seen, row.binding, row.activity, row.pid);
+      left_at=NULL,activity=excluded.activity,pid=excluded.pid,subagent=excluded.subagent`)
+      .run(row.id, row.native, row.harness, generation, row.name, row.cwd, 1, row.seen, row.binding, row.activity, row.pid, row.subagent ? 1 : 0);
     return row;
   }
   rename(id: string, name: string) { this.#db.prepare('UPDATE endpoints SET name=? WHERE id=?').run(name, id); }
@@ -427,7 +436,7 @@ export class Store {
     return (this.#db.prepare('SELECT * FROM events WHERE seq>? ORDER BY seq LIMIT ?').all(after, limit) as any[])
       .map(e => {
         const data = JSON.parse(e.data);
-        if (e.type.startsWith('endpoint.')) data.joined = Boolean(data.joined);
+        if (e.type.startsWith('endpoint.')) { data.joined = Boolean(data.joined); data.subagent = Boolean(data.subagent); }
         return { seq: e.seq, type: e.type, data };
       });
   }
