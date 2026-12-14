@@ -69,9 +69,11 @@ executable file. There the launcher changes two things; everywhere else it runs 
    until it is restarted.
 2. While the TUI runs, `node <root>/dist/pane-session.js <notify.sh> <shell pid> [job pids]` runs
    in the background (disowned, no terminal output). It seeds its copy of the Codex endpoint rows
-   from `endpoints`, then applies the owner socket's `subscribe` events one at a time, in stream
-   order, so a thread that changes while an earlier notification is still running is reported
-   too. The joined Codex endpoint whose
+   from `endpoints` (read after `hello` and before subscribing from its `seq`, on every
+   reconnection, including after a `resync`), then applies the owner socket's `subscribe` events
+   one at a time, in stream order, so a thread that changes while an earlier notification is still
+   running is reported too. Rows are kept per Codex process: its newest thread replaces the
+   previous one. The joined Codex endpoint whose
    `pid` descends from the launching shell (and not from a job the shell already held, such as a
    suspended Codex) is this pane's. Each time its thread id changes (start, `/new`, `/resume`) the
    reporter runs, in the pane's environment,

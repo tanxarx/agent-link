@@ -49,15 +49,18 @@ export function paneThread(rows: EndpointRow[], ours: (pid: number) => boolean):
 }
 
 export type ReporterOptions = { notify: string; shell: number; excluded?: number[]; socket?: string; retryMs?: number };
-type Step = { snapshot: true } | { row: EndpointRow & { id?: unknown } };
+type Row = EndpointRow & { id?: unknown };
+type Step = { snapshot: Row[] } | { row: Row };
 /** Runs until stop(): reports each new thread id of the shell's Codex endpoint through notify.sh.
- * Endpoint events are applied one at a time, in stream order, to a local copy of the Codex rows (seeded from an
- * `endpoints` snapshot), so every thread the pane passes through is reported in order, even while an earlier
- * notification is still running. */
+ * Endpoint events are applied one at a time, in stream order, to a local copy of the Codex rows, so every thread the
+ * pane passes through is reported in order, even while an earlier notification is still running. The copy is seeded,
+ * on every (re)connection, from an `endpoints` snapshot read after `hello` and before subscribing from that `hello`
+ * seq, so the snapshot is never newer than the events queued behind it. A Codex process has one current thread, so
+ * rows are kept per pid: the newest row for a process replaces its previous thread. */
 export function reporter(options: ReporterOptions) {
   const socket = options.socket ?? toolSocket(), retryMs = options.retryMs ?? 2000, excluded = options.excluded ?? [];
   const ours = new Map<number, boolean>(); // pid -> descends from the shell (and not from an excluded job)
-  const rows = new Map<string, EndpointRow>(); // endpoint id -> latest Codex row
+  const rows = new Map<number, Row>(); // Codex process pid -> its current joined endpoint row
   const steps: Step[] = [];
   let last: string | undefined, conn: Socket | undefined, retry: NodeJS.Timeout | undefined, stopped = false;
   let draining = false, child: ChildProcess | undefined;
@@ -69,16 +72,14 @@ export function reporter(options: ReporterOptions) {
     const done = () => { clearTimeout(timer); if (child === c) child = undefined; resolve(); };
     c.on('exit', done); c.on('error', done);
   });
-  const keep = (row: EndpointRow & { id?: unknown }) => {
+  const keep = (row: Row) => {
     if (typeof row.id !== 'string' || row.harness !== 'codex') return;
-    if (codexRow(row)) rows.set(row.id, row); else rows.delete(row.id);
+    for (const [pid, r] of rows) if (r.id === row.id) rows.delete(pid);
+    if (codexRow(row)) rows.set(row.pid as number, row);
   };
   async function apply(step: Step) {
-    if ('snapshot' in step) {
-      const list = await call(socket, { method: 'endpoints' });
-      if (!Array.isArray(list)) return;
-      rows.clear(); for (const row of list) keep(row);
-    } else keep(step.row);
+    if ('snapshot' in step) { rows.clear(); for (const row of step.snapshot) keep(row); }
+    else keep(step.row);
     const current = [...rows.values()];
     const unknown = current.filter(r => !ours.has(r.pid as number));
     if (unknown.length) {
@@ -99,21 +100,25 @@ export function reporter(options: ReporterOptions) {
   async function subscribe() {
     retry = undefined;
     if (stopped) return;
-    let seq: number;
-    try { seq = (await call(socket, { method: 'hello' })).seq; } catch { retry = setTimeout(subscribe, retryMs); return; }
+    let seq: number, snapshot: Row[];
+    try {
+      seq = (await call(socket, { method: 'hello' })).seq;
+      snapshot = await call(socket, { method: 'endpoints' });
+      if (!Array.isArray(snapshot)) throw new Error('endpoints did not return rows');
+    } catch { retry = setTimeout(subscribe, retryMs); return; }
     if (stopped) return;
     const c = conn = connect(socket); let buffer = '';
     c.setEncoding('utf8');
     // Events after `seq` replay behind the snapshot; replaying them in order converges on the current rows.
-    c.on('connect', () => { c.write(JSON.stringify({ method: 'subscribe', after_seq: seq }) + '\n'); enqueue({ snapshot: true }); });
+    c.on('connect', () => { enqueue({ snapshot }); c.write(JSON.stringify({ method: 'subscribe', after_seq: seq }) + '\n'); });
     c.on('data', (chunk: string) => {
       buffer += chunk; let at: number;
       while ((at = buffer.indexOf('\n')) >= 0) {
         const line = buffer.slice(0, at); buffer = buffer.slice(at + 1);
         try {
           const event = JSON.parse(line);
-          if (event.type === 'resync') enqueue({ snapshot: true });
-          else if (String(event.type).startsWith('endpoint.') && event.data?.harness === 'codex') enqueue({ row: event.data });
+          // A resync is followed by the daemon closing this connection; the reconnection reads a new snapshot.
+          if (String(event.type).startsWith('endpoint.') && event.data?.harness === 'codex') enqueue({ row: event.data });
         } catch { /* not an event line */ }
       }
       if (buffer.length > 4 << 20) c.destroy();

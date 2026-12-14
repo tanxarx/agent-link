@@ -103,14 +103,17 @@ if (delay) setTimeout(() => {}, delay);\n`);
 function ownerServer(t) {
   const dir = mkdtempSync(join(tmpdir(), 'al-owner-'));
   const path = join(dir, 'tools.sock');
-  const owner = { path, rows: [], seq: 10, subscribers: new Set(), requests: [] };
+  const owner = { path, rows: [], seq: 10, subscribers: new Set(), requests: [], backlog: [] };
   const server = createServer(conn => {
     let buffer = '';
     conn.on('error', () => {});
     conn.on('data', d => {
       buffer += d; if (!buffer.includes('\n')) return;
       const request = JSON.parse(buffer.slice(0, buffer.indexOf('\n'))); owner.requests.push(request.method);
-      if (request.method === 'subscribe') { owner.subscribers.add(conn); conn.on('close', () => owner.subscribers.delete(conn)); return; }
+      if (request.method === 'subscribe') { // replays events after the client's hello seq first, as the daemon does
+        for (const [type, data] of owner.backlog.splice(0)) conn.write(JSON.stringify({ seq: ++owner.seq, type, data }) + '\n');
+        owner.subscribers.add(conn); conn.on('close', () => owner.subscribers.delete(conn)); return;
+      }
       const result = request.method === 'hello' ? { api: 1, seq: owner.seq } : request.method === 'endpoints' ? owner.rows : null;
       conn.end(JSON.stringify(result === null ? { error: { code: 'UNKNOWN_METHOD', message: 'no' } } : { result }) + '\n');
     });
@@ -119,6 +122,10 @@ function ownerServer(t) {
   t.after(() => { for (const c of owner.subscribers) c.destroy(); server.close(); rmSync(dir, { recursive: true, force: true }); });
   /** Replace the joined endpoint rows and announce each change as the daemon does: one event per row, carrying the
    * stored row (joined as 0/1); rows no longer present leave. */
+  /** The daemon's answer to a subscriber that fell out of its history: one resync event, then a disconnect. */
+  owner.resync = () => {
+    for (const c of owner.subscribers) { c.end(JSON.stringify({ seq: ++owner.seq, type: 'resync', data: {} }) + '\n'); owner.subscribers.delete(c); }
+  };
   owner.set = rows => {
     const gone = owner.rows.filter(old => !rows.some(r => r.id === old.id));
     owner.rows = rows;
@@ -253,10 +260,27 @@ test('launcher in a Paradev pane: threads that change during a slow notification
   for (const id of ['thread-a', 'thread-b', 'thread-c']) owner.set([codexRow(id, tui)]); // A -> B -> C while A's runs
   await until('three notifications', () => notified().length === 3, 4000);
   assert.deepEqual(notified().map(n => n.argv), ['thread-a', 'thread-b', 'thread-c'].map(sessionStart));
+  // A resync while a notification runs: the reporter reconnects, and changes after that are still all reported.
+  owner.set([codexRow('thread-r', tui)]);
+  await until('thread-r to start', () => notified().length === 4);
+  owner.resync();
+  await until('the reconnection', () => owner.subscribers.size === 1, 5000);
+  for (const id of ['thread-s', 'thread-t']) owner.set([codexRow(id, tui)]);
+  await until('both changes after the reconnection', () => notified().length === 6, 4000);
+  assert.deepEqual(notified().slice(3).map(n => n.argv), ['thread-r', 'thread-s', 'thread-t'].map(sessionStart));
+  // A snapshot that already shows the newest thread while the events that led to it replay behind it: the replayed
+  // thread is still reported (this process's newest row replaces its previous one), and the pane ends on the newest.
+  owner.resync();
+  owner.rows = [codexRow('thread-v', tui)];
+  owner.backlog = [['endpoint.left', { ...codexRow('thread-t', tui), joined: 0 }], ['endpoint.joined', { ...codexRow('thread-u', tui), joined: 1 }],
+    ['endpoint.left', { ...codexRow('thread-u', tui), joined: 0 }], ['endpoint.joined', { ...codexRow('thread-v', tui), joined: 1 }]];
+  await until('the replayed threads', () => notified().length === 9, 6000);
+  assert.deepEqual(notified().slice(6).map(n => n.argv), ['thread-v', 'thread-u', 'thread-v'].map(sessionStart));
+  await until('the reconnection', () => owner.subscribers.size === 1);
   // A notification still running when Codex returns ends with the reporter.
   writeFileSync(notifyDelay, '20000');
   owner.set([codexRow('thread-d', tui)]);
-  await until('thread-d to start', () => notified().length === 4 && notifying().length === 1);
+  await until('thread-d to start', () => notified().length === 10 && notifying().length === 1);
   const ended = run.release();
   await until('the reporter and its notification to stop', () => reporters().length === 0 && notifying().length === 0, 1500);
   assert.equal((await ended).status, 7);
