@@ -20,8 +20,30 @@ call (`process.execPath`); regenerate after moving the checkout or upgrading Nod
 | `codex-mcp.toml` | append to `~/.codex/config.toml` | `[mcp_servers.agent-link]`: absolute Node + `<root>/dist/mcp.js`, `AGENT_LINK_STATE` in `env`, `default_tools_approval_mode = "approve"` on this server only |
 | `grok-config.toml` | merge into `~/.grok/config.toml` | `[cli] use_leader = true`, with the accepted risk R-1 spelled out: no sandbox profile, Grok's own `permission_mode` (always-approve in the tested setup) |
 | `local.agent-link.daemon.plist` | `~/Library/LaunchAgents/`, then `launchctl bootstrap gui/$UID …` | runs `node <root>/dist/daemon.js` with `RunAtLoad`, `KeepAlive`, `ThrottleInterval 10`, `AGENT_LINK_STATE`, a `PATH` that finds `codex`/`grok`, and logs to `<state>/agentlinkd.log`. Create the state directory (mode 0700) first: launchd opens the log before starting the daemon |
-| `agent-link-codex.zsh` | `source` it from `~/.zshrc` | defines `agent_link_codex` and `codex` (below) |
+| `agent-link-codex.zsh` | `source` it from `~/.zshrc` | defines `agent_link_codex`, `codex` and `agent_link_codex_restart` |
 | `superset-preset.json` | `superset scripts add --name … --command agent_link_codex --execution-mode split-pane` | a Superset script that runs `agent_link_codex`; it fails visibly ("command not found") if the zsh file isn't sourced, instead of silently starting an off-network Codex |
+
+## Restart the shared Codex daemon
+
+Once all Codex turns, workers and background jobs are idle, run this in an interactive zsh
+that has sourced the current generated launcher. A restart can disconnect clients.
+
+```zsh
+agent_link_codex_restart
+```
+
+A shared daemon keeps the environment it started with. A stale ID can make session saves
+fail because a Codex shell sees both its own thread ID and another session's ID. Updating the
+launcher prevents future leaks. An already affected daemon needs one clean restart.
+Reconnect clients if needed and check a new Codex shell with
+`env | grep -E '^(CLAUDE_CODE_SESSION_ID|CODEX_THREAD_ID|PI_SESSION_ID|PI_SESSION_FILE)='`.
+Only its own `CODEX_THREAD_ID` should appear.
+
+The launcher and worker spawn remove these four variables only from the managed daemon
+start. The restart helper also clears the Superset and Paradev terminal, tab, pane and
+workspace IDs in its subshell. The calling shell and TUI keep their environment, and
+`HOME`, `CODEX_HOME` and `PATH` still select the same installation. Direct binary calls and
+explicit `codex app-server daemon restart` bypass the helper and can reintroduce stale IDs.
 
 ## The Codex launcher
 

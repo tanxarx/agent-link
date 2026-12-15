@@ -6,8 +6,8 @@ import { judge, observeAll, psEnv, systemProbe, validStart, type Identity, type 
 
 /** Process and tmux helpers shared by the spawn CLI and the daemon (whose launchd PATH is minimal: absolute paths only). */
 export type Run = { code: number; stdout: string; stderr: string };
-export const run = (command: string, args: string[], timeout = 15_000) => new Promise<Run>(done =>
-  execFile(command, args, { timeout, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) =>
+export const run = (command: string, args: string[], timeout = 15_000, env?: NodeJS.ProcessEnv) => new Promise<Run>(done =>
+  execFile(command, args, { timeout, env, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) =>
     done({ code: error ? typeof (error as any).code === 'number' ? (error as any).code : 1 : 0, stdout: String(stdout), stderr: String(stderr) })));
 const PS = '/bin/ps';
 
