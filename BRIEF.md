@@ -43,3 +43,47 @@ The Paradev pane session-id work (branch `build/codex-pane-session`, merged only
 - PR #15 vs 49f3d00: 9 of 11 files make the same change; `src/install.ts` and `test/install.test.mjs` differ because 49f3d00 applies #15's launcher change to the pane-session launcher (unset session and pane identity for daemon start and restart).
 - Plan: merge f07ac78 → resolve conflicts from 49f3d00 → ex2 tree comparison → ex1 → F3 test (before) → fix → ex3 → ex4 live → review → push + PR (ex5).
 - Review BLOCK F1 [boundary]: the ex2, ex4 and ex5 checks wrote scratch files to /tmp and the session scratchpad. Repaired: all three now keep scratch under this worktree's `.build/` (`.build/ps-ex2-launcher.zsh`, `.build/ps-ex4/`, `.build/ps-ex5.json`) and were re-run (ex2, ex4, ex5 pass, current). No code changed.
+
+## Finish
+**Outcome**: ready with limitations
+**Candidate**: 2bb33c7af277
+**Intent**: 06ebec3a83dd (revision 1)
+**Run**: `gh pr view 18 --web` (review, then merge; deploy per WORKFLOW.md §6)
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | Full suite passes on the merged branch (pane, #15, #16 tests) | pass | `ex1` (217/217) |
+| 2 | Tree equals the live 49f3d00 except main's later changes and F3; rendered launcher == the one ~/.zshrc sources | pass | `ex2` |
+| 3 | Older generation replayed behind a reconnection never re-sends the previous thread (F3) | pass | `ex3`; fails before the fix (`ex3-before-fix`: thread-b, thread-a, thread-b) |
+| 4 | Live, read-only: reporter sends each real pane's own thread id; processes untouched | pass | `ex4` (12 pane shells, all match `agent-link endpoints`; pids unchanged) |
+| 5 | PR open against main at the verified commit, with summary, evidence, merge danger | pass | `ex5` (PR #18 at f2f4037) |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| ex2 | pass | 0 | 2026-12-16T06:23:09Z | 1 | 3 | current | `/private/tmp/claude-501/s/571461619608/scratchpad/ps-ex2.sh /Users/tanujsharma/Projects/agent-link/.build/ps` |
+| ex3-before-fix | FAIL | 1 | 2026-12-16T06:15:08Z | 3 | 1 | STALE c9c005a974ab | `node --test --test-name-pattern=older\ generation\ replayed test/install.test.mjs` |
+| ex3 | pass | 0 | 2026-12-16T06:21:25Z | 15 | 2 | current | `node --test --test-name-pattern=older\ generation\ replayed\\|slow\ notification\\|busy/idle\\|subagent\ thread test/install.test.mjs` |
+| ex4 | pass | 0 | 2026-12-16T06:23:09Z | 18 | 2 | current | `/private/tmp/claude-501/s/571461619608/scratchpad/ps-ex4.sh /Users/tanujsharma/Projects/agent-link/.build/ps` |
+| ex1 | pass | 0 | 2026-12-16T06:16:24Z | 294 | 1 | current | `bash -c npm\ run\ build\ \&\&\ npm\ test` |
+| ex5 | pass | 0 | 2026-12-16T06:24:25Z | 1 | 3 | current | `/private/tmp/claude-501/s/571461619608/scratchpad/ps-ex5.sh /Users/tanujsharma/Projects/agent-link/.build/ps` |
+
+Source: .build/builds/b-20261216-pane-session-ids-on-gith-f6ef/checks.log — 6 check name(s) ran, 0 listed but not run, 1 stale. Current candidate: 2bb33c7af277.
+Latest output per check: /Users/tanujsharma/Projects/agent-link/.git/worktrees/ps/build-lane/builds/b-20261216-pane-session-ids-on-gith-f6ef/output/<name>.log (outside the working tree, never committed).
+
+### Tests
+- Added to `test/install.test.mjs`: "an older generation replayed behind a reconnection never re-sends the previous thread" (F3), which fails on the code before the fix. Everything else is the earlier pane build's coverage plus PRs #15 and #16, unchanged.
+
+### Intent changes since the brief
+- none
+
+### Limitations
+- Merge and deploy are yours (WORKFLOW.md §6). Until the deploy, Paradev Codex panes keep printing the "pane-session.js is missing" warning and report no session id.
+- Carried over from the earlier build, still unverified: Paradev binding a SessionStart sent outside a Codex hook (no launchId) as the pane's resumable id. It was live from 2026-12-14, but no pane has been resumed through it.
+- The Codex connector reviewed e87f154 (👍, no findings); the PR head f2f4037 adds only lane commits (BRIEF.md), no code.
+
+### Review
+**Open blockers**: none
+**Non-blocking limitations**: 1 (Paradev resume binding unverified with a new pane)
+`Review: BLOCK` → F1 [boundary] the ex2, ex4 and ex5 checks wrote scratch to /tmp and the session scratchpad: fixed by keeping all check scratch under this worktree's `.build/`, checks re-run. `Review verify: PASS (1 of 1 finding(s) fixed; 0 broken-example, 0 regression, 0 boundary; ids: none; 1 limitation(s); codex, latest fixes e87f154..f2f4037)`.
