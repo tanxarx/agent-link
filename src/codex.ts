@@ -265,8 +265,11 @@ export class Codex implements Adapter {
     const old = this.store.endpointFor('codex', thread.id);
     // The native id is never inferred from timing/cwd. A successful TUI RPC response names it.
     // The first name seen (or the one spawn pinned) is kept: Codex retitles threads, and peers address by name.
+    // A subagent thread opened in the TUI still joins as a peer; the flag lets owners (the Paradev pane reporter) tell
+    // it from the session's main thread.
+    const subagent = typeof thread.parentThreadId === 'string' || (typeof thread.source === 'object' && thread.source !== null && 'subAgent' in thread.source);
     this.store.join({ native: thread.id, harness: 'codex', name: old?.name ?? (thread.name || `codex-${thread.id.slice(-8)}`),
-      cwd: thread.cwd, binding: `${this.backend}:${thread.id}`, seen: old?.seen ?? Date.now(), pid: t.pid,
+      cwd: thread.cwd, binding: `${this.backend}:${thread.id}`, seen: old?.seen ?? Date.now(), pid: t.pid, subagent,
       activity: thread.status?.type === 'idle' ? 'idle' : thread.status?.type === 'active' ? 'busy' : 'unknown' });
   }
   unbind(t: Tunnel) {
