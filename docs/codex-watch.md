@@ -8,7 +8,7 @@ approved the release by hand. `dist/codex-watch.js` does that approval on the sa
 ## What one run does
 
 1. Reads which releases the two `current` links point at. Any release not already admitted (the built-in
-   0.162.x–0.164.x and 0.173.x, or `<state>/codex-admitted.json`) is a candidate. After an update it waits until the link is
+   0.162.x–0.164.x, 0.173.x and 0.178.0, or `<state>/codex-admitted.json`) is a candidate. After an update it waits until the link is
    two minutes old, so the updater can finish.
 2. For each candidate, stops at the first failing step:
    - `compare`: `scripts/compare-codex.mjs <baseline> <candidate>`. The baseline is the newest admitted release

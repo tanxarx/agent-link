@@ -3,8 +3,10 @@ import { join } from 'node:path';
 
 /** Codex releases admitted by hand on schema, launcher and live evidence (docs/findings-*-codex-*.md).
  * 0.173.x: admitted on evidence that it behaves like the watcher-admitted 0.167.2 in every live step
- * (docs/findings-2026-12-03-codex-0169-0173.md). */
-export const BUILTIN_CODEX = ['0.162.x', '0.163.x', '0.164.x', '0.173.x'];
+ * (docs/findings-2026-12-03-codex-0169-0173.md).
+ * 0.178.0 (exact: a later 0.178 patch still goes through the watcher): its only difference from 0.177.4 is two renamed
+ * definitions that agent-link never uses, and every live check passes (docs/findings-2026-12-16-codex-0178.md). */
+export const BUILTIN_CODEX = ['0.162.x', '0.163.x', '0.164.x', '0.173.x', '0.178.0'];
 /** Exact releases the watcher (src/codex-watch.ts) admitted on the same evidence. */
 export type Admission = { version: string; admitted_at: string; evidence: string };
 export const admittedFile = (state: string) => join(state, 'codex-admitted.json');

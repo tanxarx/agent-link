@@ -71,7 +71,7 @@ test('live-admit: no live admissions leaves only the built-in range, and writes 
 test('live-admit: a Codex admitted nowhere is refused, naming the version and how to qualify it', async t => {
   const f = await fixture(t, { codexVersion: '0.180.0' });
   assert.throws(() => prepareAdmission(f.state, { env: { AGENT_LINK_STATE: f.liveState }, codex: f.codex }),
-    /Codex 0\.180\.0 is not admitted \(admitted: .*0\.175\.0\).*AGENT_LINK_QUALIFY=0\.180\.0/);
+    /Codex 0\.180\.0 is not admitted \(admitted: [^)]*0\.175\.0[^)]*\).*AGENT_LINK_QUALIFY=0\.180\.0/);
   assert.equal(existsSync(join(f.state, 'codex-admitted.json')), false, 'nothing is written for a refused run');
 });
 
@@ -129,7 +129,7 @@ test('live-admit: tui-steady --joins stops before the TUI opens when the backend
   delete env.AGENT_LINK_QUALIFY;
   const r = await run([resolve('scripts/tui-steady.mjs'), '--joins'], env, f.root);
   assert.notEqual(r.code, 0, r.out);
-  assert.match(r.out, /Codex 0\.180\.0 is not admitted \(admitted: .*0\.175\.0\).*AGENT_LINK_QUALIFY=0\.180\.0/);
+  assert.match(r.out, /Codex 0\.180\.0 is not admitted \(admitted: [^)]*0\.175\.0[^)]*\).*AGENT_LINK_QUALIFY=0\.180\.0/);
   assert.ok(r.ms < 15_000, `refused after ${r.ms} ms`);
   assert.doesNotMatch(r.out, /"tunnels"/, 'no TUI result: the TUI never opened');
 });
