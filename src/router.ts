@@ -152,7 +152,7 @@ export class Router {
       const { rows: batch, remaining } = this.store.inboxBatch(e.id, e.generation, now, size);
       const messages = batch.map(m => {
         const sender = this.store.endpoint(m.from_id);
-        return { id: m.id, kind: m.kind, from: sender.name, from_id: m.from_id, in_reply_to: m.in_reply_to,
+        return { id: m.id, kind: m.kind, from: sender.name, from_id: m.from_id, from_gen: m.from_gen, in_reply_to: m.in_reply_to,
           created: m.created, ...(m.resent_from ? { resent_from: m.resent_from } : {}),
           answer: m.kind === 'request' && !m.in_reply_to ? `answer once with reply(message_id=${JSON.stringify(m.id)}, body=...)` : 'no answer owed',
           body: m.body };

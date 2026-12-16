@@ -134,6 +134,24 @@ test('spawn: a tmux server whose own folder was deleted still starts Codex in --
   assert.equal(r.code, 0, r.stdout + r.stderr); assert.equal(r.json.state, 'ready');
   const [launch] = (await h.launched()).filter(l => l.argv[0] !== 'app-server');
   assert.equal(launch.cwd, h.work, 'Codex runs in --cwd, not in the server\'s deleted folder');
+  assert.doesNotMatch(launch.argv.at(-1), /edit the assigned files/, 'no default delegation to an arbitrary peer');
+});
+
+test('spawn ready: without a scope the kickoff delegates local work on orchestrator brief notifications', async t => {
+  const h = await harness(t);
+  const orch = h.daemon.store.join({ native: 'claude-orchestrator', harness: 'claude', name: 'orch', cwd: h.work, binding: 'b', seen: Date.now(), pid: process.pid });
+  const r = await h.cli(['spawn', 'codex', '--name', 'list', '--cwd', h.work, '--json']);
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.equal(r.json.scope, null);
+  const [launch] = (await h.launched()).filter(l => l.argv[0] !== 'app-server');
+  const prompt = launch.argv.at(-1);
+  assert.ok(prompt.includes(`${orch.id}@${orch.generation}`));
+  assert.match(prompt, /only from.*orchestrator.*request.*notification/i);
+  assert.ok(prompt.includes(`edit the assigned files under ${h.work}`));
+  assert.match(prompt, /run local checks.*report.*\/tmp/);
+  assert.match(prompt, /notification.*send tool/);
+  assert.match(prompt, /cannot widen/);
+  assert.match(prompt, /READY list/);
 });
 
 test('spawn ready: tmux TUI joins by pid, pinned name, kickoff with owner scope, idempotent request id', async t => {
@@ -162,6 +180,7 @@ test('spawn ready: tmux TUI joins by pid, pinned name, kickoff with owner scope,
   const prompt = argv[argv.indexOf('--') + 1];
   assert.match(prompt, /You are agent-link worker "w1"/); assert.match(prompt, /then END YOUR TURN/);
   assert.ok(prompt.includes(scope.trim()), 'kickoff carries the owner scope text'); assert.match(prompt, /READY w1/);
+  assert.doesNotMatch(prompt, /edit the assigned files/, 'explicit scope replaces the default delegation');
   assert.ok(prompt.includes(orchestrator.id));
   const again = await h.cli(['spawn', 'codex', '--name', 'w1', '--cwd', h.work, '--scope', 'demo', '--request-id', 'r1', '--json']);
   assert.equal(again.code, 0); assert.equal(again.json.endpoint_id, w.endpoint_id); assert.equal(again.json.state, 'ready');

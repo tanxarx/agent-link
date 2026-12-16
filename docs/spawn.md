@@ -87,6 +87,22 @@ the same request id waits for the first one and prints the same result.
 | `launch_failed` | tmux is missing (refused before anything is reserved), or `git worktree`, `codex app-server daemon start` or `tmux new-session` failed, or Codex exited. |
 | `name_taken`, `max_workers`, `scope_refused`, `spawner_unknown` | Refused before anything was launched. |
 
+## Worker assignments
+
+The kickoff identifies the orchestrator by endpoint ID and generation. A request or notification
+from that session can assign work, including by pointing to a brief file. The worker checks the
+sender in the message header or the inbox fields `from_id` and `from_gen`. For a notification
+that asks for a report the worker uses `send`. For a request it uses `reply`.
+
+With an identified orchestrator and no `--scope`, the kickoff delegates local work to the worker.
+It can edit assigned files under its working directory, run local checks and write reports and
+test artifacts there or in `/tmp`. The brief can narrow that assignment. It cannot authorize
+commits, pushes, deployment, destructive actions or permission changes. If the daemon cannot
+identify an orchestrator, it omits this delegation.
+
+An explicit `--scope` replaces the default delegation. The kickoff gives instructions to the
+model. Sandbox restrictions, project rules and approval prompts still apply.
+
 ## Owner scope files
 
 The kickoff is a user turn, and whoever writes it is "the user" to Codex. Probe C3 showed that

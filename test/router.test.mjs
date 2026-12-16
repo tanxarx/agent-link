@@ -180,6 +180,15 @@ test('busy wait: a request whose deadline passes during native submission stays 
   assert.equal(store.message(request.id).request_state, 'answered');
 });
 
+test('inbox: a worker can match the original sender generation even after a rebind', t => {
+  const { router, peer, a, b } = setup(t);
+  send(router, a, b, 'brief');
+  const rebound = peer('a', 'a', 'new-binding');
+  send(router, rebound, b, 'revision');
+  assert.deepEqual(router.inbox(b.id, 'read').messages.map(m => [m.from_id, m.from_gen]),
+    [[a.id, a.generation], [a.id, rebound.generation]]);
+});
+
 // Pull delivery: a credible failure is handing the reader someone else's mail, a message already being
 // submitted natively (it would arrive twice), an expired one, or one for an earlier session generation.
 test('inbox: returns only the caller\'s live queued messages, marks them delivered, bounds batches and replays retries', async t => {
