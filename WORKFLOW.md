@@ -114,9 +114,9 @@ copying single files into `dist/` leaves the daemon running code that is in no c
 ```sh
 rm -rf .build/dist-next && npx tsc --outDir .build/dist-next
 diff -rq dist .build/dist-next            # expect only this release's changes; a removed file is code going away
-prev=".build/dist-prev-$(date +%F)"
-mv dist "$prev" && mv .build/dist-next dist
-launchctl kickstart -k "gui/$(id -u)/local.agent-link.daemon"
+prev=".build/dist-prev-$(date +%Y%m%dT%H%M%S)"   # one per deploy: never reuse a rollback directory
+test ! -e "$prev" && mv dist "$prev" && mv .build/dist-next dist &&
+  launchctl kickstart -k "gui/$(id -u)/local.agent-link.daemon"
 ```
 
 Then verify the live install: `node dist/cli.js hello` reports the expected `tested.codex`,
@@ -125,7 +125,13 @@ are back (`node dist/cli.js endpoints`), and `~/.local/state/agent-link/agentlin
 errors. A Codex TUI that does not reconnect on its own comes back on its next message or with
 `codex resume <thread>`. The watcher picks up the new `dist/` on its next run.
 
-**Roll back** by swapping `dist` and the saved `$prev` again and restarting the daemon the same way.
+**Roll back** to the release that `$prev` saved (the newest `.build/dist-prev-*` if the shell is gone):
+
+```sh
+failed=".build/dist-failed-$(date +%Y%m%dT%H%M%S)"
+test ! -e "$failed" && mv dist "$failed" && mv "$prev" dist &&
+  launchctl kickstart -k "gui/$(id -u)/local.agent-link.daemon"
+```
 
 ## 7. When a new Codex release is refused
 
