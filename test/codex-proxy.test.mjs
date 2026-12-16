@@ -11,6 +11,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Store } from '../dist/store.js';
 import { Router } from '../dist/router.js';
 import { Codex } from '../dist/codex.js';
+import { admittedRange } from '../dist/admitted.js';
 import { ownerRead } from '../dist/owner.js';
 import { read } from './sqlite.mjs';
 
@@ -158,6 +159,9 @@ test('native Codex proxy: allowlist admission joins an open refused session with
   f.replies.push(f.thread('v1791', '0.179.1', { ephemeral: false })); await other.rpc('thread/start');
   const refused = await until(() => f.store.candidates().find(c => c.native === 'v1791'));
   assert.equal(refused.code, 'UNTESTED_VERSION'); assert.match(refused.reason, /0\.162\.x–0\.164\.x, 0\.173\.x, 0\.178\.0, 0\.179\.0 range/);
+  // An allowlist entry for a built-in release (0.178.0) is not listed twice.
+  assert.equal(admittedRange([{ version: '0.178.0', admitted_at: 'x', evidence: 'test' }, { version: '0.179.0', admitted_at: 'x', evidence: 'test' }]),
+    '0.162.x–0.164.x, 0.173.x, 0.178.0, 0.179.0');
   // A malformed allowlist admits nothing extra and does not drop who already joined.
   await writeFile(join(f.dir, 'codex-admitted.json'), '{not json');
   await sleep(2500); f.proxy.readmit();

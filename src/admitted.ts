@@ -42,6 +42,7 @@ export const admittedRange = (extra: Admission[]) => {
     if (last && parts(last)[0] === parts(p)[0] && parts(p)[1] === parts(last)[1] + 1) runs.at(-1)!.push(p); else runs.push([p]);
   }
   const entries = [...runs.map(r => ({ from: r[0], label: r.length > 1 ? `${r[0]}–${r.at(-1)}` : r[0] })),
-    ...extra.map(a => ({ from: a.version, label: a.version }))];
+    // A watcher admission the built-in list already covers is not listed twice.
+    ...extra.filter(a => !BUILTIN_CODEX.some(p => matches(a.version, p))).map(a => ({ from: a.version, label: a.version }))];
   return entries.sort((a, b) => compareVersions(a.from, b.from)).map(e => e.label).join(', ');
 };
