@@ -6,6 +6,7 @@ import { call, privateDirectory } from './ipc.js';
 import { stateDir, toolSocket } from './paths.js';
 import { ensureDaemon } from './ensure.js';
 import { readStart } from './identity.js';
+import { codexDaemonEnv } from './codex-env.js';
 import { run, which, executable, descendants, ancestors, stopTrees, tmux, paneAlive } from './procs.js';
 
 /** A named spawn failure: printed as `{state: <name>, ...}`, after everything the spawn started is stopped. */
@@ -190,7 +191,7 @@ async function spawnCodex(argv: string[]) {
       w = await owner('worker.update', { id: w.id, branch });
     }
     if (status.managed_backend) {
-      const daemon = await run(codex, ['app-server', 'daemon', 'start'], 60_000);
+      const daemon = await run(codex, ['app-server', 'daemon', 'start'], 60_000, codexDaemonEnv());
       if (daemon.code) throw new Failure('launch_failed', `codex app-server daemon start failed: ${(daemon.stderr || daemon.stdout).trim()}`);
     }
     const dir = join(stateDir(), 'workers', w.id); await privateDirectory(dir);

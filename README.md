@@ -65,7 +65,7 @@ before installing; merge existing TOML sections rather than duplicating them.
 |---|---|
 | `codex-mcp.toml` | Merge into `~/.codex/config.toml`. It runs `dist/mcp.js` with the chosen state and pre-approves only this server's `send`, `reply`, `list_agents`, `message_status`, `inbox` tools. Apply it before starting the shared Codex app-server; an already-running server may need an owner-managed restart. |
 | `grok-config.toml` | Merge `[cli] use_leader = true` into `~/.grok/config.toml`. Review the Grok risk below first; the template does not remove a sandbox profile or change `permission_mode`. |
-| `agent-link-codex.zsh` | Source the reviewed file in an interactive zsh; optionally add its absolute `source` path to your own `~/.zshrc`. It defines `agent_link_codex` and `codex`. |
+| `agent-link-codex.zsh` | Source the reviewed file in an interactive zsh; optionally add its absolute `source` path to your own `~/.zshrc`. It defines `agent_link_codex`, `codex` and [`agent_link_codex_restart`](docs/launcher.md#restart-the-shared-codex-daemon). |
 | `superset-preset.json` | Optionally create a Superset split-pane script running `agent_link_codex`, as described in `docs/launcher.md`. The shell must source the launcher first. |
 | `local.agent-link.daemon.plist` | Optionally install/load the service yourself, instead of running the foreground daemon. Create the chosen state directory with mode 0700 **before** loading: launchd opens its logs first. |
 | `local.agent-link.codex-watch.plist` | Optionally install/load the Codex watcher ([`docs/codex-watch.md`](docs/codex-watch.md)): it qualifies and admits new Codex releases when Codex updates and every 3 hours, running live checks in Superset. |

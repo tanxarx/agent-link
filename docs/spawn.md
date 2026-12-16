@@ -36,6 +36,9 @@ The steps, in order:
    `--env`) running `<state>/workers/<id>/launch.sh`:
    `cd <cwd> && exec codex --remote unix://<proxy> -C <cwd> -c check_for_update_on_startup=false [-m M]
    [-c model_reasoning_effort="E"] -- "$(cat kickoff.md)"`.
+   - Only the managed daemon start drops `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`,
+     `PI_SESSION_ID` and `PI_SESSION_FILE`. The worker launch and its `--env` options are unchanged.
+     For an existing daemon with stale IDs, see [clean restart](launcher.md#restart-the-shared-codex-daemon).
    - The script enters the cwd itself because tmux's `-c` is not enough: a tmux server whose own folder
      was deleted starts every new pane in that folder, and Codex then exits at once with
      `Error loading configuration: No such file or directory (os error 2)`.

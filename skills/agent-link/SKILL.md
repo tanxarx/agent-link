@@ -54,6 +54,16 @@ A session missing from `ListAgents` / `list_agents` has not joined. See why with
 
 Joining is fixed by the owner: report the session, its `code` and its `reason`, and leave config, launchers and the watcher to them.
 
+## Restarting the shared Codex daemon
+
+If Codex shells inherit a Claude or Pi session ID, a stale daemon environment can block
+session saves. Keep the identity check strict. A restart can disconnect every client.
+Only with owner approval and all turns, workers and background jobs idle, use
+`agent_link_codex_restart` in zsh with the current generated launcher sourced.
+Avoid calling the Codex binary or `codex app-server daemon restart` directly.
+The helper clears session and pane IDs for the restart. If it is missing, have the owner
+load the updated launcher.
+
 ## Spawning Codex workers
 
 To start, brief, watch and kill your own Codex workers, use the `codex-workers` skill (Claude Code only).

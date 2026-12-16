@@ -15,6 +15,9 @@ import { templates } from '../dist/install.js';
 const node = process.execPath;
 const awkward = `it's $HOME "q" \`x\` \\ & <y>`;
 
+const ids = { CLAUDE_CODE_SESSION_ID: 'claude', CODEX_THREAD_ID: 'codex', PI_SESSION_ID: 'pi', PI_SESSION_FILE: '/file with spaces' };
+const paneVars = ['TERMINAL_ID', 'TAB_ID', 'PANE_ID', 'WORKSPACE_ID'].flatMap(v => [`SUPERSET_${v}`, `PARADEV_${v}`]);
+
 function setup(t) {
   mkdirSync('.build/runtime', { recursive: true, mode: 0o700 });
   const base = mkdtempSync(resolve('.build/runtime/install-'));
@@ -26,10 +29,13 @@ function setup(t) {
   const record = kind => `#!${node}
 const { appendFileSync } = require('node:fs');
 appendFileSync(${JSON.stringify(log)}, JSON.stringify({ kind: ${JSON.stringify(kind)}, argv: process.argv.slice(2),
-  state: process.env.AGENT_LINK_STATE ?? null }) + '\\n');`;
+  ids: Object.fromEntries(${JSON.stringify(Object.keys(ids))}.filter(k => k in process.env).map(k => [k, process.env[k]])),
+  keep: { HOME: process.env.HOME, CODEX_HOME: process.env.CODEX_HOME, PATH: process.env.PATH, MARK: process.env.MARK },
+  state: process.env.AGENT_LINK_STATE ?? null,
+  pane: Object.fromEntries(${JSON.stringify(paneVars)}.filter(k => k in process.env).map(k => [k, process.env[k]])) }) + '\\n');`;
   writeFileSync(join(bin, 'codex'), `${record('codex')}
 const a = process.argv.slice(2);
-if (a.join(' ') === 'app-server daemon start') { process.stdout.write('{"status":"started"}\\n'); process.exit(+(process.env.FAKE_DAEMON_EXIT ?? 0)); }
+if (['app-server daemon start', 'app-server daemon restart'].includes(a.join(' '))) { process.stdout.write('{"status":"started"}\\n'); process.exit(+(process.env.FAKE_DAEMON_EXIT ?? 0)); }
 process.exit(7);\n`);
   chmodSync(join(bin, 'codex'), 0o755);
   writeFileSync(join(root, 'dist', 'cli.js'), `${record('ensure').replace(/^#!.*\n/, '')}
@@ -38,15 +44,45 @@ process.exit(+(process.env.FAKE_ENSURE_EXIT ?? 0));\n`);
   const files = templates(root, state);
   const launcher = join(base, 'agent-link-codex.zsh');
   writeFileSync(launcher, files['agent-link-codex.zsh']);
-  const run = (args, env = {}) => {
+  const run = (args, env = {}, script = 'codex "$@"') => {
     rmSync(log, { force: true });
-    const r = spawnSync('/bin/zsh', ['-f', '-c', 'source "$1"; shift; codex "$@"', 'zsh', launcher, ...args],
+    const r = spawnSync('/bin/zsh', ['-f', '-c', `source "$1"; shift; ${script}`, 'zsh', launcher, ...args],
       { cwd: work, encoding: 'utf8', env: { PATH: `${bin}:/usr/bin:/bin`, HOME: base, ...env } });
     const calls = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : [];
     return { status: r.status, stderr: r.stderr, calls };
   };
   return { base, root, state, work, files, run };
 }
+
+function kept(base) {
+  return { HOME: base, CODEX_HOME: join(base, 'codex home'), PATH: `${join(base, 'bin')}:/usr/bin:/bin`, MARK: awkward };
+}
+
+test('launcher: only the shared daemon loses the session identity', t => {
+  const { base, run } = setup(t);
+  const keep = kept(base);
+  for (const pane of [{}, { PARADEV_TERMINAL_ID: 'terminal', PARADEV_HOME_DIR: base }]) {
+    const { calls, status } = run([], { ...ids, ...keep, ...pane });
+    assert.equal(status, 7);
+    assert.deepEqual(calls.map(c => c.ids), [{}, ids, ids]);
+    for (const c of calls) assert.deepEqual(c.keep, keep);
+    assert.deepEqual(calls[2].pane, pane.PARADEV_TERMINAL_ID ? { PARADEV_TERMINAL_ID: 'terminal' } : {});
+  }
+});
+
+test('launcher: clean restart strips session and pane identity in the child and returns its status', t => {
+  const { base, run } = setup(t);
+  const keep = kept(base), pane = Object.fromEntries(paneVars.map(k => [k, awkward]));
+  for (const code of [0, 3]) {
+    const r = run([], { ...ids, ...pane, ...keep, FAKE_DAEMON_EXIT: String(code) },
+      'agent_link_codex_restart; s=$?; command codex --version; exit $s');
+    assert.equal(r.status, code, r.stderr);
+    assert.deepEqual(r.calls.map(c => c.argv), [['app-server', 'daemon', 'restart'], ['--version']]);
+    assert.deepEqual(r.calls.map(c => c.ids), [{}, ids]);
+    assert.deepEqual(r.calls.map(c => c.pane), [{}, pane]);
+    for (const c of r.calls) assert.deepEqual(c.keep, keep);
+  }
+});
 
 test('launcher: TUI launches attach to the proxy in the caller folder; other commands pass through', t => {
   const { run, work, state } = setup(t);

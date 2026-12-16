@@ -86,16 +86,29 @@ function appServer() {
   return { server, wss, calls, threads, emit, complete, knobs };
 }
 
-async function harness(t, { config = {}, scopes = {} } = {}) {
+async function harness(t, { config = {}, scopes = {}, managed = false } = {}) {
   await mkdir('.build/runtime', { recursive: true, mode: 0o700 });
   const dir = await mkdtemp(resolve('.build/runtime/sp-'));
   const app = appServer();
-  await new Promise(r => app.server.listen(join(dir, 'app.sock'), r));
+  let backend = join(dir, 'app.sock');
+  if (managed) {
+    // Exercise the default backend path without binding the user's real control socket.
+    const home = await mkdtemp('/tmp/al-home-'), priorHome = process.env.HOME;
+    t.after(async () => {
+      if (priorHome === undefined) delete process.env.HOME; else process.env.HOME = priorHome;
+      await rm(home, { recursive: true, force: true });
+    });
+    process.env.HOME = home;
+    const control = join(home, '.codex', 'app-server-control');
+    await mkdir(control, { recursive: true });
+    backend = join(control, 'app-server-control.sock');
+  }
+  await new Promise(r => app.server.listen(backend, r));
   const scopeDir = join(dir, 'scopes'); await mkdir(scopeDir, { mode: 0o700 });
   for (const [name, text] of Object.entries(scopes)) await writeFile(join(scopeDir, `${name}.md`), text, { mode: 0o600 });
   const work = join(dir, 'work'); await mkdir(work);
   const log = join(dir, 'argv'); await mkdir(log);
-  await writeFile(join(dir, 'config.json'), JSON.stringify({ codex: { backend: join(dir, 'app.sock') }, peers: false, grok: false,
+  await writeFile(join(dir, 'config.json'), JSON.stringify({ codex: managed ? {} : { backend }, peers: false, grok: false,
     scopes: scopeDir, workers: { notify_owner: false, ...config } }));
   const prior = { state: process.env.AGENT_LINK_STATE, socket: process.env.AGENT_LINK_SOCKET };
   process.env.AGENT_LINK_STATE = dir; process.env.AGENT_LINK_SOCKET = join(dir, 'tools.sock');
@@ -122,6 +135,20 @@ async function harness(t, { config = {}, scopes = {} } = {}) {
 }
 const sessions = h => (h.tmux('list-sessions', '-F', '#{session_name}') ?? '').split('\n').filter(Boolean);
 const codexProcesses = async h => (await h.launched()).filter(l => l.argv[0] !== 'app-server').map(l => l.pid);
+
+test('spawn: managed daemon start strips session identity only from the daemon child', async t => {
+  const h = await harness(t, { managed: true });
+  const ids = { CLAUDE_CODE_SESSION_ID: 'claude', CODEX_THREAD_ID: 'codex', PI_SESSION_ID: 'pi', PI_SESSION_FILE: '/pi file' };
+  const keep = { HOME: h.env.HOME, CODEX_HOME: join(h.dir, 'codex home'), PATH: h.env.PATH, FAKE_MARK: 'preserve me' };
+  const r = await h.cli(['spawn', 'codex', '--name', 'clean', '--cwd', h.work, '--json'], { ...ids, ...keep });
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  const launches = await h.launched();
+  const daemon = launches.find(l => l.argv[0] === 'app-server');
+  assert.deepEqual(daemon?.argv, ['app-server', 'daemon', 'start']);
+  assert.deepEqual(daemon.env, keep);
+  const tui = launches.find(l => l.argv[0] === '--remote');
+  for (const [key, value] of Object.entries(ids)) assert.equal(tui.env[key], value, key);
+});
 
 test('spawn: a tmux server whose own folder was deleted still starts Codex in --cwd', async t => {
   // A long-lived server started from a folder that is later removed starts every new pane there, ignoring -c; real Codex
