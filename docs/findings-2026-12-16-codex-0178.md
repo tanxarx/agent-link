@@ -47,11 +47,13 @@ Every live check the watcher runs passes on 0.178.0 with the shipped gate (no `A
 
 Before the change the same steady check refuses at once: `Codex 0.178.0 is not admitted` (`ex1-before-fix`).
 
-`scripts/live-codex.mjs` now starts the daemon and MCP server from its own checkout's `dist/` (as its imports already
-did), not from the working directory's. The checks above ran from the main checkout, a folder Codex already trusts,
-against a lane worktree's code. A new worktree path would otherwise stop the TUI on Codex's "Trust this folder?"
-dialog, and answering it would save a trust decision in the owner's Codex config. The watcher runs these scripts
-from its own checkout, so for it nothing changes.
+The live scripts now open their TUIs in `~/Projects`, a folder Codex already trusts (`live-codex.mjs --resume-fork`
+already did), instead of the working directory. Run from a new checkout, such as a lane worktree, a TUI otherwise
+stops on Codex's "Trust this folder?" dialog and never opens its thread; answering it would save a trust decision in
+the owner's Codex config. A per-run `-c projects=…` trust override does not help: over `--remote` the TUI takes its
+config from the app-server. `tui-steady.mjs` now fails with "TUI stopped on the folder-trust dialog" if the dialog
+appears anyway, instead of only "the TUI thread did not join". `live-codex.mjs` also accepts the Superset workspace
+that contains its checkout, so it runs from a lane worktree under `.build/`.
 
 ## Baseline for the next release
 

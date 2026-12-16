@@ -10,8 +10,9 @@ import { call } from '../dist/ipc.js';
 import { judgeBusyHold } from './live-judge.mjs';
 import { prepareAdmission } from './live-admit.mjs';
 const lifecycle = process.argv.includes('--lifecycle'), resumeFork = process.argv.includes('--resume-fork');
-// An exact already-trusted folder avoids answering/persisting a folder-trust prompt.
-const nativeCwd = resumeFork ? join(homedir(), 'Projects') : process.cwd();
+// An exact already-trusted folder avoids answering/persisting a folder-trust prompt (a new checkout, such as a lane
+// worktree, is not trusted).
+const nativeCwd = join(homedir(), 'Projects');
 const root = process.cwd();
 const state = resolve('.build/live', `cx-${Date.now()}`); mkdirSync(state, { recursive: true, mode: 0o700 });
 const backend = join(state, 'up.sock'), tools = join(state, 'tools.sock'), proxy = join(state, 'codex.sock');
@@ -32,7 +33,9 @@ const server = spawn('codex', ['app-server', '--listen', `unix://${backend}`,
   ...(lifecycle ? ['-c', 'approval_policy="on-request"', '-c', 'sandbox_mode="read-only"', '-c', 'approvals_reviewer="user"'] : [])], { cwd: nativeCwd, env, stdio: ['ignore', fd, fd] });
 const daemon = spawn(process.execPath, ['dist/daemon.js'], { env, stdio: ['ignore', fd, fd] });
 const cli = (...args) => JSON.parse(execFileSync('superset', [...args, '--json'], { encoding: 'utf8', timeout: 30_000 }));
-const workspace = cli('workspaces', 'list', '--local').find(w => w.worktreePath === root)?.id;
+// This checkout's workspace, else the one that contains it (a lane worktree under .build/ in the main checkout).
+const workspaces = cli('workspaces', 'list', '--local');
+const workspace = (workspaces.find(w => w.worktreePath === root) ?? workspaces.find(w => root.startsWith(`${w.worktreePath}/`)))?.id;
 assert.ok(workspace);
 const quote = s => `'${s.replaceAll("'", "'\\''")}'`;
 const panes = [];
