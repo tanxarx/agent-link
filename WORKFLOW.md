@@ -112,10 +112,17 @@ git fetch origin && git merge --ff-only origin/main
 copying single files into `dist/` leaves the daemon running code that is in no commit.
 
 ```sh
-rm -rf .build/dist-next && npx tsc --outDir .build/dist-next
+rm -rf .build/dist-next
+npx tsc --noEmitOnError --outDir .build/dist-next || echo "BUILD FAILED: nothing to deploy"
 diff -rq dist .build/dist-next            # expect only this release's changes; a removed file is code going away
+```
+
+Swap only a build that compiled: with `--noEmitOnError` a failed build writes no `daemon.js`, so the
+guard below stops it.
+
+```sh
 prev=".build/dist-prev-$(date +%Y%m%dT%H%M%S)"   # one per deploy: never reuse a rollback directory
-test ! -e "$prev" && mv dist "$prev" && mv .build/dist-next dist &&
+test -f .build/dist-next/daemon.js && test ! -e "$prev" && mv dist "$prev" && mv .build/dist-next dist &&
   launchctl kickstart -k "gui/$(id -u)/local.agent-link.daemon"
 ```
 
