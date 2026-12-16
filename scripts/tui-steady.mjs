@@ -105,11 +105,13 @@ while True:
 // Per-run overrides only: a pending Codex update holds the TUI on its update prompt before it connects. Over
 // --remote the hooks come from the owner's app-server, so a new or changed hook in the owner's hooks.json holds the
 // TUI on "Hooks need review" before it opens its thread; the check answers that dialog with Esc ("skip"), which
-// stores no trust decision.
+// stores no trust decision. The TUI opens in an exact already-trusted folder: a new checkout (a lane worktree) would
+// stop on "Trust this folder?", and answering it would save a trust decision in the owner's Codex config.
+const trusted = join(homedir(), 'Projects');
 const first = joins ? ['--sandbox', 'read-only', '--ask-for-approval', 'never',
   'This is an agent-link connection check. Reply with exactly OK. Do not run commands or call tools.'] : [];
 const tui = spawn('python3', ['-c', pty, codex, '-c', 'check_for_update_on_startup=false', '-c', 'features.hooks=false',
-  '--remote', `unix://${join(dir, 'proxy.sock')}`, '-C', process.cwd(), ...first],
+  '--remote', `unix://${join(dir, 'proxy.sock')}`, '-C', trusted, ...first],
   { detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
 const strip = text => text.replace(/\x1b\[[0-9;?<>=]*[a-zA-Z]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, '');
 let screen = '', exited = null, hooksDialog = false; const tunnels = new Set();
@@ -130,7 +132,7 @@ while (Date.now() < end && exited === null) {
 try { process.kill(-tui.pid, 'SIGHUP'); await sleep(500); process.kill(-tui.pid, 'SIGKILL'); } catch { /* already gone */ }
 const plain = strip(screen);
 const result = { tunnels: tunnels.size, exitedEarly: exited, reconnecting: (plain.match(/Reconnecting\s*to\s*server/g) ?? []).length,
-  unavailable: (plain.match(/conversation\s*is\s*(read-only\s*or\s*)?unavailable/g) ?? []).length, prompt: /Ask Codex/.test(plain),
+  unavailable: (plain.match(/conversation\s*is\s*(read-only\s*or\s*)?unavailable/g) ?? []).length, prompt: /Ask Codex/.test(plain), trustDialog: /Trust\s*this\s*folder/.test(plain),
   joined: joined.map(e => e.native), refused: refused.map(c => `${c.code}: ${c.reason}`), hooksDialog };
 console.log(JSON.stringify(result));
 // The test thread (joined or refused) is archived before any assertion, so a failed check does not leave it behind.
@@ -142,6 +144,7 @@ assert.equal(result.exitedEarly, null, 'TUI exited before 12 s');
 assert.equal(result.tunnels, 1, 'TUI reconnected through the proxy');
 assert.equal(result.reconnecting + result.unavailable, 0, 'TUI showed reconnect/unavailable screens');
 assert.ok(result.prompt, 'TUI never showed its prompt');
+assert.equal(result.trustDialog, false, 'TUI stopped on the folder-trust dialog');
 if (joins) {
   for (const r of archived) assert.equal(r.error, undefined, `archiving the test thread failed: ${JSON.stringify(r.error)}`);
   assert.deepEqual(result.refused, [], 'the TUI thread was refused');
