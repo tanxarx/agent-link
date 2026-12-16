@@ -10,5 +10,8 @@ This project uses the build lane (`/build <goal>`), not the spec kit: no spec ph
 - Never report a check or review as passed when it did not run.
 <!-- build-lane:end -->
 
+## Workflow
+[`WORKFLOW.md`](WORKFLOW.md) is how a change gets from goal to the live daemon: read it before starting a build, opening or merging a PR, deploying, or admitting a Codex release. Builds run in a worktree from `origin/main` and end in a PR; the primary checkout `~/Projects/agent-link` only fast-forwards and its `dist/` is the live install.
+
 ## Local-only lane files
 `.build/` and `.claude/` are git-ignored (public repo). Build evidence (archived briefs, `checks.log`, reviews) stays on disk only: never `git add` or `git add -f` anything under `.build/`, and archive a finished brief with `mv BRIEF.md .build/builds/<id>/BRIEF.md && git rm --cached BRIEF.md` instead of `git mv`. The lane hook lives in `.claude/settings.local.json`.

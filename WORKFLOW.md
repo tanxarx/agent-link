@@ -1,0 +1,155 @@
+# Working on agent-link from goal to deployed daemon
+
+Use this guide when changing **agent-link itself**. To install and use agent-link, start with the
+[README](README.md).
+
+```text
+goal → worktree from origin/main → /build → PR → merge on GitHub
+                                                     ↓
+      verify live ← restart daemon ← build dist/ ← fast-forward the primary checkout
+```
+
+The owner decides when to merge and when to deploy. A merged PR changes source; a deploy changes what
+the daemon, the watcher and every Codex pane run. You can stop after either.
+
+## 1. Know the checkouts
+
+| Location | What belongs there |
+| --- | --- |
+| `~/Projects/agent-link` | The **primary checkout**. Its `dist/` is the live install: launchd runs `dist/daemon.js` and `dist/codex-watch.js` from here, and the Codex launcher sourced by `~/.zshrc` calls `dist/cli.js`. Keep it clean and equal to `origin/main`. |
+| `.build/<slug>` in the primary checkout | One linked worktree per build or task, on its own branch from `origin/main`. Keep the slug short: tests put unix sockets under `<worktree>/.build/runtime/`, and macOS caps a socket path at 104 bytes. |
+| `.build/`, `.claude/` | Local only (git-ignored, public repo): build evidence, live-check scratch state, generated templates, the lane hook. |
+| `~/.local/state/agent-link` | Live state: `mail.sqlite`, `codex-admitted.json`, `codex-surface/`, `codex-watch.json`, logs. Written by the daemon and the watcher; a person writes it only for a hand admission (section 7). |
+| `~/Library/LaunchAgents/local.agent-link.{daemon,codex-watch}.plist` | The installed jobs. Installing or changing them is an owner action ([README](README.md#generate-and-explicitly-install-templates)). |
+
+Every change reaches `main` through a PR, so the primary checkout only ever fast-forwards. Edits,
+merges and builds of unmerged code happen in worktrees.
+
+## 2. Start a build
+
+```sh
+cd ~/Projects/agent-link
+git fetch origin
+slug=codex-0179                       # short: see the socket limit above
+git worktree add --no-track -b "build/$slug" ".build/$slug" origin/main
+ln -s "$PWD/node_modules" ".build/$slug/node_modules"
+mkdir -p ".build/$slug/.claude" && cp .claude/settings.local.json ".build/$slug/.claude/"   # the lane hook
+cd ".build/$slug" && ~/.claude/build-lane/bin/build-preflight
+```
+
+Start the coding session inside the worktree and run `/build <goal>` there. A finished `BRIEF.md` from an
+earlier build is archived by the new build. Work belonging to another session stays where it is: commit
+it to its own branch if it has to move.
+
+## 3. Make the change where it belongs
+
+| If you are changing… | Start here |
+| --- | --- |
+| Which Codex releases may join | [`src/admitted.ts`](src/admitted.ts), [watcher](docs/codex-watch.md), the latest `docs/findings-*-codex-*.md` |
+| What a new Codex release may change | [`src/codex-compare.ts`](src/codex-compare.ts) (the comparison rules stay strict; a person admits a differing release) |
+| The Codex proxy, joining, delivery, activity | [`src/codex.ts`](src/codex.ts) |
+| Mailbox, routing, MCP tools, owner API | [`src/store.ts`](src/store.ts), [`src/router.ts`](src/router.ts), [`src/mcp.ts`](src/mcp.ts), [owner API](docs/owner-api.md) |
+| The Codex launcher and install templates | [`src/install.ts`](src/install.ts), [launcher](docs/launcher.md) |
+| Spawned Codex workers | [`src/spawn.ts`](src/spawn.ts), [`src/workers.ts`](src/workers.ts), [spawn](docs/spawn.md) |
+
+A change to `src/store.ts` that adds a column or migration must also leave the database readable by the
+code before it: a rollback (section 6) runs the older code on the migrated database.
+
+## 4. Verify
+
+Run every check through the lane wrapper from the worktree, so it is logged as evidence:
+
+```sh
+~/.claude/build-lane/bin/build-check tests -- bash -c 'npm run build && npm test'
+```
+
+Live checks drive real Codex TUIs and spend model turns. Run them from the worktree too: their scratch
+state goes under the current directory's `.build/`, and their TUIs open in `~/Projects`, a folder Codex
+already trusts.
+
+```sh
+node scripts/tui-steady.mjs --joins                                        # a real TUI on the owner's daemon joins
+node scripts/live-codex.mjs --lifecycle && node scripts/live-codex.mjs --resume-fork   # isolated app-server; needs Superset
+```
+
+`AGENT_LINK_QUALIFY=<version>` admits one unadmitted release for a single run; leave it unset to test the
+gate as shipped. GitHub has no CI for this repository, so these local results are the evidence a
+reviewer sees.
+
+## 5. Open the PR
+
+Commit with Conventional Commit subjects and no AI co-author trailers. Push the build branch and open the
+PR from it: the branch already starts from `origin/main`, and `BRIEF.md` travels with it, as in earlier
+build PRs. `.build/` never does.
+
+```sh
+git push -u origin "$(git branch --show-current)"
+gh pr create --base main --title "feat(codex): …" --body-file /path/to/pr.md
+```
+
+The body follows the `pr` skill: summary, before-and-after evidence, merge danger. The Codex connector
+reviews every PR: 👀 while it runs, inline comments for findings, 👍 when it finds nothing. Check each
+comment against the code, fix real defects with a regression test, push, and wait for its next pass.
+
+## 6. Merge, sync and deploy
+
+**Merge** (owner's word), pinned to the head that was tested and reviewed:
+
+```sh
+gh pr view <n> --json headRefOid,mergeable,mergeStateStatus,reviews,comments
+gh pr merge <n> --merge --match-head-commit "$(git rev-parse HEAD)"
+```
+
+**Sync** the primary checkout. It must be clean; stop if it has diverged rather than merging into it.
+
+```sh
+cd ~/Projects/agent-link
+git status --short                        # only untracked files you own may remain
+git fetch origin && git merge --ff-only origin/main
+```
+
+**Deploy** (owner's word) from that checkout, never from a worktree, and always as a whole `dist/`:
+copying single files into `dist/` leaves the daemon running code that is in no commit.
+
+```sh
+rm -rf .build/dist-next && npx tsc --outDir .build/dist-next
+diff -rq dist .build/dist-next            # expect only this release's changes; a removed file is code going away
+prev=".build/dist-prev-$(date +%F)"
+mv dist "$prev" && mv .build/dist-next dist
+launchctl kickstart -k "gui/$(id -u)/local.agent-link.daemon"
+```
+
+Then verify the live install: `node dist/cli.js hello` reports the expected `tested.codex`,
+`node dist/cli.js candidates` lists no unexpected refusals, the joined endpoints from before the restart
+are back (`node dist/cli.js endpoints`), and `~/.local/state/agent-link/agentlinkd.log` shows no new
+errors. A Codex TUI that does not reconnect on its own comes back on its next message or with
+`codex resume <thread>`. The watcher picks up the new `dist/` on its next run.
+
+**Roll back** by swapping `dist` and the saved `$prev` again and restarting the daemon the same way.
+
+## 7. When a new Codex release is refused
+
+The watcher qualifies each new release on its own and admits it into `codex-admitted.json`; the running
+daemon re-reads that file within about 2 s. When it stops at `needs-owner`, a person decides:
+
+1. Run `node scripts/compare-codex.mjs <baseline> <candidate>` and confirm agent-link does not use what
+   changed (precedents: [0.173](docs/findings-2026-12-03-codex-0169-0173.md),
+   [0.178.0](docs/findings-2026-12-16-codex-0178.md)).
+2. Build (sections 2–5): an exact entry in `BUILTIN_CODEX`, a findings doc, the live checks passing with
+   no qualifying override.
+3. With the owner's word, make it live before the deploy: save the comparator's surface to
+   `<state>/codex-surface/<version>/` (the next baseline) and add the release to `codex-admitted.json`
+   with the findings doc as evidence.
+
+## 8. Tidy up
+
+After the PR is merged and deployed, from the primary checkout:
+
+```sh
+git worktree list
+mv ".build/$slug/.build/builds/"* .build/builds/      # keep the build's evidence
+git worktree remove ".build/$slug" && git branch -d "build/$slug"
+```
+
+Remove a worktree only when its tree is clean and no session is working in it. Deleting remote branches
+and old `.build/dist-prev-*` copies is the owner's call.
