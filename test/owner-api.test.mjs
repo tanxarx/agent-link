@@ -94,6 +94,27 @@ test('cursor: migration, pagination, conversation filtering, changes and restart
   const migrated = store.changes(0, 1); assert.equal(migrated.messages[0].body, 'retained'); assert.ok(migrated.messages[0].updated_seq > 0);
   const seq = migrated.seq; store.close(); store = new Store(path);
   assert.deepEqual(store.changes(seq, 1).messages, []); store.close();
+  // A mailbox whose endpoint event triggers predate a column (here `subagent`): reopening rebuilds them, so endpoint
+  // events carry every column; triggers that are current are kept.
+  const db = new DatabaseSync(path);
+  const old = name => db.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?").get(name).sql;
+  for (const op of ['INSERT', 'UPDATE']) {
+    const sql = old(`owner_endpoint_${op}`).replace(",'subagent',NEW.subagent", '').replace(' OR OLD.subagent IS NOT NEW.subagent', '');
+    db.exec(`DROP TRIGGER owner_endpoint_${op}`); db.exec(sql);
+    assert.ok(!old(`owner_endpoint_${op}`).includes('subagent'));
+  }
+  const kept = old('owner_message_INSERT');
+  db.close();
+  store = new Store(path);
+  const e = store.join({ native: 'sub', harness: 'codex', name: 'sub', cwd: '/', binding: 'b', seen: 1, subagent: true });
+  assert.deepEqual(store.events(0, 10000).filter(ev => ev.data.id === e.id).map(ev => [ev.type, ev.data.subagent]), [['endpoint.joined', true]]);
+  store.leave(e.id);
+  assert.deepEqual(store.events(0, 10000).filter(ev => ev.data.id === e.id).map(ev => [ev.type, ev.data.subagent]),
+    [['endpoint.joined', true], ['endpoint.left', true]]);
+  store.close();
+  const reopened = new DatabaseSync(path);
+  assert.equal(reopened.prepare("SELECT sql FROM sqlite_master WHERE name='owner_message_INSERT'").get().sql, kept);
+  reopened.close();
 });
 
 test('subscription: ordered replay, native changes, idle lifetime, resync and bounded slow consumers', async t => {

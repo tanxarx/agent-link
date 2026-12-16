@@ -49,6 +49,10 @@ Endpoint rows retain stable ids, generations and names after departure. Added fi
 - `activity`: `idle`, `busy`, or `unknown`, mapped from native registry/protocol state, **not**
   inferred from `seen`. Codex attachment without a status is unknown until a native event/probe
   supplies one. Inspection itself never submits turns or polls the model.
+- `subagent`: true for a Codex subagent thread (Codex sets `parentThreadId` or `source.subAgent` on it),
+  false otherwise and for every other harness. A subagent thread opened in a TUI still joins as a peer.
+  Mailboxes whose endpoint event triggers predate a column have them rebuilt on open, so endpoint
+  events carry every column.
 - `pid`: verified native peer/TUI process, or null when unavailable. On macOS the Codex proxy
   uses `lsof` to match the accepted Unix socket's kernel address to its connected peer. Node
   does not expose LOCAL_PEERPID; lookup failure, ambiguity or other platforms yield null.
