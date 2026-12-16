@@ -95,8 +95,9 @@ executable file. There the launcher changes two things; everywhere else it runs 
    reconnection, including after a `resync`), then applies the owner socket's `subscribe` events
    one at a time, in stream order, so a thread that changes while an earlier notification is still
    running is reported too. Rows are kept per endpoint: an older row replayed behind the snapshot
-   only makes the pane ambiguous for a moment (nothing is sent), so a departed thread is never
-   sent again. Activity is kept simple on purpose: right after a reconnection, an older busy/idle
+   only makes the pane ambiguous for a moment (nothing is sent), and a replayed row of an older
+   generation than the one kept (a thread that has since rejoined) is ignored, so a departed thread
+   is never sent again. Activity is kept simple on purpose: right after a reconnection, an older busy/idle
    replayed behind the snapshot can produce a duplicate or briefly stale Start/Stop, which the
    next live change corrects. Codex subagent threads (endpoint `subagent: true`) are never the pane's thread:
    while one is open in the TUI, the pane keeps the main thread it last reported. The joined Codex

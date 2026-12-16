@@ -323,6 +323,32 @@ test('launcher in a Paradev pane: threads that change during a slow notification
   assert.equal((await ended).status, 7);
 });
 
+// Review F3 of the pane session-id build: a thread can be open in another pane and then rejoin this one at a higher
+// generation. A reconnection whose snapshot already shows that must not let the older generation's replayed `left`
+// remove it, which would leave the previous thread alone and send it again.
+test('launcher in a Paradev pane: an older generation replayed behind a reconnection never re-sends the previous thread', async t => {
+  const { launch, paradev, notified, owner } = setup(t);
+  const run = launch(['hi'], paradev);
+  const tui = await run.tui();
+  await until('the reporter to subscribe', () => owner.subscribers.size === 1);
+  owner.set([codexRow('thread-a', tui, { generation: 1 })]);
+  await until('thread-a', () => notified().length === 1);
+  // Meanwhile: thread-b closes in another pane (generation 1), this pane switches from thread-a to thread-b, which
+  // rejoins here as generation 2. The snapshot shows only that; the events leading to it replay behind it.
+  const other = process.pid; // a process that does not descend from this pane's shell
+  owner.rows = [codexRow('thread-b', tui, { generation: 2 })];
+  owner.afterHello = [['endpoint.changed', { ...codexRow('thread-a', tui, { generation: 1, activity: 'busy' }), joined: 1 }],
+    ['endpoint.left', { ...codexRow('thread-b', other, { generation: 1 }), joined: 0, left_at: 1 }],
+    ['endpoint.left', { ...codexRow('thread-a', tui, { generation: 1 }), joined: 0, left_at: 2 }],
+    ['endpoint.joined', { ...codexRow('thread-b', tui, { generation: 2 }), joined: 1 }]];
+  owner.resync();
+  await until('the reconnection', () => owner.subscribers.size === 1, 5000);
+  await until('thread-b', () => notified().length >= 2, 4000);
+  await sleep(600);
+  assert.deepEqual(notified().map(n => n.argv), ['thread-a', 'thread-b'].map(sessionStart), 'thread-a is never sent again');
+  assert.equal((await run.release()).status, 7);
+});
+
 test('launcher in a Paradev pane: this pane\'s busy/idle transitions are sent as Start and Stop, once each', async t => {
   const { launch, paradev, pane, notified, owner } = setup(t);
   const run = launch(['hi'], paradev);

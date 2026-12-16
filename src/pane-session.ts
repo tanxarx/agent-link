@@ -18,7 +18,7 @@ import { call } from './ipc.js';
 import { toolSocket } from './paths.js';
 
 export type EndpointRow = { harness?: unknown; native?: unknown; joined?: unknown; left_at?: unknown; pid?: unknown;
-  activity?: unknown; subagent?: unknown };
+  activity?: unknown; subagent?: unknown; generation?: unknown };
 /** pid -> parent pid. */
 export type ProcessTable = Map<number, number>;
 
@@ -79,6 +79,8 @@ export function reporter(options: ReporterOptions) {
   });
   const keep = (row: Row) => {
     if (typeof row.id !== 'string' || row.harness !== 'codex') return;
+    // An older generation replayed behind a newer snapshot row (the thread has since rejoined) changes nothing.
+    if (Number(row.generation) < Number(rows.get(row.id)?.generation)) return;
     if (codexRow(row)) rows.set(row.id, row); else rows.delete(row.id);
   };
   async function apply(step: Step) {
