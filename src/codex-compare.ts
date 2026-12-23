@@ -132,7 +132,7 @@ export function removedToProbe(before: Surface, after: Surface, rules: Rules) {
 
 /** Definitions agent-link depends on in a surface: those the rules name, and all they refer to. Of a union where one
  * variant is used, only that variant is followed (the others may change, so what only they refer to may go). */
-function reachable(defs: Definitions, rules: Rules): Set<string> {
+function reachable(defs: Definitions, roots: string[], rules: Rules): Set<string> {
   const seen = new Set<string>();
   const visit = (k: string) => {
     if (seen.has(k) || !defs[k]) return;
@@ -143,7 +143,7 @@ function reachable(defs: Definitions, rules: Rules): Set<string> {
       return v;
     });
   };
-  for (const k of [...rules.relied, rules.readResponse, ...rules.since.flatMap(g => g.definitions)]) visit(k);
+  for (const k of roots) visit(k);
   return seen;
 }
 
@@ -202,7 +202,10 @@ export function compareSurfaces(a: Surface, b: Surface, probes: Probes, rules: R
   lines.push(`notifications ${JSON.stringify(diffList(a.notifications, b.notifications))}`);
   lines.push(`server requests ${JSON.stringify(diffList(a.requests, b.requests))}`);
   // Only a removed definition that something relied upon refers to matters (Codex 0.178.0 renamed two that nothing did).
-  const needed = reachable(a.v2, rules), gone = defs.removed.filter(k => needed.has(k));
+  // The handshake (`exact`) lives in the full schema, and so does what it refers to.
+  const needed = reachable(a.v2, [...rules.relied, rules.readResponse, ...rules.since.flatMap(g => g.definitions)], rules);
+  const shaken = reachable(a.all, rules.exact, rules);
+  const gone = [...new Set([...defs.removed.filter(k => needed.has(k)), ...[...shaken].filter(k => !b.all[k] && !rules.exact.includes(k))])];
   if (gone.length) fail(`definitions removed: ${gone}`);
 
   // Launcher: every subcommand of the new release must be classified exactly as before. A new subcommand is allowed only

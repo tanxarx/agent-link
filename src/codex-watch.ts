@@ -15,7 +15,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { readAdmitted, admittedFile, codexAdmitted, compareVersions, type Admission } from './admitted.js';
 import { stateDir } from './paths.js';
 import { parseSurface, PRODUCTION_RULES, SURFACE_FILES } from './codex-compare.js';
-import { deploy, liveDaemon, repair, type RepairOutcome, type RepairRequest, type RepairTools } from './codex-repair.js';
+import { deploy, liveDaemon, repair, type RepairOutcome, type Pin, type RepairRequest, type RepairTools } from './codex-repair.js';
 import { launchdLabel } from './install.js';
 
 export type Candidate = { version: string; binary: string; daemon: boolean };
@@ -27,13 +27,13 @@ export type Step = { name: string; run: (c: Candidate, ctx: Context) => Promise<
 /** merged: a repair is on main and only its deploy is left. */
 export type Entry = { state: 'admitted' | 'needs-owner' | 'retrying' | 'merged'; failures: number; attempts: number; last_run: string;
   reason: string; evidence?: string; notified?: boolean; repairs?: number; repair?: RepairOutcome };
-export type Repairer = { repair: (q: Omit<RepairRequest, 'root'>) => Promise<RepairOutcome>; deploy: (runDir: string) => Promise<RepairOutcome> };
+export type Repairer = { repair: (q: Omit<RepairRequest, 'root'>) => Promise<RepairOutcome>; deploy: (runDir: string, pin: Pin) => Promise<RepairOutcome> };
 export type Options = { state: string; packages: string; root: string; steps?: Step[]; force?: string; baseline?: string;
   notify?: (title: string, body: string) => void | Promise<void>; settleMs?: number; log?: (line: string) => void; timeouts?: Timeouts; repairer?: Repairer };
 
 /** Consecutive transient failures before the owner hears about them; retries continue after that. */
 export const NOTIFY_AFTER = 3;
-/** Repairs started per release. More than one only when an earlier one could not run (a tool or login was unavailable). */
+/** Repairs started per release. More than one only when no worker did any work (an unclean checkout, a login, a usage limit). */
 export const MAX_REPAIRS = 3;
 const INSTALLS = ['app-server-daemon', 'standalone'];
 const release = (dir: string) => /^(\d+\.\d+\.\d+)-/.exec(basename(dir))?.[1];
@@ -175,12 +175,15 @@ export async function watchOnce(o: Options): Promise<void> {
     const candidates = o.force
       ? [all.find(c => c.version === o.force) ?? { version: o.force, binary: comparableBinary(o.packages, o.force), daemon: false }]
       : all.filter(c => !codexAdmitted(c.version, admitted));
+    // A repair that waited for a person to deploy it is finished once this build admits the release.
+    for (const [version, entry] of Object.entries(status)) if (entry.state === 'merged' && !candidates.some(c => c.version === version) && all.some(c => c.version === version))
+      await concluded(o, status, version, entry, { ...entry.repair!, result: 'deployed', detail: 'its deploy was completed by hand' }, join(entry.evidence!, 'surface'), log);
     if (!candidates.length) { log(`nothing to qualify (running: ${all.map(c => c.version).join(', ') || 'none'})`); return; }
     for (const c of candidates) {
       const entry = status[c.version];
       if (entry?.state === 'needs-owner') { log(`${c.version}: waiting for the owner (${entry.reason.split('\n')[0]}); --reset ${c.version} to retry`); continue; }
-      if (entry?.state === 'merged' && o.repairer) {
-        const outcome = await o.repairer.deploy(entry.evidence!);
+      if (entry?.state === 'merged' && entry.repair?.commit && o.repairer) {
+        const outcome = await o.repairer.deploy(entry.evidence!, { commit: entry.repair.commit, hold: entry.repair.hold });
         await concluded(o, status, c.version, { ...entry, last_run: new Date().toISOString() }, outcome, join(entry.evidence!, 'surface'), log);
         continue;
       }
@@ -210,7 +213,8 @@ export async function watchOnce(o: Options): Promise<void> {
         writeAtomic(admittedFile(o.state), { versions: [...list, { version: c.version, admitted_at: now, evidence: runDir }] });
         status[c.version] = { state: 'admitted', failures: 0, attempts, last_run: now, reason: `passed against ${ctx.baseline}`, evidence: runDir };
         await o.notify?.(`Codex ${c.version} admitted`, `It passed agent-link's checks against ${ctx.baseline}; its sessions now join.`);
-      } else if (o.repairer && (failure.differs || (entry?.state === 'retrying' ? entry.failures : 0) + 1 >= NOTIFY_AFTER) && (entry?.repairs ?? 0) < MAX_REPAIRS) {
+      // Without the release's complete surface there is nothing to repair against and no baseline to admit it with.
+      } else if (o.repairer && surface && completeSurface(surface) && (failure.differs || (entry?.state === 'retrying' ? entry.failures : 0) + 1 >= NOTIFY_AFTER) && (entry?.repairs ?? 0) < MAX_REPAIRS) {
         const started: Entry = { state: 'retrying', failures: failure.differs ? 0 : NOTIFY_AFTER, attempts, last_run: now,
           reason: failure.differs ? failure.detail : `${failed}: ${failure.detail}`, evidence: runDir, repairs: (entry?.repairs ?? 0) + 1 };
         // Counted before it starts, so a watcher that dies during a repair cannot start it over and over.
@@ -241,18 +245,20 @@ async function concluded(o: Options, status: Record<string, Entry>, version: str
   const next: Entry = { ...entry, repair: r }, pr = r.pr ?? entry.repair?.pr; if (pr) next.repair = { ...r, pr };
   const first = r.detail.split('\n')[0]!, where = pr ? ` ${pr}` : '';
   if (r.result === 'deployed') {
-    // The repair admits the release in the build it deployed. The surface is only the next release's baseline.
+    // The build that was deployed admits the release by itself; the file also makes it the next release's baseline, so it
+    // is listed only with its surface.
     const kept = surface && completeSurface(surface) ? saveSurface(o.state, version, surface) : 'no complete surface was kept';
-    if (kept !== true) log(`${version}: ${kept}; later releases compare against an older baseline`);
-    const list = readAdmitted(admittedFile(o.state)).filter(a => a.version !== version);
-    writeAtomic(admittedFile(o.state), { versions: [...list, { version, admitted_at: new Date().toISOString(), evidence: entry.evidence! }] });
+    if (kept === true) {
+      const list = readAdmitted(admittedFile(o.state)).filter(a => a.version !== version);
+      writeAtomic(admittedFile(o.state), { versions: [...list, { version, admitted_at: new Date().toISOString(), evidence: entry.evidence! }] });
+    } else log(`${version}: ${kept}; later releases compare against an older baseline`);
     Object.assign(next, { state: 'admitted', failures: 0, reason: `repaired: ${first}` });
     await o.notify?.(`Codex ${version} repaired`, `agent-link was fixed for it, merged and deployed.${where}`);
   } else if (r.result === 'merged') {
-    if (entry.state !== 'merged') await o.notify?.(`Codex ${version} fix is merged`, `It deploys at the next chance: ${first}.${where}`);
+    if (entry.state !== 'merged') await o.notify?.(`Codex ${version} fix is merged`, `${r.hold ? 'It needs you to deploy it' : 'It deploys at the next chance'}: ${first}.${where}`);
     Object.assign(next, { state: 'merged', reason: first });
   } else if (r.result === 'environment' && entry.repairs! < MAX_REPAIRS) {
-    // Nothing was judged: qualify again, and repair again only if it still fails.
+    // No worker did anything yet: qualify again, and repair only if it still fails.
     Object.assign(next, { state: 'retrying', reason: `repair could not run: ${first}` });
   } else {
     // A failed live check may still pass later without a repair; a difference or an undone deploy will not change by itself.
@@ -319,7 +325,7 @@ function repairer(o: { state: string; packages: string; root: string; log: (s: s
       }
       return { ok: true, detail: 'all live checks passed' };
     } });
-  return { repair: q => repair({ ...q, root: o.root }, tools(q.version)), deploy: runDir => deploy(o.root, runDir, tools()) };
+  return { repair: q => repair({ ...q, root: o.root }, tools(q.version)), deploy: (runDir, pin) => deploy(o.root, runDir, tools(), pin) };
 }
 
 export function notifier(): (title: string, body: string) => void {

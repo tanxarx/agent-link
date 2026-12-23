@@ -117,7 +117,8 @@ async function scripted(t) {
   return f;
 }
 
-test('native Codex proxy: version gate admits tested 0.162.x–0.164.x, 0.173.x and exactly 0.178.0 and 0.180.0', async t => {
+// No versions in the name: a repair must keep every test's name (src/codex-repair.ts), and each release changes the list.
+test('native Codex proxy: version gate admits exactly the built-in releases', async t => {
   const f = await scripted(t);
   const cases = [['v162', '0.162.1', true], ['v163', '0.163.0', true], ['v164', '0.164.0', true], ['v1730', '0.173.0', true], ['v1734', '0.173.4', true],
     ['v165', '0.165.0', false], ['v161', '0.161.0', false], ['v168', '0.168.0', false], ['v169', '0.169.0', false], ['v170', '0.170.0', false],

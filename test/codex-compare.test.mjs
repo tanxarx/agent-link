@@ -40,12 +40,13 @@ test('rules: an identical surface is compatible; added optional properties and d
 test('rules: an optional property on the used variant, and removals nothing relied-upon refers to, are compatible', () => {
   const used = extra => ({ ...kind('used', { text: str, ...extra }), required: ['type', 'text'] });
   const before = s => { s.v2.Choice.oneOf[0] = used(); s.v2.Unused = str; s.v2.Inner = str; s.v2.Deep = { $ref: '#/definitions/Inner' };
+    s.all.Hello = { properties: { caller: { $ref: '#/definitions/Caller' } } }; s.all.Caller = str; s.all.Other = str;
     s.v2.Alpha.properties.deep = { $ref: '#/definitions/Deep' }; s.v2.SpareOnly = str;
     s.v2.Choice.oneOf[1] = kind('spare', { url: { $ref: '#/definitions/SpareOnly' } }); s.requests = ['ask/human', 'clock/read']; };
   const after = edit => run(s => { before(s); edit(s); }, probes(), before);
   const added = after(s => { s.v2.Choice.oneOf[0] = used({ place: str }); });
   assert.equal(added.verdict, 'compatible', added.failures.join('; ')); assert.ok(added.lines.some(l => /Choice used: optional place/.test(l)));
-  assert.equal(after(s => { delete s.v2.Unused; }).verdict, 'compatible');
+  assert.equal(after(s => { delete s.v2.Unused; delete s.all.Other; }).verdict, 'compatible');
   assert.equal(after(s => { delete s.v2.SpareOnly; s.v2.Choice.oneOf[1] = kind('spare'); }).verdict, 'compatible', 'only an unused variant referred to it');
   assert.equal(after(s => { s.requests = ['ask/human']; }).verdict, 'compatible', 'a removed request nobody waits on');
   const differs = [
@@ -54,6 +55,7 @@ test('rules: an optional property on the used variant, and removals nothing reli
     [s => { delete s.v2.Inner; }, 'definitions removed: Inner'],
     [s => { delete s.v2.Unused; delete s.v2.Deep; }, 'definitions removed: Deep'],
     [s => { s.requests = ['clock/read']; }, 'server requests changed: ask/human,clock/read -> clock/read'],
+    [s => { delete s.all.Caller; }, 'definitions removed: Caller'],
   ];
   for (const [edit, named] of differs) { const r = after(edit); assert.equal(r.verdict, 'different', named); assert.ok(r.failures.includes(named), `${named}: ${r.failures}`); }
 });

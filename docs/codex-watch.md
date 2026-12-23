@@ -52,26 +52,34 @@ Runs never overlap (claims in `<state>/codex-watch.claims/`; a run that sees ano
 `src/codex-repair.ts`, only in the scheduled run of the primary checkout. The owner has authorized it to merge and deploy
 Codex-release repairs that pass every gate without asking (2026-12-24); it does nothing else unattended.
 
+0. **Baseline.** `main` is built and its whole suite run. If that fails, nothing starts.
 1. **Worker.** `claude -p` edits a new worktree (`.build/r<release>`, branch `auto/codex-<version>`) from `origin/main`, given the
    failed run's logs and both releases' schemas. It runs restricted and sandboxed: no network, no local sockets, no
-   writes outside the worktree, no owner settings or MCP servers, 45 minutes and $20 at most. It may change `src/`, `test/`, `scripts/`, `docs/`
-   and `README.md`, but not the watcher, the repair or their tests.
+   writes outside the worktree, no owner settings or MCP servers, 45 minutes and $20 a round at most, three rounds. It may change
+   `src/`, `test/`, `docs/` and `README.md`, but no script (the live checks judge it), nor the watcher, the repair or
+   their tests. If a live check itself is out of date, the repair stops and says so.
 2. **Gates.** They run in the watcher's own process, from the code on `main`, on a fresh checkout of the worker's commit
-   (`.build/g<release>`), never in the worker's directory. In order: allowed paths, no links, no private paths, no fewer
-   tests; an independent review by Codex (`codex exec`, read-only) before anything is executed; build; the full suite
-   with nothing failed or skipped; `BUILTIN_CODEX` admits the release; every live check with real Codex sessions. A
-   rejected attempt gets one more round with the reason.
-3. **Merge.** A PR, merged with `--match-head-commit` at exactly the commit the gates saw, if `main` has not moved.
-4. **Deploy.** As in `WORKFLOW.md` section 6: the primary checkout must be on `main` without changes; the build goes beside `dist/`; it waits up to two
-   hours until no Codex session is working; then swaps `dist/` and restarts the daemon. If any session that was joined
-   is not back within 90 s, the previous `dist/` is restored.
+   (`.build/g<release>`), never in the worker's directory. In order: allowed paths, no links, no private paths; an
+   independent review by Codex (`codex exec`, read-only) before anything is executed; build and full suite, with nothing
+   failed or skipped and every test that runs on `main` still running; `BUILTIN_CODEX` admits the release; every live
+   check with real Codex sessions. Build and suite run in a macOS sandbox: no internet, no logins, not the live agent-link,
+   Codex, Claude sessions or tmux, no writes outside the checkout and temporary directories. The live checks need all of
+   that, so there the reviewed code runs as the owner, as it would once deployed. A rejected attempt is redone with the
+   reason and never reaches GitHub.
+3. **Merge.** A PR, then the GitHub review by Codex: its findings start another round; if none starts within 10 minutes it goes on.
+   The PR is merged with `--match-head-commit` at exactly the commit the gates saw. If `main` moved meanwhile, it is
+   taken in and every gate runs again.
+4. **Deploy.** Exactly the merge commit, never what `main` became since, as in `WORKFLOW.md` section 6. The primary checkout
+   must be on `main` without changes. The build goes beside `dist/`; it waits up to two hours until no Codex session is
+   working, refused ones included; then swaps `dist/` and restarts the daemon. If any session that was joined is not back within
+   90 s, the previous `dist/` is restored. If `main` also held changes that were never deployed, the deploy is left to the owner.
 
 | Result | What happens |
 |---|---|
 | deployed | The release is admitted and its surface saved. Notification "Codex X repaired", with the PR. |
-| merged, not deployed (a session is working, the checkout is not clean) | Status `merged`; every later run tries only the deploy. |
-| could not run (a login, a usage limit, no verdict, `main` moved) | Qualified again on the next run; at most three repairs are started per release. |
-| not proven | Nothing is merged. The worktree is kept. Notification "Codex X needs you". A difference then waits (`needs-owner`); live checks keep being retried. |
+| merged, not deployed (a session is working, the checkout is not clean, undeployed changes) | Status `merged`, notification; later runs try only the deploy, or notice that the owner did it. |
+| no worker started (unclean checkout, `main` fails its tests, a login, a usage limit) | Qualified again on the next run; at most three such tries per release. |
+| not proven | Nothing is merged. The worktree is kept. Notification "Codex X needs you". It is not repaired again until `--reset`. A difference then waits (`needs-owner`); live checks keep being retried. |
 | rolled back | The merge stays on `main`, the previous build runs, status `needs-owner`, notification. |
 
 Until a release is admitted its sessions only show in Not Joined; nothing else stops working. Everything a repair did is

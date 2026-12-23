@@ -36,7 +36,7 @@ async function fixture(t, { daemon = '0.165.0', standalone = '0.164.0' } = {}) {
   await usableSurface(surface);
   const f = { dir, packages, state, install, notes: [], ran: [], live: 'fail', compare: 'pass' };
   const steps = [
-    { name: 'compare', run: async c => { f.ran.push(['compare', c.version]); return f.compare === 'differs' ? { ok: false, differs: true, detail: 'differs from 0.164.0:\nFAIL Thread changed' } : { ok: true, detail: 'unchanged', surface }; } },
+    { name: 'compare', run: async c => { f.ran.push(['compare', c.version]); return f.compare === 'differs' ? { ok: false, differs: true, detail: 'differs from 0.164.0:\nFAIL Thread changed', surface: f.noSurface ? undefined : surface } : { ok: true, detail: 'unchanged', surface }; } },
     { name: 'lifecycle', run: async c => { f.ran.push(['lifecycle', c.version]); if (f.slow) await sleep(f.slow); return f.live === 'pass' ? { ok: true, detail: 'live passed' } : { ok: false, detail: 'superset unavailable' }; } },
   ];
   f.once = (extra = {}) => watchOnce({ state, packages, root: process.cwd(), steps, settleMs: 0, notify: (title, body) => { f.notes.push(title); }, ...extra });
@@ -334,7 +334,7 @@ test('watcher: surface copies hold the files, not links: changing the comparator
 function withRepairs(f, ...outcomes) {
   f.repairs = []; f.deploys = [];
   const next = () => outcomes.shift() ?? { result: 'failed', detail: 'unexpected call' };
-  return { repairer: { repair: async q => { f.repairs.push(q); f.during = readStatus(f.state)[q.version]; return next(); }, deploy: async d => { f.deploys.push(d); return next(); } } };
+  return { repairer: { repair: async q => { f.repairs.push(q); f.during = readStatus(f.state)[q.version]; return next(); }, deploy: async (d, pin) => { f.deploys.push([d, pin]); return next(); } } };
 }
 const admittedNow = f => readAdmitted(join(f.state, 'codex-admitted.json')).map(a => a.version);
 
@@ -378,10 +378,11 @@ test('watcher repair: a repair that could not run is tried again, a bounded numb
 
 test('watcher repair: a merged repair only deploys on later runs', async t => {
   const f = await fixture(t); f.compare = 'differs';
-  const o = withRepairs(f, { result: 'merged', detail: 'not deployed yet: 1 Codex session(s) still working', pr: 'https://x/pull/9' }, { result: 'merged', detail: 'still working' }, { result: 'deployed', detail: 'ok' });
+  const o = withRepairs(f, { result: 'merged', detail: 'not deployed yet: 1 Codex session(s) still working', pr: 'https://x/pull/9', commit: 'abc' }, { result: 'merged', detail: 'still working', commit: 'abc' }, { result: 'deployed', detail: 'ok' });
   await f.once(o); assert.equal(readStatus(f.state)['0.165.0'].state, 'merged'); assert.deepEqual(admittedNow(f), [], 'the old build cannot serve it');
+  await usableSurface(join(readStatus(f.state)['0.165.0'].evidence, 'surface')); // where the real comparison keeps it
   await f.once(o); await f.once(o);
-  assert.equal(f.repairs.length, 1); assert.equal(f.deploys.length, 2); assert.equal(f.ran.length, 1, 'not qualified again');
+  assert.equal(f.repairs.length, 1); assert.deepEqual(f.deploys.map(d => d[1].commit), ['abc', 'abc'], 'only the commit that was proven'); assert.equal(f.ran.length, 1, 'not qualified again');
   assert.deepEqual(admittedNow(f), ['0.165.0']); assert.equal(readStatus(f.state)['0.165.0'].repair.pr, 'https://x/pull/9');
   assert.deepEqual(f.notes, ['Codex 0.165.0 fix is merged', 'Codex 0.165.0 repaired']);
 });
@@ -389,7 +390,27 @@ test('watcher repair: a merged repair only deploys on later runs', async t => {
 test('watcher repair: failed live checks are retried soon until they pass or are repaired, then it stops', async t => {
   const f = await fixture(t); const o = withRepairs(f, { result: 'failed', detail: 'no fix' });
   const all = extra => watch({ state: f.state, packages: f.packages, root: process.cwd(), settleMs: 0, notify: title => { f.notes.push(title); }, ...extra }, 5);
-  const steps = [{ name: 'lifecycle', run: async () => { f.ran.push('run'); return { ok: false, detail: 'down' }; } }];
+  const surface = join(f.dir, 'surface'), steps = [{ name: 'lifecycle', run: async () => { f.ran.push('run'); return { ok: false, detail: 'down', surface }; } }];
   await all({ steps, ...o }); assert.equal(f.ran.length, NOTIFY_AFTER); assert.equal(f.repairs.length, 1);
   await all({ steps, ...o }); assert.equal(f.ran.length, NOTIFY_AFTER + 1, 'one attempt per scheduled run afterwards'); assert.equal(f.repairs.length, 1);
+});
+
+test('watcher repair: without a complete surface nothing is repaired or admitted', async t => {
+  const f = await fixture(t), o = withRepairs(f, { result: 'deployed', detail: 'ok' });
+  const steps = [{ name: 'compare', run: async () => ({ ok: false, detail: 'comparison gave no readable verdict' }) }];
+  for (let i = 0; i < NOTIFY_AFTER + 1; i++) await f.once({ ...o, steps });
+  assert.equal(f.repairs.length, 0); assert.deepEqual(admittedNow(f), []); assert.equal(readStatus(f.state)['0.165.0'].state, 'retrying');
+  assert.deepEqual(f.notes, ['Codex 0.165.0 checks keep failing']);
+  const g = await fixture(t); g.compare = 'differs'; g.noSurface = true; const p = withRepairs(g);
+  await g.once(p); assert.equal(g.repairs.length, 0); assert.equal(readStatus(g.state)['0.165.0'].state, 'needs-owner');
+});
+
+test('watcher repair: a merged repair that a person deployed is admitted with its surface', async t => {
+  const f = await fixture(t); f.compare = 'differs';
+  await f.once(withRepairs(f, { result: 'merged', detail: 'deploy it by hand', commit: 'abc', hold: 'by hand' }));
+  // What the deployed build then does: it admits the release itself. Here the allowlist stands in for the built-in list.
+  const evidence = readStatus(f.state)['0.165.0'].evidence; await usableSurface(join(evidence, 'surface'));
+  await writeFile(join(f.state, 'codex-admitted.json'), JSON.stringify({ versions: [{ version: '0.165.0', admitted_at: 'x', evidence: 'by hand' }] }));
+  await f.once(withRepairs(f)); assert.equal(f.repairs.length, 0); assert.equal(f.deploys.length, 0);
+  assert.equal(readStatus(f.state)['0.165.0'].state, 'admitted'); assert.ok(existsSync(join(f.state, 'codex-surface', '0.165.0', 'version.txt')));
 });
