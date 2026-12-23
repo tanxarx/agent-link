@@ -20,8 +20,8 @@ Owner composition (`owner.send`) is deferred pending its frame-policy decision.
 - Node **>=22.13** and npm. Node 22 may print an experimental SQLite warning.
 - The native discovery used here was observed on macOS (`ps`, `lsof`, Unix sockets); the optional
   persistent service template is macOS launchd-specific.
-- Codex **0.162.x**, **0.163.x**, **0.164.x**, **0.173.x** or **0.178.0**, plus any release the optional Codex watcher admitted on the same
-  evidence (`<state>/codex-admitted.json`; [`docs/codex-watch.md`](docs/codex-watch.md)) (live evidence: **0.162.1**, **0.163.0**, **0.164.0**; **0.173.0** by same live behavior as the admitted 0.167.2, [`docs/findings-2026-12-03-codex-0169-0173.md`](docs/findings-2026-12-03-codex-0169-0173.md); **0.178.0** by hand, [`docs/findings-2026-12-16-codex-0178.md`](docs/findings-2026-12-16-codex-0178.md)) and Grok
+- Codex **0.162.x**, **0.163.x**, **0.164.x**, **0.173.x**, **0.178.0** or **0.180.0**, plus any release the optional Codex watcher admitted on the same
+  evidence (`<state>/codex-admitted.json`; [`docs/codex-watch.md`](docs/codex-watch.md)) (live evidence: **0.162.1**, **0.163.0**, **0.164.0**; **0.173.0** by same live behavior as the admitted 0.167.2, [`docs/findings-2026-12-03-codex-0169-0173.md`](docs/findings-2026-12-03-codex-0169-0173.md); **0.178.0** by hand, [`docs/findings-2026-12-16-codex-0178.md`](docs/findings-2026-12-16-codex-0178.md); **0.180.0** by hand, [`docs/findings-2026-12-24-codex-0180.md`](docs/findings-2026-12-24-codex-0180.md)) and Grok
   **1.0.52**. Native joining is version-gated on the app-server's version (`thread.cliVersion`); do not assume newer
   releases work without validation. 0.163.0 was admitted after `node scripts/compare-codex.mjs 0.162.1 0.163.0`
   found the relied-upon app-server protocol and launcher subcommands unchanged (only additive read-state methods)

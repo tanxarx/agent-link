@@ -147,7 +147,8 @@ daemon re-reads that file within about 2 s. When it stops at `needs-owner`, a pe
 
 1. Run `node scripts/compare-codex.mjs <baseline> <candidate>` and confirm agent-link does not use what
    changed (precedents: [0.173](docs/findings-2026-12-03-codex-0169-0173.md),
-   [0.178.0](docs/findings-2026-12-16-codex-0178.md)).
+   [0.178.0](docs/findings-2026-12-16-codex-0178.md),
+   [0.180.0](docs/findings-2026-12-24-codex-0180.md)).
 2. Build (sections 2–5): an exact entry in `BUILTIN_CODEX`, a findings doc, the live checks passing with
    no qualifying override.
 3. With the owner's word, make it live before the deploy: save the comparator's surface to
