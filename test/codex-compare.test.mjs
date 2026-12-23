@@ -9,7 +9,7 @@ import { compareSurfaces, parseSurface, SURFACE_FILES } from '../dist/codex-comp
 const rules = {
   relied: ['Alpha', 'Choice'], unions: { Choice: 'used' }, readResponse: 'ReadBack',
   since: [{ definitions: ['Later'], client: ['later/call'], notifications: ['later/event'] }],
-  exact: ['Hello'], client: ['do/thing'], notifications: ['thing/done'],
+  exact: ['Hello'], client: ['do/thing'], notifications: ['thing/done'], attention: /human/,
   tui: ['open'], passthrough: ['tool', 'old'], hidden: ['secret'],
 };
 const kind = (type, props = {}) => ({ type: 'object', properties: { type: { type: 'string', enum: [type] }, ...props } });
@@ -34,6 +34,28 @@ test('rules: an identical surface is compatible; added optional properties and d
   const r = run(s => { s.v2.Alpha.properties.extra = str; s.v2.Alpha.description = 'docs'; });
   assert.equal(r.verdict, 'compatible', r.failures.join('; ')); assert.ok(r.lines.some(l => /Alpha: optional extra/.test(l)));
   assert.equal(run(s => { s.v2.Choice.oneOf[1] = kind('spare', { url: str, more: str }); }).verdict, 'compatible', 'an unused variant may change');
+});
+
+// The four releases that once stopped for the owner (0.169, 0.173, 0.178, 0.180) differed only in these ways.
+test('rules: an optional property on the used variant, and removals nothing relied-upon refers to, are compatible', () => {
+  const used = extra => ({ ...kind('used', { text: str, ...extra }), required: ['type', 'text'] });
+  const before = s => { s.v2.Choice.oneOf[0] = used(); s.v2.Unused = str; s.v2.Inner = str; s.v2.Deep = { $ref: '#/definitions/Inner' };
+    s.v2.Alpha.properties.deep = { $ref: '#/definitions/Deep' }; s.v2.SpareOnly = str;
+    s.v2.Choice.oneOf[1] = kind('spare', { url: { $ref: '#/definitions/SpareOnly' } }); s.requests = ['ask/human', 'clock/read']; };
+  const after = edit => run(s => { before(s); edit(s); }, probes(), before);
+  const added = after(s => { s.v2.Choice.oneOf[0] = used({ place: str }); });
+  assert.equal(added.verdict, 'compatible', added.failures.join('; ')); assert.ok(added.lines.some(l => /Choice used: optional place/.test(l)));
+  assert.equal(after(s => { delete s.v2.Unused; }).verdict, 'compatible');
+  assert.equal(after(s => { delete s.v2.SpareOnly; s.v2.Choice.oneOf[1] = kind('spare'); }).verdict, 'compatible', 'only an unused variant referred to it');
+  assert.equal(after(s => { s.requests = ['ask/human']; }).verdict, 'compatible', 'a removed request nobody waits on');
+  const differs = [
+    [s => { s.v2.Choice.oneOf[0] = { ...used({ place: str }), required: ['type', 'text', 'place'] }; }, 'Choice used variant changed'],
+    [s => { s.v2.Choice.oneOf[0] = { ...used(), properties: { type: used().properties.type, text: { type: 'integer' } } }; }, 'Choice used variant changed'],
+    [s => { delete s.v2.Inner; }, 'definitions removed: Inner'],
+    [s => { delete s.v2.Unused; delete s.v2.Deep; }, 'definitions removed: Deep'],
+    [s => { s.requests = ['clock/read']; }, 'server requests changed: ask/human,clock/read -> clock/read'],
+  ];
+  for (const [edit, named] of differs) { const r = after(edit); assert.equal(r.verdict, 'different', named); assert.ok(r.failures.includes(named), `${named}: ${r.failures}`); }
 });
 
 test('rules: removals end as a difference naming what is gone — ordinary, union, read response, since-release, methods', () => {
