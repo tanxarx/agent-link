@@ -118,13 +118,15 @@ type Suite = { problem?: string; names: string[]; pass: number };
 /** Builds a checkout and runs its whole suite, sandboxed. `names`: every test that ran, once per run. */
 async function suite(at: string, runDir: string, tag: string, timeout: number): Promise<Suite> {
   const none = (problem: string): Suite => ({ problem, names: [], pass: 0 });
-  const run = (args: string[], ms: number, log: string) => { const [c, a] = sandboxed(at, 'npm', args); return exec(c, a, { cwd: at, env: gateEnv(), timeout: ms, log: join(runDir, log) }); };
-  const b = await run(['run', 'build'], 5 * MIN, `build-${tag}.log`);
+  const run = (command: string, args: string[], ms: number, log: string) => { const [c, a] = sandboxed(at, command, args); return exec(c, a, { cwd: at, env: gateEnv(), timeout: ms, log: join(runDir, log) }); };
+  const b = await run('npm', ['run', 'build'], 5 * MIN, `build-${tag}.log`);
   if (b.code !== 0) return none(`npm run build failed:\n${tail(b.output)}`);
-  const s = await run(['test'], timeout, `tests-${tag}.log`);
+  // What `npm test` runs, but always reported as TAP, which is read below: the default differs between Node releases.
+  const files = readdirSync(join(at, 'test')).filter(f => f.endsWith('.test.mjs')).sort().map(f => join('test', f));
+  const s = await run(process.execPath, ['--test', '--test-reporter=tap', ...files], timeout, `tests-${tag}.log`);
   const n = (k: string) => Number(new RegExp(`^# ${k} (\\d+)$`, 'm').exec(s.output)?.[1] ?? NaN);
   if (s.code !== 0 || n('fail') !== 0 || !(n('pass') > 0))
-    return none(`npm test failed${s.timedOut ? ' (timeout)' : ''}:\n${s.output.split('\n').filter(l => /^\s*not ok|Error/.test(l)).slice(0, 40).join('\n') || tail(s.output)}`);
+    return none(`the test suite failed${s.timedOut ? ' (timeout)' : ''}:\n${s.output.split('\n').filter(l => /^\s*not ok|Error/.test(l)).slice(0, 40).join('\n') || tail(s.output)}`);
   if (n('skipped') !== 0 || n('todo') !== 0 || n('cancelled') !== 0) return none('the test run skipped, cancelled or postponed tests');
   return { names: [...s.output.matchAll(/^\s*ok \d+ - (.*)$/gm)].map(m => m[1]!), pass: n('pass') };
 }
@@ -327,6 +329,19 @@ export async function repair(q: RepairRequest, tools: RepairTools): Promise<Repa
       if (opened.code !== 0 || !pr) stop('failed', `the PR could not be opened: ${tail(opened.output, 2)}`);
     };
 
+    /** Merges the pull request onto exactly the main it was proven on. `gh pr merge` can pin the branch but not main, which
+     * another merge may move at any moment. So the merge commit is made here, with the proven tree, and pushed without
+     * force: the server refuses it unless main is still its first parent. GitHub then shows the pull request as merged.
+     * false: main moved. */
+    const land = async (): Promise<boolean> => {
+      const made = (await git(root, ['commit-tree', `${commit}^{tree}`, '-p', base, '-p', commit, '-m', `Merge pull request #${/(\d+)$/.exec(pr!)![1]} from ${branch}`, '-m', `fix(codex): ${title}`])).trim();
+      const why = await git(root, ['push', '-q', 'origin', `${made}:refs/heads/main`]).then(() => '', e => String(e.message));
+      await git(root, ['fetch', '-q', 'origin']);
+      // main itself says whether it arrived: a push can succeed and still lose its reply.
+      if (await git(root, ['merge-base', '--is-ancestor', made, 'origin/main']).then(() => true, () => false)) { merged = made; return true; }
+      if ((await git(root, ['rev-parse', 'origin/main'])).trim() === base) stop('failed', `proven, but main refused the merge: ${why}`, { pr });
+      return false;
+    };
     const rounds = tools.rounds ?? 3; let round = 1, moves = 0, problemNow = await write(round);
     for (;;) {
       problemNow ??= await prove(String(round + moves));
@@ -341,18 +356,13 @@ export async function repair(q: RepairRequest, tools: RepairTools): Promise<Repa
         problemNow = await write(++round); continue;
       }
       const again = await primaryProblem(root); if (again) stop('failed', `proven, but not merged: ${again}`, { pr });
-      if ((await git(root, ['rev-parse', 'origin/main'])).trim() === base) break;
+      if ((await git(root, ['rev-parse', 'origin/main'])).trim() === base && await land()) break;
       // main moved: what was proven is not what would be merged. Take main in and prove the result.
       if (++moves > 2) stop('failed', 'proven, but main kept moving', { pr });
       log('main moved; proving the repair on top of it'); await measure();
       await git(root, ['merge', '-q', '--no-edit', '-m', 'Merge main into the Codex repair', base], work).catch(() => stop('failed', 'the repair conflicts with what main became', { pr }));
       commit = (await git(root, ['rev-parse', 'HEAD'], work)).trim();
     }
-    const m = await gh(['pr', 'merge', branch, '--merge', '--match-head-commit', commit]);
-    await git(root, ['fetch', '-q', 'origin']);
-    // GitHub's main decides whether it merged, not the command's exit code: a merge of exactly what was proven onto exactly its base.
-    merged = (await git(root, ['log', '--format=%H %P', `${base}..origin/main`])).split('\n').map(l => l.split(' ')).find(([, a, b, c]) => a === base && b === commit && !c)?.[0];
-    if (!merged) stop('failed', `the PR was not merged as proven: ${tail(m.output, 2)}`, { pr });
     log(`merged ${pr}`);
     await drop(work.path); await git(root, ['branch', '-D', branch]).catch(() => {});
   } catch (e) {

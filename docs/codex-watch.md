@@ -68,8 +68,9 @@ Codex-release repairs that pass every gate without asking (2026-12-24); it does 
    that, so there the reviewed code runs as the owner, as it would once deployed. A rejected attempt is redone with the
    reason and never reaches GitHub.
 3. **Merge.** A PR, then the GitHub review by Codex: its findings start another round; if none starts within 10 minutes it goes on.
-   The PR is merged with `--match-head-commit` at exactly the commit the gates saw. If `main` moved meanwhile, it is
-   taken in and every gate runs again.
+   The watcher makes the merge commit itself, with exactly the tree the gates saw, and pushes it without force: GitHub
+   refuses it if `main` moved even at that moment (`gh pr merge` cannot pin `main`), and otherwise shows the PR as merged.
+   If `main` moved, it is taken in and every gate runs again.
 4. **Deploy.** Exactly the merge commit, never what `main` became since, as in `WORKFLOW.md` section 6. The primary checkout
    must be on `main` without changes. The build goes beside `dist/`; it waits up to two hours until no Codex session is
    working, refused ones included; then swaps `dist/` and restarts the daemon. If any session that was joined is not back within

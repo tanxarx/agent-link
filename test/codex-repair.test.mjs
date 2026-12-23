@@ -16,14 +16,14 @@ const ADMITTED = versions => `const BUILTIN = ${JSON.stringify(versions)};\nexpo
 const BOT = 'chatgpt-codex-connector[bot]';
 
 /** `github(n)`: what the PR shows once its n-th commit is pushed: { state, inline, comments }. */
-async function fixture(t, { worker, review = { verdict: 'PASS', findings: [] }, reviewExit = 0, merge = true, github = () => ({ state: { has_any_findings: false } }) } = {}) {
+async function fixture(t, { worker, review = { verdict: 'PASS', findings: [] }, reviewExit = 0, mainHook, github = () => ({ state: { has_any_findings: false } }) } = {}) {
   await mkdir(resolve('.build/runtime'), { recursive: true });
   const dir = await mkdtemp(resolve('.build/runtime/rp-')); t.after(() => rm(dir, { recursive: true, force: true }));
   const root = join(dir, 'primary'), origin = join(dir, 'origin.git'), bin = join(dir, 'bin'), runDir = join(dir, 'run'), evidence = join(dir, 'evidence');
   for (const d of [bin, evidence, join(root, 'src'), join(root, 'test'), join(root, 'scripts'), join(root, 'node_modules')]) await mkdir(d, { recursive: true });
   const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   await writeFile(join(evidence, 'compare.log'), 'FAIL Thread changed\n');
-  await writeFile(join(root, 'package.json'), JSON.stringify({ type: 'module', scripts: { build: 'node build.mjs', test: 'node --test --test-reporter=tap test/*.test.mjs' } }));
+  await writeFile(join(root, 'package.json'), JSON.stringify({ type: 'module', scripts: { build: 'node build.mjs', test: 'node --test test/*.test.mjs' } }));
   await writeFile(join(root, 'build.mjs'), "import { cpSync, rmSync } from 'node:fs'; const out = process.argv[2] ?? 'dist'; rmSync(out, { recursive: true, force: true }); cpSync('src', out, { recursive: true });\n");
   await writeFile(join(root, '.gitignore'), 'dist/\nnode_modules/\n.build/\n');
   await writeFile(join(root, 'src/admitted.js'), ADMITTED(['1.0.0'])); await writeFile(join(root, 'src/daemon.js'), ''); await writeFile(join(root, 'scripts/live.mjs'), 'main');
@@ -51,9 +51,9 @@ async function fixture(t, { worker, review = { verdict: 'PASS', findings: [] }, 
       const summary = s.state ? [{ id: 1, user: { login: bot }, body: '<!-- x --> <!-- codex-review-state:v1 ' + JSON.stringify({ code_review: { commit_sha: tip, ...s.state }, security_review: { commit_sha: null } }) + ' --> done' }] : [];
       console.log(JSON.stringify(a[1].includes('/pulls/') ? s.inline ?? [] : [...summary, ...s.comments ?? []])); process.exit(0); }
     fs.appendFileSync(${JSON.stringify(join(dir, 'gh.jsonl'))}, JSON.stringify(a.map((x, i) => a[i - 1] === '--body-file' ? fs.readFileSync(x, 'utf8') : x)) + '\\n');
-    if (a[1] === 'create') console.log('https://github.com/o/r/pull/7');
-    if (a[1] === 'merge') { if (!${merge}) process.exit(1); const w = ${JSON.stringify(join(dir, 'ghclone'))};
-      g('clone', '-q', origin, w); g('-C', w, 'merge', '-q', '--no-ff', '-m', 'Merge pull request #7', a[a.indexOf('--match-head-commit') + 1]); g('-C', w, 'push', '-q', 'origin', 'main'); }`);
+    if (a[1] === 'create') console.log('https://github.com/o/r/pull/7');`);
+  // Runs on the server when main is about to change, before it does.
+  if (mainHook) await writeFile(join(origin, 'hooks/pre-receive'), `#!/bin/sh\nunset GIT_QUARANTINE_PATH\nwhile read old new ref; do if [ "$ref" = refs/heads/main ]; then ${mainHook}\nfi; done\n`, { mode: 0o755 });
   const f = { dir, root, origin, runDir, git, logs: [], restarts: 0, lived: [], live: { ok: true, detail: 'ok' },
     sessions: [{ native: 's1', harness: 'codex', busy: false, pid: process.pid, joined: true }, { native: 's2', harness: 'claude', busy: true, pid: null, joined: true }] };
   f.tools = { claude, codex, gh, rounds: 1, load: () => 0, log: l => f.logs.push(l), timeouts: { idle: 400, back: 600, poll: 40, retry: 10, appear: 300, github: 1500 },
@@ -64,9 +64,9 @@ async function fixture(t, { worker, review = { verdict: 'PASS', findings: [] }, 
   f.repair = tools => repair(f.request, { ...f.tools, ...tools });
   f.deploy = (pin, tools) => deploy(root, runDir, { ...f.tools, ...tools }, { commit: f.main(), ...pin });
   f.main = () => git(origin, 'rev-parse', 'main'); f.dist = () => readFileSync(join(root, 'dist/admitted.js'), 'utf8'); f.old = f.dist();
-  /** Someone else's commit on main, adding `file`. */
-  f.other = (file, text = '') => { const w = join(dir, `other-${file.replaceAll('/', '_')}`); git(dir, 'clone', '-q', origin, w); execFileSync('mkdir', ['-p', resolve(w, file, '..')]); execFileSync(process.execPath, ['-e', 'require("fs").writeFileSync(process.argv[1], process.argv[2])', join(w, file), text]);
-    git(w, 'add', '.'); git(w, '-c', 'user.name=O', '-c', 'user.email=o@h', 'commit', '-qm', `add ${file}`); git(w, 'push', '-q', 'origin', 'main'); return git(w, 'rev-parse', 'HEAD'); };
+  /** Someone else's commit on top of main, adding `file`, pushed to `to`. */
+  f.other = (file, text = '', to = 'main') => { const w = join(dir, `other-${file.replaceAll('/', '_')}`); git(dir, 'clone', '-q', origin, w); execFileSync('mkdir', ['-p', resolve(w, file, '..')]); execFileSync(process.execPath, ['-e', 'require("fs").writeFileSync(process.argv[1], process.argv[2])', join(w, file), text]);
+    git(w, 'add', '.'); git(w, '-c', 'user.name=O', '-c', 'user.email=o@h', 'commit', '-qm', `add ${file}`); git(w, 'push', '-q', 'origin', `HEAD:refs/heads/${to}`); return git(w, 'rev-parse', 'HEAD'); };
   f.base = f.main(); f.lines = async name => (await readFile(join(dir, name), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
   return f;
 }
@@ -80,7 +80,8 @@ test('repair: a proven fix is merged at the tested commit, deployed, and leaves 
   const [first, second] = f.git(f.origin, 'log', '-1', '--format=%P', 'main').split(' ');
   assert.equal(first, f.base); assert.equal(f.git(f.root, 'rev-parse', 'HEAD'), f.main()); assert.equal(r.commit, f.main());
   const gh = await f.lines('gh.jsonl');
-  assert.deepEqual(gh[1].slice(-2), ['--match-head-commit', second]);
+  assert.deepEqual(gh.map(a => a[1]), ['create']); assert.equal(f.git(f.origin, 'rev-parse', 'main^{tree}'), f.git(f.origin, 'rev-parse', `${second}^{tree}`), 'the merge is exactly what was tested');
+  assert.match(f.git(f.origin, 'log', '-1', '--format=%s', 'main'), /^Merge pull request #7 from auto\/codex-1\.1\.0$/);
   const message = f.git(f.origin, 'log', '-1', '--format=%B', second);
   assert.match(message, /^fix\(codex\): follow the renamed field\n\nCodex renamed a field\.$/); assert.doesNotMatch(message + gh[0].join(' '), /Co-Authored|Generated with|\/Users\//i);
   assert.match(gh[0].join('\n'), /3 pass, 0 fail, 0 skipped/);
@@ -100,8 +101,8 @@ const refused = {
   'a test replaced by another': [{ worker: ({ fix, fs }) => { fs.writeFileSync('test/a.test.mjs', fs.readFileSync('test/a.test.mjs', 'utf8').replace("test('works'", "test('new'")); fix(); } }, 'failed', /no longer run:\nworks$/],
   'a dropped case of a repeated test': [{ worker: ({ fix, fs }) => { fs.writeFileSync('test/a.test.mjs', fs.readFileSync('test/a.test.mjs', 'utf8').replace("['one', 'two']", "['one']") + "test('new', () => {});\n"); fix(); } }, 'failed', /no longer run:\nphase two$/],
   'a skipped test': [{ worker: ({ fix, fs }) => { fs.appendFileSync('test/a.test.mjs', "test('new', { skip: true }, () => {});\n"); fix(); } }, 'failed', /skipped/],
-  'failing tests': [{ worker: ({ fix, fs }) => { fs.appendFileSync('test/a.test.mjs', "test('new', () => { assert.ok(false); });\n"); fix(); } }, 'failed', /npm test failed[^]*not ok/],
-  'a broken build': [{ worker: ({ fix, fs }) => { fix(); fs.writeFileSync('src/admitted.js', 'export const works = '); } }, 'failed', /npm test failed/],
+  'failing tests': [{ worker: ({ fix, fs }) => { fs.appendFileSync('test/a.test.mjs', "test('new', () => { assert.ok(false); });\n"); fix(); } }, 'failed', /test suite failed[^]*not ok/],
+  'a broken build': [{ worker: ({ fix, fs }) => { fix(); fs.writeFileSync('src/admitted.js', 'export const works = '); } }, 'failed', /test suite failed/],
   'a release still not admitted': [{ worker: ({ result, fs }) => { fs.mkdirSync('docs'); fs.writeFileSync('docs/x.md', 'x'); result(); } }, 'failed', /does not admit 1\.1\.0/],
   'a private path': [{ worker: ({ fix }) => fix({ summary: `See ${process.env.HOME}/notes.` }) }, 'failed', /home-directory path/],
   'no change': [{ worker: ({ result }) => result() }, 'failed', /nothing was changed/],
@@ -110,7 +111,7 @@ const refused = {
   'no fix': [{ worker: ({ result }) => result({ status: 'cannot', summary: 'unclear' }) }, 'failed', /found no fix: unclear/],
   'not our fault': [{ worker: ({ result }) => result({ status: 'environment', summary: 'app closed' }) }, 'failed', /not an agent-link fault: app closed/],
   'a worker that cannot start': [{ worker: () => process.exit(1) }, 'environment', /could not start/],
-  'a merge GitHub refuses': [{ merge: false }, 'failed', /was not merged/],
+  'a merge the server refuses': [{ mainHook: 'exit 1' }, 'failed', /main refused the merge/],
   'a GitHub finding with no round left': [{ github: () => ({ state: { has_any_findings: true }, inline: [{ id: 5, user: { login: 'chatgpt-codex-connector[bot]' }, path: 'src/a.js', line: 3, body: 'drops events' }] }) }, 'failed', /GitHub review found:\nsrc\/a\.js:3 drops events/],
   'a GitHub review that never finishes': [{ github: () => ({ state: { has_any_findings: null } }) }, 'failed', /did not finish/],
 };
@@ -121,7 +122,7 @@ for (const [name, [setup, result, detail]] of Object.entries(refused)) {
     assert.equal(r.result, result, JSON.stringify(r)); assert.match(r.detail, detail);
     assert.equal(f.main(), f.base, 'main is unchanged'); assert.equal(f.dist(), f.old); assert.equal(f.restarts, 0); assert.equal((await f.lines('worker.jsonl')).length, 1);
     assert.ok(existsSync(join(f.root, r.worktree)), 'the worktree is kept'); assert.equal(existsSync(join(f.root, '.build/g10')), false, 'the gate checkout is not');
-    if (!/not merged|GitHub/.test(r.detail)) assert.deepEqual(await f.lines('gh.jsonl'), []);
+    if (!/refused the merge|GitHub/.test(r.detail)) assert.deepEqual(await f.lines('gh.jsonl'), []);
   });
 }
 
@@ -162,6 +163,15 @@ test('repair rounds: with no GitHub reviewer it goes on; a main that moved is ta
   // Their change is not in the build, so nothing undeployed comes along.
   assert.equal(r.result, 'deployed', JSON.stringify([r, f.logs])); assert.equal(f.lived.length, 2, 'proven again on the new main');
   assert.equal(f.git(f.origin, 'log', '-1', '--format=%P', 'main').split(' ')[0], theirs);
+});
+
+test('repair rounds: a main that moves at the very moment of the merge is never merged onto unproven', async t => {
+  // The server's main changes after the last check, while the merge is being pushed. Once.
+  const f = await fixture(t, { mainHook: 'if git rev-parse -q --verify refs/heads/side >/dev/null; then git update-ref refs/heads/main refs/heads/side; git update-ref -d refs/heads/side; fi' });
+  const theirs = f.other('docs/other.md', 'x', 'side'); assert.equal(f.main(), f.base);
+  const r = await f.repair();
+  assert.equal(r.result, 'deployed', JSON.stringify([r, f.logs])); assert.equal(f.lived.length, 2, 'proven again on the new main');
+  const first = f.git(f.origin, 'log', '--first-parent', '--format=%H', 'main').split('\n'); assert.equal(first[1], theirs); assert.equal(first[0], r.commit); assert.equal(first.length, 3, 'one merge only');
 });
 
 test('repair: waits for a busy machine before testing, and starts no worker if it stays busy', async t => {
