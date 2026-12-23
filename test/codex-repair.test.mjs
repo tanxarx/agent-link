@@ -24,7 +24,7 @@ async function fixture(t, { worker, review = { verdict: 'PASS', findings: [] }, 
   await writeFile(join(evidence, 'compare.log'), 'FAIL Thread changed\n');
   await writeFile(join(root, 'package.json'), JSON.stringify({ type: 'module', scripts: { build: 'node build.mjs', test: 'node --test test/*.test.mjs' } }));
   await writeFile(join(root, 'build.mjs'), "import { cpSync, rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true }); cpSync('src', process.argv[2] ?? 'dist', { recursive: true });\n");
-  await writeFile(join(root, '.gitignore'), 'dist/\nnode_modules\n.build/\n');
+  await writeFile(join(root, '.gitignore'), 'dist/\nnode_modules/\n.build/\n');
   await writeFile(join(root, 'src/admitted.js'), ADMITTED(['1.0.0'])); await writeFile(join(root, 'src/daemon.js'), '');
   await writeFile(join(root, 'test/a.test.mjs'), TESTS());
   git(dir, 'init', '-q', '--bare', '-b', 'main', origin); git(root, 'init', '-q', '-b', 'main');

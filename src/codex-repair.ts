@@ -155,7 +155,8 @@ export async function repair(q: RepairRequest, tools: RepairTools): Promise<Repa
         if (said.status !== 'fixed') return stop('failed', `the repair worker found no fix: ${String(said.summary)}`);
         title = String(said.title ?? '').split('\n')[0]!.trim().slice(0, 60) || `support Codex ${q.version}`; summary = String(said.summary ?? '').trim();
 
-        const changed = (await git(root, ['status', '--porcelain', '-z', '--no-renames', '--untracked-files=all'], work)).split('\0').filter(Boolean).map(l => l.slice(3));
+        // node_modules is the link made above: `node_modules/` in .gitignore does not cover a link, and it is never committed.
+        const changed = (await git(root, ['status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', '--', '.', ':(exclude,top)node_modules'], work)).split('\0').filter(Boolean).map(l => l.slice(3));
         const outside = changed.filter(p => !mayChange(p));
         if (outside.length) return stop('failed', `the repair changed files it may not: ${outside.join(', ')}`);
         const previous = (await git(root, ['rev-parse', 'HEAD'], work)).trim();
