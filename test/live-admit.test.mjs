@@ -69,9 +69,9 @@ test('live-admit: no live admissions leaves only the built-in range, and writes 
 });
 
 test('live-admit: a Codex admitted nowhere is refused, naming the version and how to qualify it', async t => {
-  const f = await fixture(t, { codexVersion: '0.180.0' });
+  const f = await fixture(t, { codexVersion: '0.999.0' });
   assert.throws(() => prepareAdmission(f.state, { env: { AGENT_LINK_STATE: f.liveState }, codex: f.codex }),
-    /Codex 0\.180\.0 is not admitted \(admitted: [^)]*0\.175\.0[^)]*\).*AGENT_LINK_QUALIFY=0\.180\.0/);
+    /Codex 0\.999\.0 is not admitted \(admitted: [^)]*0\.175\.0[^)]*\).*AGENT_LINK_QUALIFY=0\.999\.0/);
   assert.equal(existsSync(join(f.state, 'codex-admitted.json')), false, 'nothing is written for a refused run');
 });
 
@@ -86,13 +86,13 @@ const run = (args, env, cwd) => new Promise(done => {
 // tui-steady prefers ~/.local/bin/codex over PATH, so its refusal is covered by the helper tests above, not here.
 for (const script of ['live-codex.mjs --lifecycle', 'live-codex.mjs --resume-fork', 'live-peers.mjs', 'live-steer.mjs', 'live-spawn.mjs']) {
   test(`live-admit: ${script} stops at once on a Codex admitted nowhere, before any app-server or pane`, async t => {
-    const f = await fixture(t, { codexVersion: '0.180.0' });
+    const f = await fixture(t, { codexVersion: '0.999.0' });
     const [file, ...args] = script.split(' ');
     const env = { ...process.env, PATH: `${f.bin}:${process.env.PATH}`, AGENT_LINK_STATE: f.liveState };
     delete env.AGENT_LINK_QUALIFY;
     const r = await run([resolve('scripts', file), ...args], env, f.root);
     assert.notEqual(r.code, 0, r.out);
-    assert.match(r.out, /Codex 0\.180\.0 is not admitted .*AGENT_LINK_QUALIFY=0\.180\.0/);
+    assert.match(r.out, /Codex 0\.999\.0 is not admitted .*AGENT_LINK_QUALIFY=0\.999\.0/);
     assert.ok(r.ms < 15_000, `refused after ${r.ms} ms`);
     assert.deepEqual((await readFile(f.calls, 'utf8')).trim().split('\n'), ['--version'], 'codex ran only for its version');
     const isolated = readdirSync(join(f.root, '.build', 'live'));
@@ -124,12 +124,12 @@ test('live-admit: a --remote TUI is checked against the backend\'s release, not 
 
 test('live-admit: tui-steady --joins stops before the TUI opens when the backend\'s release is admitted nowhere', async t => {
   const f = await fixture(t);
-  const socket = await fakeBackend(t, f.root, '0.180.0');
+  const socket = await fakeBackend(t, f.root, '0.999.0');
   const env = { ...process.env, AGENT_LINK_STATE: f.liveState, AGENT_LINK_CODEX_BACKEND: socket };
   delete env.AGENT_LINK_QUALIFY;
   const r = await run([resolve('scripts/tui-steady.mjs'), '--joins'], env, f.root);
   assert.notEqual(r.code, 0, r.out);
-  assert.match(r.out, /Codex 0\.180\.0 is not admitted \(admitted: [^)]*0\.175\.0[^)]*\).*AGENT_LINK_QUALIFY=0\.180\.0/);
+  assert.match(r.out, /Codex 0\.999\.0 is not admitted \(admitted: [^)]*0\.175\.0[^)]*\).*AGENT_LINK_QUALIFY=0\.999\.0/);
   assert.ok(r.ms < 15_000, `refused after ${r.ms} ms`);
   assert.doesNotMatch(r.out, /"tunnels"/, 'no TUI result: the TUI never opened');
 });
