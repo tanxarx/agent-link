@@ -39,3 +39,46 @@ Codex 0.180.0 sessions join agent-link again. The watcher stopped the release on
 ## Working notes
 - Precedent: docs/findings-2026-12-16-codex-0178.md, commits 3f7bcb7 and 5d3ac52.
 - Test fixtures used 0.179/0.180 as "admitted nowhere"; they move to releases that stay unadmitted.
+
+## Finish
+**Outcome**: ready
+**Candidate**: 25758398c252
+**Intent**: a30c056fa0e1 (revision 1)
+**Run**: `gh pr view 19 --web` (review, then merge; deploy per WORKFLOW.md §6)
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | A real 0.180.0 TUI joins through this branch's proxy, one tunnel, shipped gate | pass | `ex1`; refused before the change (`ex1-before-fix`) |
+| 2 | Lifecycle and resume/fork live checks pass on isolated 0.180.0 app-servers | pass | `ex2` (both `PASS`) |
+| 3 | The only difference is an added optional `agentMessage.fileEnvironment`, unused here | pass | `ex3` |
+| 4 | Build and full suite pass; 0.180.0 admitted, 0.180.1 and 0.179.0 refused | pass | `ex4` (217/217, run in five parallel parts) |
+| 5 | The running daemon joins the refused sessions without a restart | pass | `ex5` (3 sessions) |
+| 6 | PR open against main at the verified commit, with summary, evidence, merge danger | pass | `ex6` (PR #19 at a0f479b) |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| ex1-before-fix | FAIL | 1 | 2026-12-23T22:20:06Z | 0 | 1 | STALE 2bb33c7af277 | `env -u AGENT_LINK_QUALIFY node scripts/tui-steady.mjs --joins` |
+| ex3 | pass | 0 | 2026-12-23T22:26:09Z | 1 | 2 | current | `node .build/t/ex3.mjs` |
+| ex4 | pass | 0 | 2026-12-23T22:26:49Z | 113 | 2 | current | `bash .build/t/ex4.sh` |
+| ex1 | pass | 0 | 2026-12-23T22:26:09Z | 13 | 1 | current | `env -u AGENT_LINK_QUALIFY node scripts/tui-steady.mjs --joins` |
+| ex2 | pass | 0 | 2026-12-23T22:26:09Z | 25 | 1 | current | `bash .build/t/ex2.sh` |
+| ex5 | pass | 0 | 2026-12-23T22:29:05Z | 2 | 1 | current | `node .build/t/ex5.mjs` |
+| ex6 | pass | 0 | 2026-12-23T22:29:33Z | 1 | 1 | current | `bash .build/t/ex6.sh` |
+
+Source: .build/builds/b-20261223-admit-codex-0-180-0-8da9/checks.log — 7 check name(s) ran, 0 listed but not run, 1 stale. Current candidate: 25758398c252.
+
+### Tests
+- Extended the version-gate test (0.180.0 joins; 0.180.1 and 0.181.0 refused). Moved "admitted nowhere" fixtures to 0.190.0 and 0.999.0. Updated the reported tested release.
+
+### Intent changes since the brief
+none
+
+### Limitations
+- The running daemon admits 0.180.0 through `codex-admitted.json`; the built-in entry applies after merge and deploy.
+
+### Review
+**Open blockers**: none
+**Non-blocking limitations**: none that matter to the owner
+Review: PASS (codex, base 1af9ad0; .build/builds/b-20261223-admit-codex-0-180-0-8da9/review.md)
