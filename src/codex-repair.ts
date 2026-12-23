@@ -6,7 +6,7 @@
 // directory is never executed and its .git file is never trusted.
 import { spawn } from 'node:child_process';
 import { copyFileSync, cpSync, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { availableParallelism, homedir, loadavg } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -31,13 +31,16 @@ export type RepairTools = {
   /** Compiles `root` into `out`. */
   build?: (root: string, out: string, runDir: string) => Promise<{ ok: boolean; detail: string }>;
   claude?: string; codex?: string; gh?: string; rounds?: number; budgetUsd?: number;
+  /** The machine's load per core; the suite and the live checks wait while it is high. */
+  load?: () => number;
   /** Where the gate checkouts go; default <root>/.build. */
   scratch?: string;
   timeouts?: Partial<typeof TIMES>;
 };
 const MIN = 60_000;
-/** Limits and waits in ms. `appear`: how long a GitHub review may take to start before there is taken to be none. */
-const TIMES = { worker: 45 * MIN, review: 20 * MIN, retry: 10 * MIN, tests: 20 * MIN, appear: 10 * MIN, github: 60 * MIN, idle: 120 * MIN, back: 90_000, poll: 5000 };
+/** Limits and waits in ms. `appear`: how long a GitHub review may take to start before there is taken to be none.
+ * `quiet`: how long to wait for a busy machine. */
+const TIMES = { quiet: 120 * MIN, worker: 45 * MIN, review: 20 * MIN, retry: 10 * MIN, tests: 20 * MIN, appear: 10 * MIN, github: 60 * MIN, idle: 120 * MIN, back: 90_000, poll: 5000 };
 
 /** What a repair may change. Not on it: the repair, the watcher and their tests, every script (the live checks are the
  * gate), the manifest, and the project's instructions. */
@@ -209,6 +212,17 @@ export async function repair(q: RepairRequest, tools: RepairTools): Promise<Repa
     symlinkSync(join(root, 'node_modules'), join(path, 'node_modules'));
   };
   const drop = async (path: string) => { if (mine.delete(path)) await git(root, ['worktree', 'remove', '--force', path]).catch(e => log(`cleanup: ${e.message}`)); };
+  /** Waits while other work fills the machine: checks with time limits then fail whatever the code does, and a good
+   * repair would be rejected for it. Whether it became quiet. */
+  const quiet = async () => {
+    const load = tools.load ?? (() => loadavg()[0]! / availableParallelism()), until = Date.now() + t.quiet;
+    for (let said = false; load() > 1.5; said = true) {
+      if (!said) log('waiting for the machine to be less busy');
+      if (Date.now() >= until) return false;
+      await sleep(t.poll);
+    }
+    return true;
+  };
   let work = { name: '', path: '' }, fresh = '', worked = false, merged: string | undefined, pr: string | undefined, hold: string | undefined;
   try {
     mkdirSync(runDir, { recursive: true, mode: 0o700 }); mkdirSync(join(root, '.build'), { recursive: true });
@@ -223,6 +237,7 @@ export async function repair(q: RepairRequest, tools: RepairTools): Promise<Repa
     /** main as it is now: its tests must pass, they are what the repair may not lose, and its build says what is live. */
     const measure = async () => {
       base = (await git(root, ['rev-parse', 'origin/main'])).trim(); log(`checking main at ${base.slice(0, 7)}`);
+      if (!await quiet()) stop(worked ? 'failed' : 'environment', 'the machine stayed too busy to test on');
       await checkout(fresh, base); baseline = await suite(fresh, runDir, 'main', t.tests);
       hold = sameFiles(join(fresh, 'dist'), join(root, 'dist')) ? undefined : 'main also has changes that were never deployed; deploy it by hand (WORKFLOW.md, section 6)';
       await drop(fresh);
@@ -287,6 +302,7 @@ export async function repair(q: RepairRequest, tools: RepairTools): Promise<Repa
         }
         if (v.verdict !== 'PASS') return `the reviewer blocked it:\n${v.findings.join('\n')}`;
         gates.push('independent review: PASS');
+        if (!await quiet()) return stop('failed', 'the machine stayed too busy to test on');
         log('build and tests');
         const s = await suite(fresh, runDir, tag, t.tests); if (s.problem) return s.problem;
         const gone = lost(baseline.names, s.names); if (gone.length) return `tests that run on main no longer run:\n${gone.join('\n')}`;
@@ -294,6 +310,7 @@ export async function repair(q: RepairRequest, tools: RepairTools): Promise<Repa
         const [c, a] = sandboxed(fresh, process.execPath, ['--input-type=module', '-e',
           `import { codexAdmitted } from ${JSON.stringify(pathToFileURL(join(fresh, 'dist', 'admitted.js')).href)}; process.exit(codexAdmitted(${JSON.stringify(q.version)}, []) ? 0 : 1)`]);
         if ((await exec(c, a, { cwd: fresh, env: gateEnv() })).code !== 0) return `BUILTIN_CODEX in src/admitted.ts does not admit ${q.version}`;
+        if (!await quiet()) return stop('failed', 'the machine stayed too busy to test on');
         log('live checks');
         const live = await tools.live(fresh, runDir); if (!live.ok) return `the live checks failed: ${live.detail}`;
         gates.push(`live checks with real Codex ${q.version} sessions (join, native approval, resume, fork): pass`);

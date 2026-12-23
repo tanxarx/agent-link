@@ -52,7 +52,8 @@ Runs never overlap (claims in `<state>/codex-watch.claims/`; a run that sees ano
 `src/codex-repair.ts`, only in the scheduled run of the primary checkout. The owner has authorized it to merge and deploy
 Codex-release repairs that pass every gate without asking (2026-12-24); it does nothing else unattended.
 
-0. **Baseline.** `main` is built and its whole suite run. If that fails, nothing starts.
+0. **Baseline.** `main` is built and its whole suite run. If that fails, nothing starts. Here and before every later suite or
+   live check it waits, up to two hours, while the machine is busy (load above 1.5 per core): time limits would fail.
 1. **Worker.** `claude -p` edits a new worktree (`.build/r<release>`, branch `auto/codex-<version>`) from `origin/main`, given the
    failed run's logs and both releases' schemas. It runs restricted and sandboxed: no network, no local sockets, no
    writes outside the worktree, no owner settings or MCP servers, 45 minutes and $20 a round at most, three rounds. It may change

@@ -56,7 +56,7 @@ async function fixture(t, { worker, review = { verdict: 'PASS', findings: [] }, 
       g('clone', '-q', origin, w); g('-C', w, 'merge', '-q', '--no-ff', '-m', 'Merge pull request #7', a[a.indexOf('--match-head-commit') + 1]); g('-C', w, 'push', '-q', 'origin', 'main'); }`);
   const f = { dir, root, origin, runDir, git, logs: [], restarts: 0, lived: [], live: { ok: true, detail: 'ok' },
     sessions: [{ native: 's1', harness: 'codex', busy: false, pid: process.pid, joined: true }, { native: 's2', harness: 'claude', busy: true, pid: null, joined: true }] };
-  f.tools = { claude, codex, gh, rounds: 1, log: l => f.logs.push(l), timeouts: { idle: 400, back: 600, poll: 40, retry: 10, appear: 300, github: 1500 },
+  f.tools = { claude, codex, gh, rounds: 1, load: () => 0, log: l => f.logs.push(l), timeouts: { idle: 400, back: 600, poll: 40, retry: 10, appear: 300, github: 1500 },
     live: async at => { f.lived.push({ at, admitted: readFileSync(join(at, 'dist/admitted.js'), 'utf8'), script: readFileSync(join(at, 'scripts/live.mjs'), 'utf8') }); await f.onLive?.(); return f.live; },
     build: async (from, out) => { execFileSync(process.execPath, ['build.mjs', out], { cwd: from }); return { ok: true, detail: '' }; },
     daemon: { sessions: async () => { f.onSessions?.(); return f.sessions; }, restart: async () => { f.restarts++; f.onRestart?.(f.restarts); } } };
@@ -162,6 +162,14 @@ test('repair rounds: with no GitHub reviewer it goes on; a main that moved is ta
   // Their change is not in the build, so nothing undeployed comes along.
   assert.equal(r.result, 'deployed', JSON.stringify([r, f.logs])); assert.equal(f.lived.length, 2, 'proven again on the new main');
   assert.equal(f.git(f.origin, 'log', '-1', '--format=%P', 'main').split(' ')[0], theirs);
+});
+
+test('repair: waits for a busy machine before testing, and starts no worker if it stays busy', async t => {
+  const f = await fixture(t); f.tools.timeouts.quiet = 400;
+  const busy = await f.repair({ load: () => 9 });
+  assert.equal(busy.result, 'environment', JSON.stringify(busy)); assert.match(busy.detail, /too busy/); assert.deepEqual(await f.lines('worker.jsonl'), []);
+  const loads = [9, 9, 0, 9, 0]; const r = await f.repair({ load: () => loads.shift() ?? 0 });
+  assert.equal(r.result, 'deployed', JSON.stringify([r, f.logs])); assert.equal(f.logs.filter(l => /less busy/.test(l)).length, 3);
 });
 
 test('repair: changes on main that were never deployed are not deployed with it', async t => {
