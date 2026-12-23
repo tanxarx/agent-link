@@ -10,7 +10,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const SURFACE_FILES = ['codex_app_server_protocol.v2.schemas.json', 'codex_app_server_protocol.schemas.json',
   'ClientRequest.json', 'ServerNotification.json', 'ServerRequest.json', 'help.txt', 'version.txt'];
-import { watchOnce, readStatus, baselineFor, NOTIFY_AFTER, lock, defaultSteps } from '../dist/codex-watch.js';
+import { watchOnce, watch, readStatus, baselineFor, NOTIFY_AFTER, MAX_REPAIRS, lock, defaultSteps } from '../dist/codex-watch.js';
 import { readAdmitted } from '../dist/admitted.js';
 
 /** The smallest surface the comparator can read as a baseline (definitions, method lists, a Commands: block, version). */
@@ -328,4 +328,68 @@ test('watcher: surface copies hold the files, not links: changing the comparator
     assert.equal(lstatSync(join(copy, 'help.txt')).isSymbolicLink(), false, copy);
     assert.match(readFileSync(join(copy, 'help.txt'), 'utf8'), /Commands:/, copy);
   }
+});
+
+// The repair itself is test/codex-repair.test.mjs; here: when it starts, how often, and what each outcome leads to.
+function withRepairs(f, ...outcomes) {
+  f.repairs = []; f.deploys = [];
+  const next = () => outcomes.shift() ?? { result: 'failed', detail: 'unexpected call' };
+  return { repairer: { repair: async q => { f.repairs.push(q); f.during = readStatus(f.state)[q.version]; return next(); }, deploy: async d => { f.deploys.push(d); return next(); } } };
+}
+const admittedNow = f => readAdmitted(join(f.state, 'codex-admitted.json')).map(a => a.version);
+
+test('watcher repair: a protocol difference is repaired at once; a deployed repair admits the release', async t => {
+  const f = await fixture(t); f.compare = 'differs';
+  const o = withRepairs(f, { result: 'deployed', detail: 'deployed; 3 sessions came back', pr: 'https://x/pull/9' });
+  await f.once(o);
+  assert.equal(f.repairs.length, 1); assert.equal(f.repairs[0].kind, 'differs'); assert.match(f.repairs[0].reason, /FAIL Thread changed/); assert.ok(existsSync(f.repairs[0].evidence));
+  assert.equal(f.during.repairs, 1, 'counted before it starts, so a crash cannot repeat it for ever');
+  assert.deepEqual(admittedNow(f), ['0.165.0']); const s = readStatus(f.state)['0.165.0'];
+  assert.equal(s.state, 'admitted'); assert.equal(s.repair.pr, 'https://x/pull/9'); assert.deepEqual(f.notes, ['Codex 0.165.0 repaired']);
+  await f.once(o); assert.equal(f.repairs.length, 1);
+});
+
+test('watcher repair: a live check failing three times is repaired, not before; a failed repair is not repeated until reset', async t => {
+  const f = await fixture(t), o = withRepairs(f, { result: 'failed', detail: 'the reviewer blocked it', worktree: '.build/r1650' });
+  await f.once(o); await f.once(o); assert.equal(f.repairs.length, 0);
+  await f.once(o); assert.equal(f.repairs.length, 1); assert.equal(f.repairs[0].kind, 'failing'); assert.match(f.repairs[0].reason, /^lifecycle: superset unavailable/);
+  assert.deepEqual(admittedNow(f), []); assert.deepEqual(f.notes, ['Codex 0.165.0 needs you']);
+  await f.once(o); await f.once(o); assert.equal(f.repairs.length, 1, 'no second repair'); assert.equal(f.notes.length, 1);
+  // A live check that recovers by itself still admits.
+  f.live = 'pass'; await f.once(o); assert.deepEqual(admittedNow(f), ['0.165.0']);
+});
+
+test('watcher repair: a failed or undone repair of a difference waits for the owner', async t => {
+  for (const [result, note] of [['failed', /could not be repaired/], ['rolled-back', /merged but undone/]]) {
+    const f = await fixture(t); f.compare = 'differs'; const bodies = [];
+    const o = { ...withRepairs(f, { result, detail: 'why' }), notify: (title, body) => { bodies.push(body); } };
+    await f.once(o); await f.once(o);
+    assert.equal(readStatus(f.state)['0.165.0'].state, 'needs-owner'); assert.equal(f.repairs.length, 1); assert.deepEqual(admittedNow(f), []);
+    assert.equal(bodies.length, 1); assert.match(bodies[0], note);
+  }
+});
+
+test('watcher repair: a repair that could not run is tried again, a bounded number of times', async t => {
+  const f = await fixture(t); f.compare = 'differs';
+  const o = withRepairs(f, ...Array.from({ length: 9 }, () => ({ result: 'environment', detail: 'usage limit' })));
+  for (let i = 0; i < MAX_REPAIRS + 2; i++) await f.once(o);
+  assert.equal(f.repairs.length, MAX_REPAIRS); assert.equal(readStatus(f.state)['0.165.0'].state, 'needs-owner'); assert.deepEqual(f.notes, ['Codex 0.165.0 needs you']);
+});
+
+test('watcher repair: a merged repair only deploys on later runs', async t => {
+  const f = await fixture(t); f.compare = 'differs';
+  const o = withRepairs(f, { result: 'merged', detail: 'not deployed yet: 1 Codex session(s) still working', pr: 'https://x/pull/9' }, { result: 'merged', detail: 'still working' }, { result: 'deployed', detail: 'ok' });
+  await f.once(o); assert.equal(readStatus(f.state)['0.165.0'].state, 'merged'); assert.deepEqual(admittedNow(f), [], 'the old build cannot serve it');
+  await f.once(o); await f.once(o);
+  assert.equal(f.repairs.length, 1); assert.equal(f.deploys.length, 2); assert.equal(f.ran.length, 1, 'not qualified again');
+  assert.deepEqual(admittedNow(f), ['0.165.0']); assert.equal(readStatus(f.state)['0.165.0'].repair.pr, 'https://x/pull/9');
+  assert.deepEqual(f.notes, ['Codex 0.165.0 fix is merged', 'Codex 0.165.0 repaired']);
+});
+
+test('watcher repair: failed live checks are retried soon until they pass or are repaired, then it stops', async t => {
+  const f = await fixture(t); const o = withRepairs(f, { result: 'failed', detail: 'no fix' });
+  const all = extra => watch({ state: f.state, packages: f.packages, root: process.cwd(), settleMs: 0, notify: title => { f.notes.push(title); }, ...extra }, 5);
+  const steps = [{ name: 'lifecycle', run: async () => { f.ran.push('run'); return { ok: false, detail: 'down' }; } }];
+  await all({ steps, ...o }); assert.equal(f.ran.length, NOTIFY_AFTER); assert.equal(f.repairs.length, 1);
+  await all({ steps, ...o }); assert.equal(f.ran.length, NOTIFY_AFTER + 1, 'one attempt per scheduled run afterwards'); assert.equal(f.repairs.length, 1);
 });
