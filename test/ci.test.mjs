@@ -7,7 +7,7 @@ import { jobs, plan } from '../.github/plan.mjs';
 test('CI: partitions cover new and repeated cases exactly once, and ordinary imports run them all', () => {
   // Exercise the actual matrix, including a missing machine, a new file and more cases than fit evenly.
   const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
-  const parts = workflow.match(/^ +part: \[([^\]]+)\]/m)[1].split(/,\s*/);
+  const parts = [...workflow.matchAll(/^ +part: \[([^\]]+)\]/gm)].flatMap(m => m[1].split(/,\s*/));
   assert.deepEqual(parts.sort(), [...jobs].sort());
   const files = [...readdirSync('test'), 'a new file.test.mjs'];
   const inputs = parts.flatMap(part => plan(part, files));

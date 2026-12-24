@@ -32,6 +32,8 @@ jobs:
           if node .github/portable.mjs; then
             npm ci --prefer-offline
             npm run build
+            # The macOS tests exercise the built JS. Drop the compiler and type declarations after checking.
+            npm prune --omit=dev --offline --ignore-scripts --no-audit --no-fund
             inputs=(dist node_modules)
           fi
           # Preserve executable fixtures and npm symlinks. No git metadata or local scratch.
@@ -45,6 +47,36 @@ jobs:
           compression-level: 0
           retention-days: 30
 
+  # Prepare this binary once, in parallel with the JS build. Only spawn needs it.
+  tmux:
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    outputs:
+      bundle: ${{ steps.bundle.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/tmux
+          key: tmux-macos-26-${{ runner.arch }}-${{ hashFiles('.github/tmux.sh') }}
+      - name: Prepare tmux
+        timeout-minutes: 11
+        run: |
+          [ -x "$HOME/tmux/bin/tmux" ] || bash .github/retry.sh 300 bash .github/tmux.sh "$HOME/tmux"
+          "$HOME/tmux/bin/tmux" -V
+          tar -czf "$RUNNER_TEMP/tmux.tar.gz" -C "$HOME/tmux" bin/tmux
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: bundle
+        with:
+          name: tmux-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tmux.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
   test:
     needs: build
     name: ${{ matrix.part }}
@@ -54,40 +86,44 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [codex-repair, codex-repair-2, spawn, spawn-2, other]
-    steps:
+        part: [codex-repair, codex-repair-2, other]
+    steps: &test-steps
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          artifact-ids: ${{ needs.build.outputs.bundle }}
+          # Only artifacts from this run's prerequisites. The spawn jobs get both archives.
+          artifact-ids: ${{ join(needs.*.outputs.bundle, ',') }}
           merge-multiple: true
           path: ${{ runner.temp }}
           digest-mismatch: error
-      - run: tar -xzf "$RUNNER_TEMP/suite.tar.gz"
+      - name: Unpack test tree
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          tar -xzf "$RUNNER_TEMP/suite.tar.gz"
+          if [[ "$PART" == spawn* ]]; then
+            tar -xzf "$RUNNER_TEMP/tmux.tar.gz" -C "$RUNNER_TEMP"
+            echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           package-manager-cache: false
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: startsWith(matrix.part, 'spawn')
-        with:
-          path: ~/tmux
-          key: tmux-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/tmux.sh') }}
-      - name: Prepare native dependencies
-        timeout-minutes: 12
-        env:
-          PART: ${{ matrix.part }}
+      - name: Install and build on the target OS if needed
         run: |
-          if [[ "$PART" == spawn* ]]; then
-            if [[ ! -x "$HOME/tmux/bin/tmux" ]]; then
-              bash .github/retry.sh 300 bash .github/tmux.sh "$HOME/tmux" &
-              builder=$!
-            fi
-            echo "$HOME/tmux/bin" >> "$GITHUB_PATH"
-          fi
           if [[ ! -d node_modules ]]; then
             npm ci --prefer-offline
             npm run build
           fi
-          if [[ -n "${builder:-}" ]]; then wait "$builder"; fi
       - name: Test
         run: node .github/test.mjs "${{ matrix.part }}"
+
+  spawn:
+    needs: [build, tmux]
+    name: ${{ matrix.part }}
+    runs-on: macos-26-intel
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [spawn, spawn-2]
+    steps: *test-steps

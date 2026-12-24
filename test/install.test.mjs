@@ -4,7 +4,7 @@
 // launches that continue after a failed daemon start or ensure, and paths that break escaping.
 // Fixture executables stand in for Codex and `agent-link ensure`; this proves argv, not live
 // resume/fork behaviour, which the parent checks against real Codex.
-import { test } from 'node:test';
+import { cases } from '../.github/partition.mjs';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -13,6 +13,7 @@ import { homedir, tmpdir } from 'node:os';
 import { createServer } from 'node:net';
 import { templates } from '../dist/install.js';
 
+const test = cases(import.meta.url);
 const node = process.execPath;
 const awkward = `it's $HOME "q" \`x\` \\ & <y>`;
 const ids = { CLAUDE_CODE_SESSION_ID: 'claude', CODEX_THREAD_ID: 'codex', PI_SESSION_ID: 'pi', PI_SESSION_FILE: '/file with spaces' };

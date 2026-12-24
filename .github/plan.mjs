@@ -14,6 +14,9 @@ export function plan(part, files) {
       for (let i = 0; i < 8; i++) {
         if (part === (i % 2 ? suite + '-2' : suite)) inputs.push({ file, lane: `${i}/8` });
       }
+    } else if (file === 'install.test.mjs') {
+      // Keep the two groups of real zsh launcher tests off each other's critical path.
+      if (part === 'other') inputs.unshift({ file, lane: '0/2' }, { file, lane: '1/2' });
     } else if ((owners.get(file) ?? 'other') === part) {
       inputs.push({ file });
     }
