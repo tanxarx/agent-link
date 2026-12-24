@@ -2,10 +2,10 @@
 // history that callers used before, on the same data, and its query plan is checked on a large delivered history.
 // Catches: a read that drops or adds a row the old filter had, a changed order, a read that scans the whole history on
 // the tick, and an existing Grok token that no longer authenticates. No wall-clock thresholds.
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { Store, READS } from '../dist/store.js';
 import { Router } from '../dist/router.js';
@@ -23,15 +23,38 @@ const files = new WeakMap();
 const opened = (t, file) => { const store = new Store(file); files.set(store, file); t.after(() => store.close()); return store; };
 const pending = (store, id) => write(files.get(store), "INSERT INTO attempts VALUES (?,?,?,'pending',NULL)", `attempt_${id}`, id, NOW);
 
-/** A store with 50,000 delivered messages (old history) and a small live set that exercises every read. */
+// Build the delivered history once per test process. Keep the real schema, indexes and event triggers.
+// Close the last SQLite connection to checkpoint the WAL before copying. Each test has its own writable file.
+const seedDir = runtime({ after });
+let seed;
+function history() {
+  if (seed) return seed;
+  const file = join(seedDir, 'history.sqlite');
+  const store = new Store(file);
+  try {
+    store.transaction(() => {
+      for (let i = 0; i < 50_000; i++)
+        store.insert(msg({ state: 'delivered', created: NOW - 10_000_000 + i, expires_at: NOW - 5_000_000 + i,
+          from_id: i % 2 ? 'ep_a' : 'ep_c', to_id: i % 3 ? 'ep_b' : 'ep_d' }));
+    });
+  } finally { store.close(); }
+  const db = open(file, { write: true });
+  try {
+    db.exec("INSERT INTO attempts SELECT 'attempt_'||id,id,created,'delivered',NULL FROM messages ORDER BY rowid");
+  } finally { db.close(); }
+  seed = file;
+  return file;
+}
+
+/** Only the old delivered rows are shared. Add live rows after opening so restart recovery cannot settle them. */
 function large(t) {
-  const store = opened(t, join(runtime(t), 'mail.sqlite'));
-  const history = [];
+  const file = join(runtime(t), 'mail.sqlite');
+  copyFileSync(history(), file);
+  const [counts] = read(file, 'SELECT (SELECT COUNT(*) FROM messages) AS messages, (SELECT COUNT(*) FROM attempts) AS attempts');
+  assert.equal(counts.messages, 50_000);
+  assert.equal(counts.attempts, 50_000);
+  const store = opened(t, file);
   store.transaction(() => {
-    for (let i = 0; i < 50_000; i++) {
-      const m = msg({ state: 'delivered', created: NOW - 10_000_000 + i, expires_at: NOW - 5_000_000 + i, from_id: i % 2 ? 'ep_a' : 'ep_c', to_id: i % 3 ? 'ep_b' : 'ep_d' });
-      store.insert(m); history.push(m);
-    }
     // Live: equal `created` (arrival-order ties), other generations, expired, in flight, open requests (due and not).
     for (const o of [{ created: NOW - 50 }, { created: NOW - 50 }, { created: NOW - 50, to_gen: 2 }, { created: NOW - 40, expires_at: NOW - 1 },
       { created: NOW - 30, id: 'msg_inflight' }, { created: NOW - 20 }, { created: NOW - 20, to_id: 'ep_d' },
@@ -40,12 +63,6 @@ function large(t) {
       { created: NOW - 5, state: 'unknown' }, { created: NOW - 4, state: 'failed', request_state: 'open', kind: 'request', expires_at: NOW - 3 }])
       store.insert(msg(o));
   });
-  // Each delivered message's attempt, and one submission in flight: through the test's own connection.
-  const db = open(files.get(store), { write: true });
-  db.exec('BEGIN');
-  const attempt = db.prepare("INSERT INTO attempts VALUES (?,?,?,'delivered',NULL)");
-  for (const m of history) attempt.run(`attempt_${m.id}`, m.id, m.created);
-  db.exec('COMMIT'); db.close();
   pending(store, 'msg_inflight');
   return store;
 }
@@ -66,8 +83,9 @@ test('reads: inbox batch and remaining match the old slice, with ties, generatio
   const store = large(t);
   const pendingIds = new Set(read(files.get(store), "SELECT message_id FROM attempts WHERE outcome='pending'").map(r => r.message_id));
   const inFlight = id => pendingIds.has(id);
+  const all = store.messages();
   for (const [gen, limit] of [[1, 1], [1, 2], [1, 3], [1, 50], [2, 1]]) {
-    const waiting = store.messages().filter(m => m.to_id === 'ep_b' && m.to_gen === gen && m.state === 'queued' && m.expires_at > NOW && !inFlight(m.id));
+    const waiting = all.filter(m => m.to_id === 'ep_b' && m.to_gen === gen && m.state === 'queued' && m.expires_at > NOW && !inFlight(m.id));
     const got = store.inboxBatch('ep_b', gen, NOW, limit);
     assert.deepEqual(ids(got.rows), ids(waiting.slice(0, limit)), `gen ${gen} limit ${limit}`);
     assert.equal(got.remaining, waiting.length - Math.min(limit, waiting.length), `gen ${gen} limit ${limit}`);
@@ -188,7 +206,7 @@ test('expire: a deadline that passes while the pass runs is handled in that pass
 
 test('reads: tracing one message finds its owner actions through indexes, on either side of a resend', t => {
   const store = large(t);
-  const resent = store.messages()[0].id;
+  const resent = read(files.get(store), 'SELECT id FROM messages ORDER BY created,rowid LIMIT 1')[0].id;
   const db = open(files.get(store), { write: true });
   db.exec('BEGIN');
   const action = db.prepare('INSERT INTO owner_actions VALUES (?,?,?,?,?,?,?)');

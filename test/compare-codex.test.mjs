@@ -3,7 +3,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { resolve, join } from 'node:path';
 
 const relied = ['Thread', 'ThreadStatus', 'ThreadSource', 'ThreadStartResponse', 'ThreadResumeResponse', 'ThreadForkResponse',
@@ -257,11 +260,23 @@ test('compare-codex: a verdict left at the target path is removed at start, so a
   // The new release's binary hangs while generating its schema; the run is killed.
   const bin = join(dir, 'packages', 'standalone', 'releases', `9.1.0-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}-apple-darwin`, 'bin');
   await mkdir(bin, { recursive: true });
-  await writeFile(join(bin, 'codex'), `#!${process.execPath}\nsetTimeout(() => {}, 60_000);\n`); await chmod(join(bin, 'codex'), 0o755);
+  // Kill only after the generator has started. The fixture exits as soon as its parent dies.
+  const ready = join(dir, 'ready');
+  await writeFile(join(bin, 'codex'), `#!${process.execPath}
+const parent = process.ppid;
+process.getBuiltinModule('node:fs').writeFileSync(${JSON.stringify(ready)}, '');
+const wait = setInterval(() => { if (process.ppid !== parent) clearInterval(wait); }, 25);
+setTimeout(() => process.exit(1), 60_000).unref();
+`); await chmod(join(bin, 'codex'), 0o755);
   const verdict = join(dir, 'verdict.json');
   await writeFile(verdict, JSON.stringify({ format: 1, baseline: '9.0.0', candidate: '9.1.0', verdict: 'compatible', failures: [], notes: [], surface: dir }));
-  assert.throws(() => execFileSync(process.execPath, [resolve('scripts/compare-codex.mjs'), '9.0.0', '9.1.0', '--verdict', verdict],
-    { cwd: dir, env: { ...process.env, AGENT_LINK_SURFACES: dir, CODEX_PACKAGES: join(dir, 'packages') }, timeout: 3000, killSignal: 'SIGKILL', stdio: 'pipe' }));
+  const child = spawn(process.execPath, [resolve('scripts/compare-codex.mjs'), '9.0.0', '9.1.0', '--verdict', verdict],
+    { cwd: dir, env: { ...process.env, AGENT_LINK_SURFACES: dir, CODEX_PACKAGES: join(dir, 'packages') }, timeout: 10_000, killSignal: 'SIGKILL', stdio: 'ignore' });
+  const exited = once(child, 'exit');
+  while (!existsSync(ready) && child.exitCode === null && child.signalCode === null) await sleep(10);
+  assert.ok(existsSync(ready), 'the generator started before its deadline');
+  assert.ok(child.kill('SIGKILL'));
+  assert.deepEqual(await exited, [null, 'SIGKILL']);
   await assert.rejects(readFile(verdict, 'utf8'), { code: 'ENOENT' }, 'the earlier verdict is gone');
 });
 

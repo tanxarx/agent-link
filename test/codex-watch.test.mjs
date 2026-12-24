@@ -124,13 +124,22 @@ test('watcher lock: live claims block, dead ones are cleared, and racing process
   unlock(); assert.deepEqual(readdirSync(claims), []);
   // Eight processes start together; each holds what it gets for 200 ms. Never two at once.
   for (let round = 0; round < 3; round++) {
+    // Release every contender together after all have loaded, even on a busy runner.
     const child = `import { lock } from ${JSON.stringify(resolve('dist/codex-watch.js'))};
-      while (Date.now() < ${Date.now() + 1500}) {}
+      import { once } from 'node:events';
+      import { setTimeout as sleep } from 'node:timers/promises';
+      const go = once(process, 'message'); process.send('ready'); await go;
       const unlock = lock(${JSON.stringify(f.state)}); const start = Date.now();
-      if (unlock) { while (Date.now() < start + 200) {} unlock(); }
+      if (unlock) { await sleep(200); unlock(); }
       console.log(JSON.stringify(unlock ? [start, Date.now()] : null));`;
+    const ready = [];
     const results = await Promise.all(Array.from({ length: 8 }, () => new Promise((ok, fail) => {
-      const p = spawn(process.execPath, ['--input-type=module', '-e', child]); let out = '';
+      const p = spawn(process.execPath, ['--input-type=module', '-e', child],
+        { stdio: ['ignore', 'pipe', 'inherit', 'ipc'], timeout: 15_000 });
+      t.after(() => p.kill());
+      p.once('error', fail);
+      p.once('message', () => { if (ready.push(p) === 8) for (const racer of ready) racer.send('go'); });
+      let out = '';
       p.stdout.on('data', d => { out += d; }); p.on('close', code => code === 0 ? ok(JSON.parse(out)) : fail(new Error(`exit ${code}`)));
     })));
     const holds = results.filter(Boolean).sort((a, b) => a[0] - b[0]);

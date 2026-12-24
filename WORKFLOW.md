@@ -77,10 +77,19 @@ node scripts/live-codex.mjs --lifecycle && node scripts/live-codex.mjs --resume-
 gate as shipped. These local results go into the PR as evidence, because CI cannot run them.
 
 **CI** ([`ci.yml`](.github/workflows/ci.yml)) builds every pull request and every push to `main` and runs the whole test
-suite on GitHub's macOS machines (Intel), in three parallel jobs. It has no secrets, and its logs are public. It does not
+suite on GitHub's Intel Macs in five independent jobs. `other` audits dependencies, runs the full TypeScript build
+and picks up every test file except the two large suites. Each large suite runs on two machines, four isolated
+Node processes apiece. Each case goes to one process by registration order, including new table rows and
+duplicate names. Each machine emits JavaScript locally. Only `other` needs to check the types. A cold tmux
+build overlaps installation and compilation on the spawn machines. CI has no secrets, and its logs are public. It does not
 replace the live checks, the review or a rehearsal: they need the owner's Codex, Claude or saved state. A test that
 passes here and fails there is often a time limit, since those machines are slower: find out why before raising it. "The
 job was not acquired" means that GitHub had no machine free and nothing was tested: `gh run rerun <run> --failed`.
+
+To reproduce a job after building, run `node .github/test.mjs` with one of `codex-repair`, `codex-repair-2`,
+`spawn`, `spawn-2`, or `other`. Keep using `npm test` for an unpartitioned run. The repair gate also runs
+every case without partitioning. When changing the split, compare the combined TAP test names (including
+repeats) to the unpartitioned run. Every job must succeed.
 
 ## 5. Open the PR
 

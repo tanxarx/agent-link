@@ -205,28 +205,27 @@ test('stopTrees: identity rechecked before TERM and KILL; a reused pid is stoppe
   // Plain case: TERM stops it.
   const plain = spawn('sleep', ['30'], { stdio: 'ignore' });
   assert.deepEqual(await stopTrees([plain.pid]), { stopped: [plain.pid], alive: [], unknown: [] });
-  // Identity changes between TERM and KILL to another process: no KILL, counted as stopped.
-  let pid = await stubborn(t);
-  let r = await stopTrees([pid], changing(pid, 2, 'different'));
-  assert.deepEqual(r, { stopped: [pid], alive: [], unknown: [] });
-  assert.equal(alive(pid), true, 'KILL was not sent to it');
-  // Identity unreadable before KILL: no KILL, reported unknown, not stopped.
-  pid = await stubborn(t);
-  r = await stopTrees([pid], changing(pid, 2, 'unreadable'));
-  assert.deepEqual(r, { stopped: [], alive: [], unknown: [pid] });
-  assert.equal(alive(pid), true, 'KILL was not sent to it');
-  // Unchanged identity: KILL after TERM.
-  pid = await stubborn(t);
-  assert.deepEqual(await stopTrees([pid]), { stopped: [pid], alive: [], unknown: [] });
-  assert.equal(alive(pid), false);
+  // Three independent processes and probes. Overlap the real TERM grace periods, keeping every KILL check.
+  const [reused, unreadable, same] = await Promise.all([stubborn(t), stubborn(t), stubborn(t)]);
+  const [changed, unknown, stopped] = await Promise.all([
+    stopTrees([reused], changing(reused, 2, 'different')),
+    stopTrees([unreadable], changing(unreadable, 2, 'unreadable')),
+    stopTrees([same]),
+  ]);
+  assert.deepEqual(changed, { stopped: [reused], alive: [], unknown: [] });
+  assert.equal(alive(reused), true, 'KILL was not sent to the reused pid');
+  assert.deepEqual(unknown, { stopped: [], alive: [], unknown: [unreadable] });
+  assert.equal(alive(unreadable), true, 'KILL was not sent to the unreadable pid');
+  assert.deepEqual(stopped, { stopped: [same], alive: [], unknown: [] });
+  assert.equal(alive(same), false);
   // Unreadable before TERM: nothing is signalled.
-  pid = await stubborn(t);
+  let pid = await stubborn(t);
   assert.deepEqual(await stopTrees([pid], changing(pid, 1, 'unreadable')), { stopped: [], alive: [], unknown: [pid] });
   assert.equal(alive(pid), true);
   // A root with a recorded identity that the snapshot shows as another process: neither it nor its tree is signalled.
   pid = await stubborn(t);
   const now = readStart(pid);
-  r = await stopTrees([pid], systemProbe, { recorded: [{ pid, start: now === B ? A : B }] });
+  let r = await stopTrees([pid], systemProbe, { recorded: [{ pid, start: now === B ? A : B }] });
   assert.deepEqual(r, { stopped: [pid], alive: [], unknown: [] }, 'the recorded process is gone');
   assert.equal(alive(pid), true, 'the process now at that pid was not signalled');
   const quiet = spawn('sleep', ['30'], { stdio: 'ignore' });

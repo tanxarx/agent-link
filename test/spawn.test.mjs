@@ -2,13 +2,13 @@
 // server via AGENT_LINK_TMUX), the real CLI and process tree; a fake app-server behind the proxy and a fake `codex` TUI.
 // Catches: binding by anything but pid ancestry, half-spawned leftovers, scope text from the caller, name drift,
 // kill that leaves commands running, and silent worker states.
-import { test } from 'node:test';
+import { cases } from '../.github/partition.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { WebSocketServer } from 'ws';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { resolve, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { startDaemon } from '../dist/daemon.js';
@@ -17,6 +17,7 @@ import { trustPath } from '../dist/spawn.js';
 import { systemProbe } from '../dist/identity.js';
 import { write } from './sqlite.mjs';
 
+const test = cases(import.meta.url);
 const fixtures = resolve('test/fixtures/codex-tui');
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 async function until(predicate, description, timeout = 10_000) {
@@ -42,7 +43,8 @@ function appServer() {
       calls.push(m); const p = m.params ?? {}; let result = {};
       if (m.method === 'initialize') { version = p.clientInfo?.version ?? version; result = { userAgent: 'fake' }; }
       if (m.method === 'thread/start') {
-        const id = `0199aaaa-0000-7000-8000-${String(++serial).padStart(12, '0')}`;
+        // The real kill path finds CODEX_THREAD_ID across the entire machine, including other test processes.
+        const id = randomUUID();
         threads.set(id, { terminals: [], active: undefined }); sockets.set(id, ws);
         result = { thread: { id, cwd: p.cwd, cliVersion: version, ephemeral: false, name: '', status: { type: 'idle' } } };
       }
@@ -575,12 +577,22 @@ test('lease: with ps failing, a spawning worker is not reaped (reported once); o
   t.after(() => { console.error = error; });
   h.daemon.workers.identity = failingPs;
   const unsure = () => logged.filter(l => l.includes('lease-ps') && l.includes('cannot tell'));
-  await until(() => unsure().length === 1, 'the unknown lease is reported', 20_000);
-  await sleep(4500); // two more lease checks
+  // Drive the real scheduler through each two-second lease boundary without sleeping through 14 periods.
+  // Only advance wall time. The normal interval and the real process exit below still drive reaping.
+  const now = Date.now;
+  let offset = 0;
+  t.mock.method(Date, 'now', () => now() + offset);
+  const check = () => { offset += 2000; h.daemon.step(); };
+  for (let i = 0; i < 4; i++) check();
+  assert.equal(unsure().length, 0, 'no warning before the fifth consecutive failed check');
+  check();
+  assert.equal(unsure().length, 1, 'the unknown lease is reported');
+  check(); check();
   assert.equal(unsure().length, 1, 'reported once');
   // Readable for a check, then unknown again for longer than the threshold: still once per worker.
-  h.daemon.workers.identity = systemProbe; await sleep(2500);
-  h.daemon.workers.identity = failingPs; await sleep(12_000);
+  h.daemon.workers.identity = systemProbe; check();
+  h.daemon.workers.identity = failingPs;
+  for (let i = 0; i < 6; i++) check();
   assert.equal(unsure().length, 1, 'still reported once');
   assert.equal((await stateOf(h, 'lease-ps')).state, 'spawning', 'not reaped while its spawner cannot be read');
   spawner.kill('SIGKILL');

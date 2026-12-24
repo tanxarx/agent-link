@@ -225,6 +225,8 @@ test('launcher: a failed daemon start or ensure stops the launch with its exit s
   }
 });
 
+// Hold the launching shell open until the test observes reporter cleanup and closes stdin.
+const keepShellOpen = 'codex "$@"; s=$?; read -r -t 3; exit $s';
 const resumeArgs = ['--dangerously-bypass-approvals-and-sandbox', '--dangerously-bypass-hook-trust', 'resume', 'abc-id'];
 const codexRow = (native, pid, extra = {}) => ({ id: `ep_${native}`, harness: 'codex', native, joined: true, left_at: null, pid, ...extra });
 const sessionStart = id => [JSON.stringify({ hook_event_name: 'SessionStart', session_id: id })];
@@ -232,7 +234,7 @@ const sessionStart = id => [JSON.stringify({ hook_event_name: 'SessionStart', se
 test('launcher in a Paradev pane: the shared daemon starts without the pane identity; the pane reports its own thread', async t => {
   const { base, launch, work, pane, paradev, notified, reporters, owner } = setup(t);
   // The shell outlives Codex, as an interactive pane's does: the launcher itself must stop the reporter.
-  const run = launch(resumeArgs, { ...paradev, ...ids, ...kept(base) }, 'codex "$@"; s=$?; sleep 3; exit $s');
+  const run = launch(resumeArgs, { ...paradev, ...ids, ...kept(base) }, keepShellOpen);
   const tui = await run.tui();
   const calls = run.calls();
   assert.deepEqual(calls.map(c => [c.kind, c.argv]), [['codex', ['app-server', 'daemon', 'start']], ['ensure', ['ensure']],
@@ -260,6 +262,7 @@ test('launcher in a Paradev pane: the shared daemon starts without the pane iden
   const ended = run.release();
   await until('the reporter to stop when Codex returns', () => reporters().length === 0, 1500);
   assert.equal(run.child.exitCode, null, 'stopped by the launcher, not by the shell exiting');
+  run.child.stdin.end();
   const end = await ended;
   assert.equal(end.status, 7, "Codex's exit status is the launcher's");
   assert.equal(end.stdout + end.stderr, '', 'nothing reaches the terminal');
@@ -288,7 +291,7 @@ test('launcher in a Paradev pane: the reporter stops when the launching shell di
 
 test('launcher in a Paradev pane: threads that change during a slow notification are all reported, in order', async t => {
   const { launch, paradev, notified, notifyDelay, reporters, notifying, owner } = setup(t);
-  const run = launch(['hi'], paradev, 'codex "$@"; s=$?; sleep 3; exit $s');
+  const run = launch(['hi'], paradev, keepShellOpen);
   const tui = await run.tui();
   await until('the reporter to subscribe', () => owner.subscribers.size === 1);
   writeFileSync(notifyDelay, '400');
@@ -320,6 +323,8 @@ test('launcher in a Paradev pane: threads that change during a slow notification
   await until('thread-d to start', () => notified().length === 8 && notifying().length === 1);
   const ended = run.release();
   await until('the reporter and its notification to stop', () => reporters().length === 0 && notifying().length === 0, 1500);
+  assert.equal(run.child.exitCode, null, 'the reporter and notification stopped before the shell exited');
+  run.child.stdin.end();
   assert.equal((await ended).status, 7);
 });
 

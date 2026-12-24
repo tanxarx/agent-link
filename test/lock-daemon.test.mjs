@@ -25,11 +25,12 @@ test('lock: with ps failing, a second daemon start exits with a retryable error 
   for (let n = 0; ; n++) { try { cli('status'); break; } catch { if (n > 100) throw new Error(`daemon did not start: ${firstErr}`); await sleep(30); } }
   const lock = readFileSync(join(state, 'daemon.json'), 'utf8');
   assert.equal(JSON.parse(lock).sockets.length >= 1, true);
-  const second = spawn(node, ['dist/daemon.js'], { env: { ...env, PATH: `${bin}:${process.env.PATH}` }, stdio: ['ignore', 'pipe', 'pipe'] });
+  // A second daemon that takes over instead of refusing keeps running. The child owns the deadline so it
+  // disappears as soon as the child exits, and 'close' means we have read all of stderr.
+  const second = spawn(node, ['dist/daemon.js'], { env: { ...env, PATH: `${bin}:${process.env.PATH}` },
+    stdio: ['ignore', 'pipe', 'pipe'], timeout: 15_000, killSignal: 'SIGKILL' });
   let err = ''; second.stdout.resume(); second.stderr.on('data', d => { err += d; });
-  // A second daemon that takes over instead of refusing keeps running: give it a deadline, then fail.
-  const code = await Promise.race([new Promise(r => second.once('exit', c => r(c))), sleep(15_000).then(() => 'still running')]);
-  if (code === 'still running') second.kill('SIGKILL');
+  const code = await new Promise(r => second.once('close', r));
   assert.equal(code, 1); assert.match(err, /try again/, err);
   assert.equal(readFileSync(join(state, 'daemon.json'), 'utf8'), lock, 'the first daemon\'s lock file is unchanged');
   for (const { path } of JSON.parse(lock).sockets) assert.ok(lstatSync(path).isSocket(), `${path} is still there`);

@@ -20,14 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Together these are `npm test`: `other` takes every file that no other part names, so a new test file always runs.
-        include:
-          - part: spawn
-            tests: test/spawn.test.mjs
-          - part: codex-repair
-            tests: test/codex-repair.test.mjs
-          - part: other
-            tests: test/!(spawn|codex-repair).test.mjs
+        # Keep the original check names. Each large suite spans two runners and four processes per runner.
+        part: [codex-repair, codex-repair-2, spawn, spawn-2, other]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,20 +30,31 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: matrix.part == 'spawn'
+        if: startsWith(matrix.part, 'spawn')
         with:
           path: ~/tmux
           key: tmux-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/tmux.sh') }}
-      - name: Build tmux, which spawned workers run in
-        if: matrix.part == 'spawn'
-        timeout-minutes: 11
+      - name: Install and build
+        timeout-minutes: 12
+        env:
+          PART: ${{ matrix.part }}
         run: |
-          [ -x "$HOME/tmux/bin/tmux" ] || bash .github/retry.sh 300 bash .github/tmux.sh "$HOME/tmux"
-          echo "$HOME/tmux/bin" >> "$GITHUB_PATH"
-      - run: npm run build
+          if [[ "$PART" == spawn* ]]; then
+            if [[ ! -x "$HOME/tmux/bin/tmux" ]]; then
+              bash .github/retry.sh 300 bash .github/tmux.sh "$HOME/tmux" &
+              builder=$!
+            fi
+            echo "$HOME/tmux/bin" >> "$GITHUB_PATH"
+          fi
+          # Check all types and audit the lock once. Other runners emit locally without waiting on an artifact.
+          if [[ "$PART" == other ]]; then
+            npm ci --prefer-offline
+            npm run build
+          else
+            npm ci --prefer-offline --no-audit
+            npm run build -- --noCheck
+          fi
+          if [[ -n "${builder:-}" ]]; then wait "$builder"; fi
       - name: Test
-        run: |
-          shopt -s extglob
-          node --test --test-reporter=tap ${{ matrix.tests }}
+        run: node .github/test.mjs "${{ matrix.part }}"

@@ -157,7 +157,9 @@ test('subscription: ordered replay, native changes, idle lifetime, resync and bo
   f.daemon.store.transaction(() => {
     for (let i = 0; i < 400; i++) f.daemon.store.insert({ ...message, id: `pressure-${i}`, body: 'x'.repeat(16384) });
   });
-  assert.ok(await Promise.race([gaveUp.then(() => true), sleep(20_000)]), 'the daemon never gave up on the slow client'); Subscriptions.prototype.resync = resync; slow.resume();
+  // The live socket keeps the test running. Its watchdog must not hold the worker open after success.
+  assert.ok(await Promise.race([gaveUp.then(() => true), sleep(20_000, false, { ref: false })]), 'the daemon never gave up on the slow client');
+  Subscriptions.prototype.resync = resync; slow.resume();
   await until(() => received.some(e => e.type === 'resync'), 'slow client resync');
   assert.equal(received.filter(e => e.type === 'resync').length, 1);
   await until(() => slow.destroyed, 'slow client disconnected');
