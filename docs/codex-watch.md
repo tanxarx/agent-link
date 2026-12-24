@@ -58,13 +58,13 @@ Codex-release repairs that pass every gate without asking (2026-12-24); it does 
    failed run's logs and both releases' schemas. It runs restricted and sandboxed: no network, no local sockets, no
    writes outside the worktree, no owner settings or MCP servers, 45 minutes and $20 a round at most, three rounds. It may change
    `src/`, `test/`, `docs/` and `README.md`, but no script (the live checks judge it), nor the watcher, the repair or
-   their tests. In the existing tests it may only add, except for what they say about the release itself. If a live check
-   or an expectation of an older release would have to change, the repair stops and says so.
+   their tests. New tests go in new files; existing test files may only gain table rows and releases in lists, and change what
+   they expect of the release itself. If a live check or any other expectation would have to change, it stops and says so.
 2. **Gates.** They run in the watcher's own process, from the code on `main`, on a fresh checkout of the worker's commit
-   (`.build/g<release>`), never in the worker's directory. In order: allowed paths, no links, no private paths, nothing
-   taken out of an existing test (dropping one case of a table leaves every test name in place); an independent review by Codex (`codex exec`, read-only) before anything is executed; build and full suite, with nothing
+   (`.build/g<release>`), never in the worker's directory. In order: allowed paths, no links, no private paths, no
+   other change to an existing test file (a case can be dropped without any test name going missing); an independent review by Codex (`codex exec`, read-only) before anything is executed; build and full suite, with nothing
    failed or skipped and every test that runs on `main` still running. Then, on a second checkout (`.build/l<release>`)
-   that the repair's tests never ran in or could write to: `BUILTIN_CODEX` admits the release; every live check, with
+   that nothing of the repair's could write to: `BUILTIN_CODEX` admits the release; every live check, with
    `main`'s own scripts and real Codex sessions. Build and suite run in a macOS sandbox: no internet, no logins, not the live agent-link,
    Codex, Claude sessions or tmux, no writes outside the checkout and temporary directories. The live checks need all of
    that, so there the reviewed code runs as the owner, as it would once deployed. A rejected attempt is redone with the
@@ -73,7 +73,7 @@ Codex-release repairs that pass every gate without asking (2026-12-24); it does 
    that has started (summary comment, 👀, review record) is waited for; if none starts within 10 minutes it goes on.
    The watcher makes the merge commit itself, with exactly the tree the gates saw, and pushes it without force: GitHub
    refuses it if `main` moved even at that moment (`gh pr merge` cannot pin `main`), and otherwise shows the PR as merged.
-   A PR that someone closed, or whose branch is no longer at the proven commit, is not merged.
+   A PR that someone closed, or whose branch is no longer at the proven commit, is not merged; one closed in the very moment of the merge is not deployed.
    If `main` moved, it is taken in and every gate runs again.
 4. **Deploy.** Exactly the merge commit, never what `main` became since, as in `WORKFLOW.md` section 6. The primary checkout
    must be on `main` without changes. The build goes beside `dist/`; it waits up to two hours until no Codex session is
@@ -84,9 +84,10 @@ Codex-release repairs that pass every gate without asking (2026-12-24); it does 
 |---|---|
 | deployed | The release is admitted and its surface saved. Notification "Codex X repaired", with the PR. If the surface cannot be saved the status stays `merged`, and later runs try only that. |
 | merged, not deployed (a session is working, the checkout is not clean, undeployed changes) | Status `merged`, notification; later runs try only the deploy, or notice that the owner did it. |
+| interrupted (a crash, a reboot) | Not started again: as for "not proven". |
 | no worker did anything (unclean checkout, `main` fails its tests, a login, a usage limit) | Qualified again on the next run; at most three such tries per release. |
 | not proven | Nothing is merged. The worktree is kept. Notification "Codex X needs you". It is not repaired again until `--reset`. A difference then waits (`needs-owner`); live checks keep being retried. |
-| rolled back | The merge stays on `main`, the previous build runs, status `needs-owner`, notification. |
+| rolled back | The merge stays on `main`, the previous build runs, status `needs-owner`, notification. The same when someone puts an older build back by hand before the release was recorded. |
 
 Until a release is admitted its sessions only show in Not Joined; nothing else stops working. Everything a repair did is
 in the run's evidence directory. To turn repairs off, set `"codexRepair": false` in `<state>/config.json`.

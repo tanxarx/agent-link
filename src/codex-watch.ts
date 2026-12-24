@@ -179,9 +179,9 @@ export async function watchOnce(o: Options): Promise<void> {
       // A merged repair still has to be deployed, whatever the allowlist says.
       : all.filter(c => !codexAdmitted(c.version, status[c.version]?.state === 'merged' ? [] : admitted));
     // A repair that waited for a person to deploy it is finished once this build itself admits the release; neither the
-    // allowlist nor a run for another release says that. One that is live but could not be recorded is recorded now.
+    // allowlist nor a run for another release says that. One that was live but could not be recorded is recorded now.
     const settled = new Set<string>();
-    for (const [version, entry] of Object.entries(status)) if (entry.state === 'merged' && (live(entry) || codexAdmitted(version, [])) && all.some(c => c.version === version)) {
+    for (const [version, entry] of Object.entries(status)) if (entry.state === 'merged' && codexAdmitted(version, []) && all.some(c => c.version === version)) {
       settled.add(version);
       await concluded(o, status, version, entry, live(entry) ? entry.repair! : { ...entry.repair!, result: 'deployed', detail: 'its deploy was completed by hand' }, join(entry.evidence!, 'surface'), log);
     }
@@ -190,6 +190,14 @@ export async function watchOnce(o: Options): Promise<void> {
       if (settled.has(c.version)) continue;
       const entry = status[c.version];
       if (entry?.state === 'needs-owner') { log(`${c.version}: waiting for the owner (${entry.reason.split('\n')[0]}); --reset ${c.version} to retry`); continue; }
+      if (entry?.state === 'merged' && live(entry)) {
+        await concluded(o, status, c.version, entry, { ...entry.repair!, result: 'rolled-back', detail: 'it was deployed, but the build that runs now does not admit the release' }, undefined, log);
+        continue;
+      }
+      if (entry?.state === 'retrying' && entry.repairs && !entry.repair) {
+        await concluded(o, status, c.version, entry, { result: 'failed', detail: `the repair was interrupted; what it did is in ${entry.evidence} and may be in a pull request` }, undefined, log);
+        continue;
+      }
       if (entry?.state === 'merged' && entry.repair?.commit && o.repairer) {
         const outcome = await o.repairer.deploy(entry.evidence!, { commit: entry.repair.commit, hold: entry.repair.hold });
         await concluded(o, status, c.version, { ...entry, last_run: new Date().toISOString() }, outcome, join(entry.evidence!, 'surface'), log);
@@ -222,7 +230,7 @@ export async function watchOnce(o: Options): Promise<void> {
         const list = readAdmitted(admittedFile(o.state)).filter(a => a.version !== c.version);
         writeAtomic(admittedFile(o.state), { versions: [...list, { version: c.version, admitted_at: now, evidence: runDir }] });
         status[c.version] = { state: 'admitted', failures: 0, attempts, last_run: now, reason: `passed against ${ctx.baseline}`, evidence: runDir };
-        await o.notify?.(`Codex ${c.version} admitted`, `It passed agent-link's checks against ${ctx.baseline}; its sessions now join.`);
+        await tell(o, log, `Codex ${c.version} admitted`, `It passed agent-link's checks against ${ctx.baseline}; its sessions now join.`);
       // Without the release's complete surface there is nothing to repair against and no baseline to admit it with.
       } else if (o.repairer && surface && completeSurface(surface) && (failure.differs || lives >= NOTIFY_AFTER) && (entry?.repairs ?? 0) < MAX_REPAIRS) {
         const started: Entry = { state: 'retrying', failures: failure.differs ? 0 : NOTIFY_AFTER, attempts, last_run: now,
@@ -236,13 +244,13 @@ export async function watchOnce(o: Options): Promise<void> {
         continue;
       } else if (failure.differs) {
         status[c.version] = { state: 'needs-owner', failures: 0, attempts, last_run: now, reason: failure.detail, evidence: runDir, notified: true };
-        await o.notify?.(`Codex ${c.version} needs your review`, `Not admitted: its protocol ${failure.detail.split('\n')[0]}. Details: ${runDir}`);
+        await tell(o, log, `Codex ${c.version} needs your review`, `Not admitted: its protocol ${failure.detail.split('\n')[0]}. Details: ${runDir}`);
       } else {
         const failures = (before?.failures ?? 0) + 1;
         // What was already tried stays on record, or the same repair would start over.
         status[c.version] = { state: 'retrying', failures, live: lives, attempts, last_run: now, reason: `${failed}: ${failure.detail}`, evidence: runDir,
           ...(entry?.repairs ? { repairs: entry.repairs, repair: entry.repair } : {}) };
-        if (failures === NOTIFY_AFTER) await o.notify?.(`Codex ${c.version} checks keep failing`,
+        if (failures === NOTIFY_AFTER) await tell(o, log, `Codex ${c.version} checks keep failing`,
           `${failed} failed ${failures} times in a row; agent-link keeps retrying. Last: ${failure.detail.split('\n')[0]}`);
       }
       log(`${c.version}: ${status[c.version].state}`);
@@ -250,11 +258,16 @@ export async function watchOnce(o: Options): Promise<void> {
     }
   } finally { unlock(); }
 }
+/** Tells the owner. A notification that fails must not undo or repeat what it is about. */
+async function tell(o: Options, log: (s: string) => void, title: string, body: string) {
+  try { await o.notify?.(title, body); } catch (e) { log(`notification failed: ${String(e)}`); }
+}
 /** A repair that is deployed but not yet recorded as admitted. */
 const live = (e: Entry) => e.repair?.result === 'deployed';
 /** Records what a repair or a later deploy came to, admits the release if it is live, and tells the owner. */
 async function concluded(o: Options, status: Record<string, Entry>, version: string, entry: Entry, r: RepairOutcome, surface: string | undefined, log: (s: string) => void) {
   const next: Entry = { ...entry, repair: r }, pr = r.pr ?? entry.repair?.pr; if (pr) next.repair = { ...r, pr };
+  let note: [string, string] | undefined;
   const first = r.detail.split('\n')[0]!, where = pr ? ` ${pr}` : '';
   if (r.result === 'deployed') {
     // The build that was deployed admits the release by itself; the file also makes it the next release's baseline, so it
@@ -265,9 +278,9 @@ async function concluded(o: Options, status: Record<string, Entry>, version: str
       writeAtomic(admittedFile(o.state), { versions: [...list, { version, admitted_at: new Date().toISOString(), evidence: entry.evidence! }] });
     }
     Object.assign(next, kept === true ? { state: 'admitted', failures: 0, reason: `repaired: ${first}` } : { state: 'merged', reason: `deployed, but not recorded as admitted: ${kept}` });
-    if (!live(entry)) await o.notify?.(`Codex ${version} repaired`, `agent-link was fixed for it, merged and deployed.${where}`);
+    if (!live(entry)) note = [`Codex ${version} repaired`, `agent-link was fixed for it, merged and deployed.${where}`];
   } else if (r.result === 'merged') {
-    if (entry.state !== 'merged') await o.notify?.(`Codex ${version} fix is merged`, `${r.hold ? 'It needs you to deploy it' : 'It deploys at the next chance'}: ${first}.${where}`);
+    if (entry.state !== 'merged') note = [`Codex ${version} fix is merged`, `${r.hold ? 'It needs you to deploy it' : 'It deploys at the next chance'}: ${first}.${where}`];
     Object.assign(next, { state: 'merged', reason: first });
   } else if (r.result === 'environment' && entry.repairs! < MAX_REPAIRS) {
     // No worker did anything yet: qualify again, and repair only if it still fails.
@@ -276,10 +289,11 @@ async function concluded(o: Options, status: Record<string, Entry>, version: str
     // A failed live check may still pass later without a repair; a difference or an undone deploy will not change by itself.
     const waits = entry.failures === 0 || r.result === 'rolled-back';
     Object.assign(next, { state: waits ? 'needs-owner' : 'retrying', notified: true, reason: `repair ${r.result}: ${r.detail}`, repairs: MAX_REPAIRS });
-    await o.notify?.(`Codex ${version} needs you`, `${r.result === 'rolled-back' ? 'Its fix was merged but undone' : 'It could not be repaired safely'}: ${first}.${where}`);
+    note = [`Codex ${version} needs you`, `${r.result === 'rolled-back' ? 'Its fix was merged but undone' : 'It could not be repaired safely'}: ${first}.${where}`];
   }
   status[version] = next; log(`${version}: ${next.state} (${r.result}: ${next.state === 'merged' ? next.reason : first})`);
   writeAtomic(statusFile(o.state), { versions: status });
+  if (note) await tell(o, log, ...note);
 }
 /** Runs until nothing is worth retrying soon: a failed live check is tried again after `retryMs`, not at the next
  * scheduled run hours later, until it passes or has failed often enough to be repaired. */
@@ -287,7 +301,9 @@ export async function watch(o: Options, retryMs = 10 * 60_000): Promise<void> {
   for (let n = 1; ; n++) {
     await watchOnce(o);
     const status = readStatus(o.state), running = installed(o.packages).map(c => c.version);
-    if (n >= NOTIFY_AFTER || !running.some(v => status[v]?.state === 'retrying' && status[v]!.failures < NOTIFY_AFTER && !status[v]!.repairs)) return;
+    if (n >= NOTIFY_AFTER || !running.some(v => status[v]?.state === 'retrying' && status[v]!.failures < NOTIFY_AFTER && !status[v]!.repairs)
+      // This process still runs the build from before that deploy: what is live now is for the next run to judge.
+      || running.some(v => status[v]?.state === 'merged' && live(status[v]!))) return;
     await sleep(retryMs);
   }
 }

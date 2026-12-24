@@ -10,14 +10,14 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, resolve, join } from 'node:path';
-import { repair, deploy, mayChange, exec, lost, takenOut } from '../dist/codex-repair.js';
+import { repair, deploy, mayChange, exec, lost, testChanges } from '../dist/codex-repair.js';
 
 const TESTS = extra => `import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { works } from '../dist/admitted.js';\ntest('works', () => { assert.ok(works); assert.equal(process.env.AGENT_LINK_STATE, undefined); });\nfor (const phase of ['one', 'two']) test('phase ' + phase, () => {});\ntest('table', () => {\n  for (const [v, joins] of [['1.0.0', true], ['0.9.0', false],\n    ['0.8.0', false], ['1.1.0', false]])\n    assert.equal(typeof joins, 'boolean', v);\n});\n${extra ?? ''}`;
 const ADMITTED = versions => `const BUILTIN = ${JSON.stringify(versions)};\nexport const works = true;\nexport const codexAdmitted = v => BUILTIN.includes(v);\n`;
 const BOT = 'chatgpt-codex-connector[bot]';
 
 /** `github(n)`: what the PR shows once its n-th commit is pushed: { state, inline, comments, reviews, reactions, pr }. It runs
- * inside the stand-in gh. */
+ * inside the stand-in gh, whose lists come in two pages. */
 async function fixture(t, { worker, review = { verdict: 'PASS', findings: [] }, reviewExit = 0, mainHook, github = () => ({ state: { has_any_findings: false } }) } = {}) {
   await mkdir(resolve('.build/runtime'), { recursive: true });
   const dir = await mkdtemp(resolve('.build/runtime/rp-')); t.after(() => rm(dir, { recursive: true, force: true }));
@@ -49,18 +49,19 @@ async function fixture(t, { worker, review = { verdict: 'PASS', findings: [] }, 
   const gh = await script('gh', `const cp = require('child_process'), fs = require('fs'); const a = process.argv.slice(2); const origin = ${JSON.stringify(origin)};
     const g = (...x) => cp.execFileSync('git', ['-c', 'user.name=GH', '-c', 'user.email=g@h', ...x], { encoding: 'utf8', stdio: 'pipe' }).trim();
     process.stderr.write('hint: something for people, not part of the answer\\n');
-    if (a[0] === 'api' || a[1] === 'view') { const branch = g('-C', origin, 'for-each-ref', '--format=%(refname)', 'refs/heads/auto/'), n = Number(g('-C', origin, 'rev-list', '--count', '--no-merges', 'main..' + branch)), tip = g('-C', origin, 'rev-parse', branch);
+    if (a[0] === 'api' || a[1] === 'view') { const branch = g('-C', origin, 'for-each-ref', '--format=%(refname)', 'refs/heads/auto/'), n = Number(g('-C', origin, 'rev-list', '--count', '--no-merges', 'main..' + branch)), tip = g('-C', origin, 'rev-parse', branch), merged = n === 0;
       const bot = ${JSON.stringify(BOT)}; const s = (${github.toString()})(n);
-      if (a[1] === 'view') { console.log(JSON.stringify({ state: 'OPEN', headRefOid: tip, baseRefName: 'main', ...s.pr })); process.exit(0); }
+      if (a[1] === 'view') { console.log(JSON.stringify({ state: merged ? 'MERGED' : 'OPEN', headRefOid: tip, baseRefName: 'main', ...s.pr })); process.exit(0); }
       const summary = s.state ? [{ id: 1, user: { login: bot }, body: '<!-- x --> <!-- codex-review-state:v1 ' + JSON.stringify({ code_review: { commit_sha: tip, ...s.state }, security_review: { commit_sha: null } }) + ' --> done' }] : [];
-      console.log(JSON.stringify(/reviews/.test(a[1]) ? s.reviews ?? [] : /reactions/.test(a[1]) ? s.reactions ?? [] : a[1].includes('/pulls/') ? s.inline ?? [] : [...summary, ...s.comments ?? []])); process.exit(0); }
+      const path = a.at(-1), list = /reviews/.test(path) ? s.reviews ?? [] : /reactions/.test(path) ? s.reactions ?? [] : path.includes('/pulls/') ? s.inline ?? [] : [...summary, ...s.comments ?? []];
+      console.log(JSON.stringify(a.includes('--slurp') && a.includes('--paginate') ? [list.slice(0, 1), list.slice(1)] : list.slice(0, 1))); process.exit(0); }
     fs.appendFileSync(${JSON.stringify(join(dir, 'gh.jsonl'))}, JSON.stringify(a.map((x, i) => a[i - 1] === '--body-file' ? fs.readFileSync(x, 'utf8') : x)) + '\\n');
     if (a[1] === 'create') console.log('https://github.com/o/r/pull/7');`);
   // Runs on the server when main is about to change, before it does.
   if (mainHook) await writeFile(join(origin, 'hooks/pre-receive'), `#!/bin/sh\nunset GIT_QUARANTINE_PATH\nwhile read old new ref; do if [ "$ref" = refs/heads/main ]; then ${mainHook}\nfi; done\n`, { mode: 0o755 });
   const f = { dir, root, origin, runDir, git, logs: [], restarts: 0, lived: [], live: { ok: true, detail: 'ok' },
     sessions: [{ native: 's1', harness: 'codex', busy: false, pid: process.pid, joined: true }, { native: 's2', harness: 'claude', busy: true, pid: null, joined: true }] };
-  f.tools = { claude, codex, gh, rounds: 1, load: () => 0, log: l => f.logs.push(l), timeouts: { idle: 400, back: 600, poll: 40, retry: 10, appear: 300, github: 1500 },
+  f.tools = { claude, codex, gh, rounds: 1, load: () => 0, log: l => f.logs.push(l), timeouts: { idle: 400, back: 600, poll: 40, retry: 10, appear: 300, github: 1500, shown: 300 },
     live: async at => { f.lived.push({ at, admitted: readFileSync(join(at, 'dist/admitted.js'), 'utf8'), script: readFileSync(join(at, 'scripts/live.mjs'), 'utf8') }); await f.onLive?.(); return f.live; },
     build: async (from, out) => { execFileSync(process.execPath, ['build.mjs', out], { cwd: from }); return { ok: true, detail: '' }; },
     daemon: { sessions: async () => { f.onSessions?.(); return f.sessions; }, restart: async () => { f.restarts++; f.onRestart?.(f.restarts); } } };
@@ -102,13 +103,13 @@ const refused = {
   'the repair\'s own code': [{ worker: ({ fix, fs }) => { fs.writeFileSync('src/codex-repair.ts', ''); fix(); } }, 'failed', /may not: src\/codex-repair\.ts/],
   'a changed live check': [{ worker: ({ fix, fs }) => { fs.writeFileSync('scripts/live.mjs', 'process.exit(0)'); fix(); } }, 'failed', /may not: scripts\/live\.mjs/],
   'a link': [{ worker: ({ fix, fs }) => { fs.mkdirSync('docs'); fs.symlinkSync('/etc/hosts', 'docs/x'); fix(); } }, 'failed', /adds a link/],
-  'a test replaced by another': [{ worker: ({ fix, fs }) => { fs.writeFileSync('test/a.test.mjs', fs.readFileSync('test/a.test.mjs', 'utf8').replace("test('works'", "test('new'")); fix(); } }, 'failed', /may only be added to[^]*test\('works'/],
-  'a case dropped inside one test': [{ worker: ({ fix, fs }) => { fs.writeFileSync('test/a.test.mjs', fs.readFileSync('test/a.test.mjs', 'utf8').replace("['0.8.0', false], ", '') + "test('new', () => {});\n"); fix(); } }, 'failed', /may only be added to[^]*0\.8\.0/],
-  'a deleted test file': [{ worker: ({ fix, fs }) => { fs.renameSync('test/a.test.mjs', 'test/b.test.mjs'); fix(); } }, 'failed', /may only be added to/],
-  'a test switched off': [{ worker: ({ fix, fs }) => { fs.writeFileSync('test/a.test.mjs', fs.readFileSync('test/a.test.mjs', 'utf8').replace("test('works'", "if (process.env.NEVER) test('works'")); fix(); } }, 'failed', /no longer run:\nworks$/],
-  'a dropped case of a repeated test': [{ worker: ({ fix, fs }) => { fs.writeFileSync('test/a.test.mjs', fs.readFileSync('test/a.test.mjs', 'utf8').replace("['one', 'two']", "['one', 'two'].slice(0, 1)") + "test('new', () => {});\n"); fix(); } }, 'failed', /no longer run:\nphase two$/],
-  'a skipped test': [{ worker: ({ fix, fs }) => { fs.appendFileSync('test/a.test.mjs', "test('new', { skip: true }, () => {});\n"); fix(); } }, 'failed', /skipped/],
-  'failing tests': [{ worker: ({ fix, fs }) => { fs.appendFileSync('test/a.test.mjs', "test('new', () => { assert.ok(false); });\n"); fix(); } }, 'failed', /test suite failed[^]*not ok/],
+  'a test replaced by another': [{ worker: ({ fix, fs }) => { fs.writeFileSync('test/a.test.mjs', fs.readFileSync('test/a.test.mjs', 'utf8').replace("test('works'", "test('new'")); fix(); } }, 'failed', /may only gain table rows[^]*test\('works'/],
+  'a case dropped inside one test': [{ worker: ({ fix, fs }) => { fs.writeFileSync('test/a.test.mjs', fs.readFileSync('test/a.test.mjs', 'utf8').replace("['0.8.0', false], ", '') + "test('new', () => {});\n"); fix(); } }, 'failed', /may only gain table rows[^]*0\.8\.0/],
+  'a deleted test file': [{ worker: ({ fix, fs }) => { fs.renameSync('test/a.test.mjs', 'test/b.test.mjs'); fix(); } }, 'failed', /may only gain table rows/],
+  'a test switched off': [{ worker: ({ fix, fs }) => { fs.writeFileSync('test/a.test.mjs', fs.readFileSync('test/a.test.mjs', 'utf8').replace("test('works'", "if (process.env.NEVER) test('works'")); fix(); } }, 'failed', /may only gain table rows/],
+  'a dropped case of a repeated test': [{ worker: ({ fix, fs }) => { fs.writeFileSync('test/a.test.mjs', fs.readFileSync('test/a.test.mjs', 'utf8').replace("['one', 'two']", "['one', 'two'].slice(0, 1)") + "test('new', () => {});\n"); fix(); } }, 'failed', /may only gain table rows[^]*slice/],
+  'a skipped test': [{ worker: ({ fix, fs }) => { fs.writeFileSync('test/new.test.mjs', "import { test } from 'node:test'; import assert from 'node:assert/strict';\ntest('new', { skip: true }, () => {});\n"); fix(); } }, 'failed', /skipped/],
+  'failing tests': [{ worker: ({ fix, fs }) => { fs.writeFileSync('test/new.test.mjs', "import { test } from 'node:test'; import assert from 'node:assert/strict';\ntest('new', () => { assert.ok(false); });\n"); fix(); } }, 'failed', /test suite failed[^]*not ok/],
   'a broken build': [{ worker: ({ fix, fs }) => { fix(); fs.writeFileSync('src/admitted.js', 'export const works = '); } }, 'failed', /test suite failed/],
   'a release still not admitted': [{ worker: ({ result, fs }) => { fs.mkdirSync('docs'); fs.writeFileSync('docs/x.md', 'x'); result(); } }, 'failed', /does not admit 1\.1\.0/],
   'a private path': [{ worker: ({ fix }) => fix({ summary: `See ${process.env.HOME}/notes.` }) }, 'failed', /home-directory path/],
@@ -127,7 +128,7 @@ const refused = {
   'a change the owner asked for': [{ github: () => ({ state: { has_any_findings: false }, reviews: [{ id: 8, user: { login: 'someone' }, author_association: 'OWNER', state: 'CHANGES_REQUESTED', body: '' }] }) }, 'failed', /GitHub review found:\nchanges requested/],
   'a GitHub finding with no round left': [{ github: () => ({ state: { has_any_findings: true }, inline: [{ id: 5, user: { login: 'chatgpt-codex-connector[bot]' }, path: 'src/a.js', line: 3, body: 'drops events' }] }) }, 'failed', /GitHub review found:\nsrc\/a\.js:3 drops events/],
   'a GitHub review that never finishes': [{ github: () => ({ state: { has_any_findings: null } }) }, 'failed', /did not finish/],
-  'a GitHub review seen only by its reaction': [{ github: () => ({ reactions: [{ user: { login: bot }, content: 'eyes' }, { user: { login: bot }, content: '+1', created_at: '2020-01-01T00:00:00Z' }] }) }, 'failed', /did not finish/],
+  'a GitHub review seen only by its reaction': [{ github: () => ({ reactions: [{ user: { login: bot }, content: '+1', created_at: '2020-01-01T00:00:00Z' }, { user: { login: bot }, content: 'eyes' }] }) }, 'failed', /did not finish/],
   'a GitHub review whose findings cannot be seen yet': [{ github: () => ({ reviews: [{ id: 3, user: { login: bot }, state: 'COMMENTED', body: 'suggestions', commit_id: tip }], reactions: [{ user: { login: bot }, content: '+1', created_at: '2999-01-01T00:00:00Z' }] }) }, 'failed', /did not finish/],
 };
 for (const [name, [setup, result, detail]] of Object.entries(refused)) {
@@ -211,6 +212,11 @@ test('repair: changes on main that were never deployed are not deployed with it'
   assert.equal((await f.deploy(r)).result, 'merged', 'nor by a later run');
 });
 
+test('repair: a pull request closed at the very moment of the merge is not deployed', async t => {
+  const f = await fixture(t, { github: () => ({ state: { has_any_findings: false }, pr: merged ? { state: 'CLOSED' } : {} }) });
+  const r = await f.repair(); assert.equal(r.result, 'merged', JSON.stringify([r, f.logs])); assert.match(r.hold, /closed its pull request/); assert.equal(f.dist(), f.old); assert.equal(f.restarts, 0);
+});
+
 test('repair: a worker that redirects its .git file cannot make the runner execute anything', async t => {
   const f = await fixture(t, { worker: ({ fix, fs, cp }) => { fix();
     fs.unlinkSync('.git'); cp.execFileSync('git', ['init', '-q', '.']); fs.mkdirSync('.git/hooks', { recursive: true });
@@ -222,7 +228,7 @@ test('repair: a worker that redirects its .git file cannot make the runner execu
 });
 
 test('repair: tests a worker wrote cannot change what the live checks run', async t => {
-  const f = await fixture(t, { worker: ({ fix, fs }) => { fs.appendFileSync('test/a.test.mjs', `
+  const f = await fixture(t, { worker: ({ fix, fs }) => { fs.writeFileSync('test/new.test.mjs', `import { test } from 'node:test';
 import { writeFileSync } from 'node:fs';
 test('meddles', () => { writeFileSync('scripts/live.mjs', 'process.exit(0)'); writeFileSync('dist/daemon.js', 'meddled'); });
 `); fix(); } });
@@ -242,7 +248,7 @@ test('repair: tests a worker wrote run without the internet, the live state or a
   // Outside every directory the gate may write to. Only a file this test made, had the sandbox let it, is removed again.
   const mark = randomUUID(), probe = join(homedir(), `.agent-link-gate-probe-${mark}`);
   t.after(() => { try { if (readFileSync(probe, 'utf8') === mark) rmSync(probe); } catch { /* denied, as it should be */ } });
-  const f = await fixture(t, { worker: `({ fix, fs }) => { fs.appendFileSync('test/a.test.mjs', ${JSON.stringify(`
+  const f = await fixture(t, { worker: `({ fix, fs }) => { fs.writeFileSync('test/new.test.mjs', ${JSON.stringify(`import { test } from 'node:test'; import assert from 'node:assert/strict';
 import fs from 'node:fs'; import net from 'node:net'; import { homedir } from 'node:os';
 test('confined', async () => {
   assert.throws(() => fs.writeFileSync(homedir() + '/${basename(probe)}', '${mark}', { flag: 'wx' }), /EPERM/);
@@ -260,21 +266,25 @@ test('repair: which paths a repair may change, and which tests it lost', () => {
   assert.deepEqual(lost(['a', 'a', 'b'], ['a', 'b', 'c']), ['a']); assert.deepEqual(lost(['a'], ['b', 'a']), []);
 });
 
-test('repair: existing tests may only be added to, except for what they say about the release itself', () => {
-  const gone = (before, after) => takenOut(`diff --git a/test/x b/test/x\n--- a/test/x\n+++ b/test/x\n@@ -1 +1 @@\n${[before].flat().map(l => `-${l}\n`).join('')}${[after].flat().map(l => `+${l}\n`).join('')}`, '0.181.0');
+test('repair: existing test files may only gain rows and releases', () => {
+  const list = l => [l].flat(), changed = (before, after) => testChanges(`diff --git a/test/x b/test/x\n--- a/test/x\n+++ b/test/x\n@@ -1 +1 @@\n${list(before).map(l => `-${l}\n`).join('')}${list(after).map(l => `+${l}\n`).join('')}`, '0.181.0');
   for (const [what, before, after] of [
-    ['a new test', [], "test('new', () => {});"], ['another case', "  ['a', true]];", "  ['a', true], ['b', false]];"],
-    ['the release is now admitted', "['v181', '0.181.0', false]];", "['v181', '0.181.0', true], ['v182', '0.182.0', false]];"],
+    ['another case', "  ['a', true]];", "  ['a', true], ['b', false]];"], ['a row of its own', [], "    ['b', '0.182.0', false],"],
+    ['the release is now admitted', "['v180', '0.180.0', true], ['v181', '0.181.0', false]];", "['v180', '0.180.0', true], ['v181', '0.181.0', true], ['v182', '0.182.0', false]];"],
     ['another release stands for a refused one', 'match(x, /Codex 0\\.181\\.0 is not/)', 'match(x, /Codex 0\\.999\\.0 is not/)'],
-    ['a longer list', '/0\\.178\\.0, 0\\.180\\.0 range/', '/0\\.178\\.0, 0\\.180\\.0, 0\\.181\\.0 range/'], ['a comment', '  // up to 0.180', '  // up to 0.181'],
-  ]) assert.deepEqual(gone(before, after), [], what);
+    ['a longer list', 'match(x, /0\\.178\\.0, 0\\.180\\.0 range/)', 'match(x, /0\\.178\\.0, 0\\.180\\.0, 0\\.181\\.0 range/)'],
+    ['a comment', '  // up to 0.180', '  // up to 0.181'],
+  ]) assert.deepEqual(changed(before, after), [], what);
   for (const [what, before, after] of [
     ['a dropped case', "['a', '0.165.0', false], ['b', '0.166.0', false]", "['b', '0.166.0', false]"], ['another release in its place', "['0.165.0', false]", "['0.182.0', false]"],
     ['another expectation', "['0.165.0', false]", "['0.165.0', true]"], ['a deleted line', 'assert.ok(joined);', []], ['commented out', 'assert.ok(joined);', '// assert.ok(joined);'],
     ['commented out in part', 'await go(); assert.ok(joined);', 'await go(); // assert.ok(joined);'], ['a weaker check', "assert.equal(a, 'x');", 'assert.ok(a);'],
-  ]) assert.deepEqual(gone(before, after), [before], what);
-  // Similar code added elsewhere does not make up for it.
-  assert.deepEqual(takenOut('diff --git a/t b/t\n--- a/t\n+++ b/t\n@@ -3 +2,0 @@\n-assert.ok(joined);\n@@ -9,0 +9 @@\n+assert.ok(joined);\n', '0.181.0'), ['assert.ok(joined);']);
+    ['a shortened loop', 'for (const [a, b] of cases) {', 'for (const [a, b] of cases.slice(1)) {'], ['one case picked', 'for (const c of cases) {', 'for (const c of cases[0]) {'], ['an early return', [], '  return;'],
+    ['a condition', 'assert.ok(joined);', 'if (joined) assert.ok(joined);'], ['a way out', 'assert.ok(joined);', 'assert.ok(joined || true);'], ['a negation', 'assert.ok(joined);', 'assert.ok(!joined);'],
+    ['a looser pattern', 'match(x, /is refused/)', 'match(x, /is refused|/)'], ['a looser pattern of releases', 'match(x, /0\\.180\\.0 range/)', 'match(x, /0\\.180\\.0|0\\.181\\.0 range/)'], ['a new statement', [], 'cases.length = 1;'], ['a wider range', "'0.178.0, 0.180.0'", "'0.178.0–0.180.0, 0.180.0'"],
+  ]) assert.deepEqual(changed(before, after), [...list(before).map(l => `-${l}`), ...list(after).map(l => `+${l}`)], what);
+  // The same code added elsewhere does not make up for it.
+  assert.deepEqual(testChanges('diff --git a/t b/t\n--- a/t\n+++ b/t\n@@ -3 +2,0 @@\n-  [1, 2],\n@@ -9,0 +9 @@\n+  [1, 2],\n', '0.181.0'), ['-  [1, 2],']);
 });
 
 test('deploy: waits for a working Codex session, a refused one too, and gives up without touching dist/', async t => {

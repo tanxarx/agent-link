@@ -40,7 +40,7 @@ export type RepairTools = {
 const MIN = 60_000;
 /** Limits and waits in ms. `appear`: how long a GitHub review may take to start before there is taken to be none.
  * `quiet`: how long to wait for a busy machine. */
-const TIMES = { quiet: 120 * MIN, worker: 45 * MIN, review: 20 * MIN, retry: 10 * MIN, tests: 20 * MIN, appear: 10 * MIN, github: 60 * MIN, idle: 120 * MIN, back: 90_000, poll: 5000 };
+const TIMES = { quiet: 120 * MIN, worker: 45 * MIN, review: 20 * MIN, retry: 10 * MIN, tests: 20 * MIN, appear: 10 * MIN, github: 60 * MIN, idle: 120 * MIN, back: 90_000, shown: 60_000, poll: 5000 };
 
 /** What a repair may change. Not on it: the repair, the watcher and their tests, every script (the live checks are the
  * gate), the manifest, and the project's instructions. */
@@ -98,15 +98,15 @@ const bareEnv = () => Object.fromEntries(['HOME', 'USER', 'LOGNAME', 'PATH', 'TM
 const gateEnv = () => ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('AGENT_LINK_') && !/TOKEN|SECRET|API_KEY|SSH_AUTH_SOCK/.test(k) && k !== 'NODE_TEST_CONTEXT')),
   npm_config_cache: '/private/tmp/agent-link-npm', npm_config_update_notifier: 'false', REPAIR_GATE_SANDBOX: '1' }) as NodeJS.ProcessEnv;
 /** The build and the tests are code the worker wrote. They run without the internet, logins, the live agent-link, Codex,
- * Claude sessions or the owner's tmux, and can write only to the checkout and temporary directories. */
-export function sandboxed(root: string, command: string, args: string[]): [string, string[]] {
+ * Claude sessions or the owner's tmux, and can write only to temporary directories and, if `mayWrite`, the checkout. */
+export function sandboxed(root: string, command: string, args: string[], mayWrite = true): [string, string[]] {
   // This module's own tests run inside the gate too, and a sandbox cannot be nested: the outer one still holds there.
   if (process.env.REPAIR_GATE_SANDBOX) return [command, args];
   const h = homedir(), q = (p: string) => JSON.stringify(p), sub = (...ps: string[]) => ps.map(p => `(subpath ${q(p)})`).join(' ');
   const secret = sub(join(h, '.local/state/agent-link'), join(h, '.ssh'), join(h, '.config/gh'), join(h, '.codex'), join(h, '.claude'), join(h, 'Library/Keychains'));
   const sockets = [join(h, '.local/state/agent-link'), join(h, '.codex'), '/private/tmp/cc-socks', `/private/tmp/cc-socks-${process.getuid!()}`, `/private/tmp/tmux-${process.getuid!()}`];
   const profile = `(version 1)(allow default)
-(deny file-write*)(allow file-write* ${sub(realpathSync(root), '/private/tmp', '/private/var/folders', '/dev')})
+(deny file-write*)(allow file-write* ${sub(...(mayWrite ? [realpathSync(root)] : []), '/private/tmp', '/private/var/folders', '/dev')})
 (deny file-read* file-write* ${secret})
 (deny network-outbound (remote ip))(allow network-outbound (remote ip "localhost:*"))
 (deny network-outbound ${sockets.map(p => `(remote unix-socket (subpath ${q(p)}))`).join(' ')})
@@ -116,7 +116,7 @@ export function sandboxed(root: string, command: string, args: string[]): [strin
   return ['/usr/bin/sandbox-exec', ['-p', profile, command, ...args]];
 }
 type Suite = { problem?: string; names: string[]; pass: number };
-const confined = (at: string, command: string, args: string[], timeout: number, log?: string) => { const [c, a] = sandboxed(at, command, args); return exec(c, a, { cwd: at, env: gateEnv(), timeout, log }); };
+const confined = (at: string, command: string, args: string[], timeout: number, log?: string, mayWrite = true) => { const [c, a] = sandboxed(at, command, args, mayWrite); return exec(c, a, { cwd: at, env: gateEnv(), timeout, log }); };
 /** Builds a checkout, sandboxed; why it failed, if it did. */
 async function built(at: string, runDir: string, tag: string): Promise<string | undefined> {
   const b = await confined(at, 'npm', ['run', 'build'], 5 * MIN, join(runDir, `build-${tag}.log`));
@@ -140,23 +140,35 @@ export function lost(before: string[], after: string[]): string[] {
   const left = new Map<string, number>(); for (const n of after) left.set(n, (left.get(n) ?? 0) + 1);
   return before.filter(n => { const c = left.get(n) ?? 0; left.set(n, c - 1); return c <= 0; });
 }
-/** Existing test code that `diff` (zero context lines) takes away or changes. A case dropped from a table inside one test
- * leaves every test name in place, so a repair may only add to existing tests: within each changed place all the old code
- * must still be there, in order. Only the release being repaired may change, and what is expected of it: it may stand in a
- * test as one that is refused. Comments do not count, as code or as its replacement. */
-export function takenOut(diff: string, version: string): string[] {
-  const tokens = (lines: string[]) => lines.map(l => l.replace(/(^|\s)\/\/.*$/, '').replaceAll('\\.', '.')).join('\n').match(/\d+\.\d+\.(?:\d+|x)|\w+|[^\s\w]/gu) ?? [];
-  const isVersion = (s: string) => /^\d+\.\d+\.\d+$/.test(s), isFlag = (s: string) => s === 'true' || s === 'false';
+/** Changes to existing test files that a repair may not make, given their diff without context lines. A case can be dropped
+ * without any test name going missing: a row removed, `cases.slice(1)`, an early `return`. So nothing is taken out of an
+ * existing file and no code is put in. What may be added is another row or item of a list, and another release in the text
+ * that lists them. The release being repaired may also change its expected result, or give way to another release where it
+ * stood for one that is refused. New tests go in new files. Comments are free. */
+export function testChanges(diff: string, version: string): string[] {
+  const code = (lines: string[]) => lines.map(l => l.replace(/(^|\s)\/\/.*$/, '')).join('\n')
+    .match(/'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|(?<=[(,=:[]\s*)\/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/[a-z]*|[\w$]+|[^\s\w$]/g) ?? [];
+  const isText = (s: string) => s.length > 1 && /^['"/]/.test(s), isVersion = (s: string) => /^\d+\.\d+\.(?:\d+|x)$/.test(s), isFlag = (s: string) => s === 'true' || s === 'false';
+  const words = (s: string) => s.replaceAll('\\.', '.').match(/\d+\.\d+\.(?:\d+|x)|\w+|[^\s\w]/gu) ?? [];
+  /** What was put into `before` to make `after`; undefined if anything of `before` is missing. */
+  const added = (before: string[], after: string[], same: (old: string, now: string, i: number) => boolean) => {
+    const put: string[] = []; let i = 0; for (const now of after) if (i < before.length && same(before[i]!, now, i)) i++; else put.push(now);
+    return i === before.length ? put : undefined;
+  };
+  const sameText = (old: string, now: string) => {
+    const put = added(words(old), words(now), (a, b) => a === b || (a === version && isVersion(b)));
+    return put !== undefined && (!put.length || (put.some(isVersion) && put.every(w => isVersion(w) || w === ',')));
+  };
   const out: string[] = [];
   for (const file of diff.split(/^diff --git /m).slice(1)) for (const hunk of file.split(/^@@ .*$/m).slice(1)) {
-    const lines = hunk.split('\n'), gone = lines.filter(l => l.startsWith('-')).map(l => l.slice(1));
-    const before = tokens(gone), after = tokens(lines.filter(l => l.startsWith('+')).map(l => l.slice(1))); let at = 0;
-    const kept = before.every((old, i) => {
-      const same = old === version ? isVersion : isFlag(old) && before.slice(Math.max(0, i - 3), i).includes(version) ? isFlag : (s: string) => s === old;
-      while (at < after.length && !same(after[at]!)) at++;
-      return at++ < after.length;
-    });
-    if (!kept) out.push(...gone);
+    const lines = hunk.split('\n'), side = (sign: string) => lines.filter(l => l.startsWith(sign)).map(l => l.slice(1));
+    const before = code(side('-')), after = code(side('+'));
+    const about = (i: number) => before.slice(Math.max(0, i - 2), i).some(s => isText(s) && s.slice(1, -1) === version);
+    const put = added(before, after, (old, now, i) => old === now || (isText(old) && isText(now) && old[0] === now[0] && sameText(old, now)) || (isFlag(old) && isFlag(now) && about(i)));
+    const count = (s: string) => put!.filter(p => p === s).length;
+    // An item brings its comma, and a row both its brackets: `cases[0]` is neither.
+    if (!put || (put.length && !(put.includes(',') && count('[') === count(']') && put.every(p => p === ',' || p === '[' || p === ']' || (isText(p) && p[0] !== '/') || isFlag(p) || /^\d+$/.test(p)))))
+      out.push(...lines.filter(l => /^[-+]/.test(l)));
   }
   return out;
 }
@@ -177,9 +189,9 @@ The logs are in .build/repair/evidence/${q.before ? `; the app-server protocol s
 
 Do this:
 1. Find what changed in Codex and what in agent-link depends on it (src/codex.ts, src/codex-compare.ts, src/install.ts). Read docs/codex-watch.md and the newest docs/findings-*-codex-*.md for how earlier releases were handled.
-2. Make agent-link work with ${q.version} while still working with the releases it already admits. Fix the cause. Never weaken, skip, rename or delete a test to get a pass: every test that runs on main must still run under its name. In the existing files under test/ you may only add: a changed line must still contain all of its old code, in order (another case in a table, another release in a list). The one exception is ${q.version} itself, where a test uses it as a release that is refused. This is checked by a program. If a test can only pass by changing it in another way, answer "cannot".
+2. Make agent-link work with ${q.version} while still working with the releases it already admits. Fix the cause. Never weaken, skip, rename or delete a test to get a pass: every test that runs on main must still run under its name. Put new tests, and helpers they need, in new files. In the existing files under test/ change nothing but: another row in a table of literals, another release in a list or a text that lists them, and, for ${q.version} itself, its expected true or false, or another release in its place where it stood for one that is refused. Do not rename a case, add a statement or an import, or touch other code there. A program checks this. If a test can only pass by changing it in another way, answer "cannot".
 3. Add '${q.version}' as an exact entry to BUILTIN_CODEX in src/admitted.ts, with the reason in its comment, and update the tests and docs that list the admitted releases.
-4. Add a test that fails without your fix, and a findings document docs/findings-<date>-codex-<release>.md like the earlier ones. State only what you verified; the live checks run after you.
+4. Add a test that fails without your fix, in a new file, and a findings document docs/findings-<date>-codex-<release>.md like the earlier ones. State only what you verified; the live checks run after you.
 5. Run npm run build and the tests that work in the sandbox (node --test on single files). Tests that need sockets, tmux or ps fail here; the full suite runs after you.
 
 You may only change src/, test/, docs/ and README.md, and not src/codex-repair.ts, src/codex-watch.ts or their tests. The repository is public: write no home-directory paths, user names or session names. Do not commit.
@@ -210,7 +222,7 @@ const REVIEWER = 'chatgpt-codex-connector[bot]';
  * count: anyone can comment on a public pull request. */
 async function githubReview(gh: (args: string[]) => Promise<Ran>, pr: string, commit: string, since: number, seen: Set<string>, t: typeof TIMES): Promise<{ findings?: string; note: string }> {
   const n = /(\d+)$/.exec(pr)![1], started = Date.now(); let running = false;
-  const get = async (path: string): Promise<any[] | undefined> => { const r = await gh(['api', `repos/{owner}/{repo}/${path}?per_page=100`]); try { const list = r.code === 0 ? JSON.parse(r.stdout) : undefined; return Array.isArray(list) ? list : undefined; } catch { return undefined; } };
+  const get = async (path: string): Promise<any[] | undefined> => { const r = await gh(['api', '--paginate', '--slurp', `repos/{owner}/{repo}/${path}?per_page=100`]); try { const pages = r.code === 0 ? JSON.parse(r.stdout) : undefined; return Array.isArray(pages) ? pages.flat() : undefined; } catch { return undefined; } };
   for (;;) {
     const [inline, comments, reviews, reactions] = [await get(`pulls/${n}/comments`), await get(`issues/${n}/comments`), await get(`pulls/${n}/reviews`), await get(`issues/${n}/reactions`)];
     const read = Boolean(inline && comments && reviews && reactions), bot = (c: any) => c.user?.login === REVIEWER;
@@ -324,8 +336,8 @@ export async function repair(q: RepairRequest, tools: RepairTools): Promise<Repa
     const prove = async (tag: string): Promise<string | undefined> => {
       const added = (await git(root, ['diff', base, commit])).split('\n').filter(l => l.startsWith('+')).join('\n') + await git(root, ['log', '--format=%B', `${base}..${commit}`]);
       if (added.includes(homedir()) || /\/Users\/[A-Za-z]/.test(added)) return 'a home-directory path is in the change or its summary; the repository is public';
-      const out = takenOut(await git(root, ['diff', '-U0', '--no-renames', '--text', '--no-ext-diff', '--no-color', base, commit, '--', 'test/']), q.version);
-      if (out.length) return `existing tests may only be added to, but this was removed or changed:\n${out.join('\n')}`;
+      const out = testChanges(await git(root, ['diff', '-U0', '--no-renames', '--diff-filter=a', '--text', '--no-ext-diff', '--no-color', base, commit, '--', 'test/']), q.version);
+      if (out.length) return `existing test files may only gain table rows and releases, but this was changed:\n${out.join('\n')}`;
       await checkout(fresh, commit); gates = [];
       try {
         log(`review of ${commit.slice(0, 7)}`);
@@ -349,10 +361,10 @@ export async function repair(q: RepairRequest, tools: RepairTools): Promise<Repa
         const gone = lost(baseline.names, s.names); if (gone.length) return `tests that run on main no longer run:\n${gone.join('\n')}`;
         gates.push(`build and full test suite: ${s.pass} pass, 0 fail, 0 skipped; every test on main still runs`);
         // The tests were the worker's code and could write to their checkout. What judges the repair next, main's own scripts
-        // among it, comes from another one, which nothing of the worker's has run in or could write to.
+        // among it, comes from another one, which nothing of the worker's could write to.
         await checkout(live, commit); const broken = await built(live, runDir, `${tag}-live`); if (broken) return broken;
         const admits = await confined(live, process.execPath, ['--input-type=module', '-e',
-          `import { codexAdmitted } from ${JSON.stringify(pathToFileURL(join(live, 'dist', 'admitted.js')).href)}; process.exit(codexAdmitted(${JSON.stringify(q.version)}, []) ? 0 : 1)`], MIN);
+          `import { codexAdmitted } from ${JSON.stringify(pathToFileURL(join(live, 'dist', 'admitted.js')).href)}; process.exit(codexAdmitted(${JSON.stringify(q.version)}, []) ? 0 : 1)`], MIN, undefined, false);
         if (admits.code !== 0) return `BUILTIN_CODEX in src/admitted.ts does not admit ${q.version}`;
         if (!await quiet()) return stop('failed', 'the machine stayed too busy to test on');
         log('live checks');
@@ -374,16 +386,23 @@ export async function repair(q: RepairRequest, tools: RepairTools): Promise<Repa
     /** Merges the pull request onto exactly the main it was proven on. `gh pr merge` can pin the branch but not main, which
      * another merge may move at any moment. So the merge commit is made here, with the proven tree, and pushed without
      * force: the server refuses it unless main is still its first parent. GitHub then shows the pull request as merged.
-     * Someone may have closed the pull request or added to it, which is a no: it is looked at right before, and the push
-     * holds only if its branch is still at the proven commit. false: main moved. */
+     * Someone may have closed the pull request or added to it, which is a no. The push holds only if its branch is still at
+     * the proven commit; whether it is open git cannot say, so that is asked right before, and again after: what was closed
+     * in that moment is not deployed. false: main moved. */
     const land = async (): Promise<boolean> => {
-      let now: any; try { now = JSON.parse((await gh(['pr', 'view', pr!, '--json', 'state,headRefOid,baseRefName'])).stdout); } catch { /* unreadable */ }
-      if (now?.state !== 'OPEN' || now.headRefOid !== commit || now.baseRefName !== 'main') stop('failed', `proven, but the pull request is ${!now ? 'unreadable' : now.state !== 'OPEN' ? String(now.state).toLowerCase() : 'no longer what was proven'}`, { pr });
+      const view = async (): Promise<any> => { try { return JSON.parse((await gh(['pr', 'view', pr!, '--json', 'state,headRefOid,baseRefName'])).stdout); } catch { return undefined; } };
       const made = (await git(root, ['commit-tree', `${commit}^{tree}`, '-p', base, '-p', commit, '-m', `Merge pull request #${/(\d+)$/.exec(pr!)![1]} from ${branch}`, '-m', `fix(codex): ${title}`])).trim();
+      const now = await view();
+      if (now?.state !== 'OPEN' || now.headRefOid !== commit || now.baseRefName !== 'main') stop('failed', `proven, but the pull request is ${!now ? 'unreadable' : now.state !== 'OPEN' ? String(now.state).toLowerCase() : 'no longer what was proven'}`, { pr });
       const why = await git(root, ['push', '-q', '--atomic', `--force-with-lease=refs/heads/${branch}:${commit}`, 'origin', `${made}:refs/heads/main`, `${commit}:refs/heads/${branch}`]).then(() => '', e => String(e.message));
       await git(root, ['fetch', '-q', 'origin']);
       // main itself says whether it arrived: a push can succeed and still lose its reply.
-      if (await git(root, ['merge-base', '--is-ancestor', made, 'origin/main']).then(() => true, () => false)) { merged = made; return true; }
+      if (await git(root, ['merge-base', '--is-ancestor', made, 'origin/main']).then(() => true, () => false)) {
+        merged = made; let shown: any; const until = Date.now() + t.shown;
+        do { shown = (await view())?.state; if (shown === 'MERGED') break; await sleep(Math.min(t.poll, 3000)); } while (Date.now() < until);
+        if (shown === 'CLOSED') hold = 'someone closed its pull request while it was being merged; deploy it or revert it on main by hand (WORKFLOW.md, section 6)';
+        return true;
+      }
       if ((await git(root, ['rev-parse', 'origin/main'])).trim() === base) stop('failed', `proven, but the merge was refused: ${why}`, { pr });
       return false;
     };
