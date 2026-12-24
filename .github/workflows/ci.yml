@@ -20,14 +20,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Together these are `npm test`: `spawn` and `spawn-queue` use one pattern and its opposite, and `other` takes every
-        # file that no other part names, so a new test file always runs.
+        # Together these are `npm test`: `other` takes every file that no other part names, so a new test file always runs.
         include:
           - part: spawn
-            tests: --test-skip-pattern=150,000 test/spawn.test.mjs
-          - part: spawn-queue
-            tests: --test-name-pattern=150,000 test/spawn.test.mjs
-            call_timeout_ms: 60000
+            tests: test/spawn.test.mjs
           - part: codex-repair
             tests: test/codex-repair.test.mjs
           - part: other
@@ -42,20 +38,18 @@ jobs:
           cache: npm
       - run: npm ci
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: startsWith(matrix.part, 'spawn')
+        if: matrix.part == 'spawn'
         with:
           path: ~/tmux
           key: tmux-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/tmux.sh') }}
       - name: Build tmux, which spawned workers run in
-        if: startsWith(matrix.part, 'spawn')
+        if: matrix.part == 'spawn'
         timeout-minutes: 11
         run: |
           [ -x "$HOME/tmux/bin/tmux" ] || bash .github/retry.sh 300 bash .github/tmux.sh "$HOME/tmux"
           echo "$HOME/tmux/bin" >> "$GITHUB_PATH"
       - run: npm run build
       - name: Test
-        env:
-          TEST_CALL_TIMEOUT_MS: ${{ matrix.call_timeout_ms }}
         run: |
           shopt -s extglob
           node --test --test-reporter=tap ${{ matrix.tests }}

@@ -1,123 +1,77 @@
-# Brief: Release v0.3.0
-**Build**: b-20261224-release-v0-3-0-6ecd
+# Brief: Light backlog test
+**Build**: b-20261224-light-backlog-test-901c
 **Format**: 1
-**Started**: 2026-12-25 · **Owner's words**: "okay once in main, then ensure readme is updated and also do a github release as well"
-**Intent revision**: 2
+**Started**: 2026-12-25 · **Owner's words**: "if CI fails or some issue comes up, then look on it"
+**Intent revision**: 1
 
 ## Goal
-The README says what agent-link does today, and v0.3.0 is on GitHub with notes on everything since v0.2.0.
+CI no longer fails or takes a quarter of an hour because of one test that stores 150,000 messages, and that test still catches the bug it was written for.
 
 ## Success examples
 <!-- append-only: never edit or delete an example's text. Add new ones at the end with "(added <date>: why)".
      Superseding needs the owner's decision: append "(superseded by #N, <date>: <owner's reason>)" to the
      old one and add #N with "(replaces #M, <date>)". -->
-1. Given the README, when a reader follows its links and looks for the tests, CI, the watcher, the settings and how changes are made, then every link works for someone who only has the repository, and what it says matches the code. Check: `ex1`.
-2. Given a watcher installed without a repair setting, or with an unreadable config, when a release breaks something, then no repair starts and the owner is told; only `"codexRepair": true` starts one. Check: `ex2` (fails before the change).
-3. Given the version, when it is read from the package, the lock file, the MCP server and the Grok client, then it is 0.3.0 everywhere. Check: `ex3`.
-4. Given the change, when the full suite runs locally and on GitHub, then every test passes. Check: `ex4`.
-5. Given `main` is green, when the release is published, then v0.3.0 is the latest release, its tag is that commit of `main`, and its notes name the requirements and known limits. Check: `ex5`.
+1. Given a worker with 2,000 queued messages and a mailbox that reports 150,000 more ids, when it is killed, then the kill succeeds and its report lists every id, in under 30 seconds here. Check: `ex1`.
+2. Given the original bug put back (the ids passed as arguments), when the test runs, then it fails. Check: `ex2`.
+3. Given a daemon that never gives up on a client that stopped reading, when the owner API's slow-client test runs, then it fails within a minute instead of hanging. Check: `ex3`.
+4. Given the pull request, when CI runs, then all jobs pass, together they run what `npm test` runs, and no job's tests take longer than 10 minutes. Check: `ex4`.
 
 ## Constraints
-- No AI attribution; no private paths or session names in the README, the notes or the PR.
-- The owner's setting stays as it is: repairs off.
-- Authorized: push `build/v030` and open its PR (standing rule); create the GitHub release v0.3.0 ("do a github release as well").
+- agent-link itself does not change. What the lighter test no longer covers is said openly.
+- No AI attribution; no private paths or names.
+- Authorized: push `build/ci-light` and open its PR (standing rule).
 
 ## Exclusions
-- Merging the PR and deploying to the owner's machine: the owner's word.
-- Fixing #21 to #27. Choosing a license. Publishing to npm (the package is private).
+- Merging: the owner's word. Making a very large backlog faster to drop: its own issue.
 
 ## Open assumptions
-- Minor version: new features, nothing removed.
+- None.
 
 ## Decisions
 <!-- append-only: one line per change to Goal, Success examples, Constraints or Exclusions:
      "D<n> (<date>, rev <N>): <owner | builder> — <what changed and why>" -->
-- D1 (2026-12-25, rev 2): owner — "Merge and release", "Yes, install it": the PR is merged when CI and the review pass, v0.3.0 is published once `main` is green, and it is then installed on the owner's machine. The owner was told that repairs are now off by default.
+- none
 
 ## Working notes
-- Repairs were on by default, also with a missing or broken config. With seven open issues about them, a public release should not start them by itself.
-- CI on b2fe22d failed in the owner API's slow-client test: it paused for a fixed 0.7 s, and the daemon closes such a client 1 s after giving up on it. With a stall of 0.6 to 0.9 s added, the old test fails 6 of 6 times with GitHub's error, and the corrected one passes 6 of 6. agent-link itself is unchanged.
-
-## Earlier finish: ready with limitations (2026-12-25)
-**Outcome**: ready with limitations
-**Candidate**: 56e3a768a356
-**Intent**: 02a72ebb4232 (revision 2)
-**Run**: `gh release view v0.3.0`
-
-### Examples
-| # | Example (short) | Result | Evidence |
-|---|---|---|---|
-| 1 | README links work and its statements match the code | pass | `ex1` |
-| 2 | A repair starts only when the owner turned it on | pass | `ex2`; its first run showed the old code starting one without a setting |
-| 3 | 0.3.0 everywhere | pass | `ex3` |
-| 4 | The suite passes locally and on GitHub | pass | `ex4`, `tests` (288 = 288) |
-| 5 | v0.3.0 is published from a green `main` | unverified | happens after the merge; the owner authorized it (D1) |
-
-### Checks
-| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
-|---|---|---|---|---|---|---|---|
-| ex3 | pass | 0 | 2026-12-24T20:59:00Z | 1 | 3 | current | `bash .build/t/ex3.sh` |
-| ex1 | pass | 0 | 2026-12-24T20:58:46Z | 1 | 3 | current | `python3 -I .build/t/ex1.py` |
-| ex2 | pass | 0 | 2026-12-24T20:59:07Z | 3 | 4 | current | `bash .build/t/ex2.sh` |
-| tests | pass | 0 | 2026-12-24T20:59:02Z | 287 | 1 | current | `bash -o pipefail -c npm\ run\ build\ \&\&\ node\ --test\ --test-reporter=tap\ test/\*.test.mjs\ \>\ .build/t/npm-test.out\;\ r=\$\?\;\ grep\ -E\ \"\^#\ \(tests\\|pass\\|fail\\|skipped\)\\|\^not\ ok\"\ .build/t/npm-test.out\ \\|\ tail\ -12\;\ exit\ \$r` |
-| ex4 | pass | 0 | 2026-12-24T21:13:40Z | 10 | 1 | current | `python3 -I .build/t/ex4.py run` |
-| ex5 | not run | — | — | — | 0 | — | — |
-
-Source: .build/builds/b-20261224-release-v0-3-0-6ecd/checks.log — 5 check name(s) ran, 1 listed but not run, 0 stale. Current candidate: 56e3a768a356.
-
-### Tests
-- Added one: the watcher program itself starts a repair only for `"codexRepair": true`, not for a missing, `false`, broken, `null` or text setting.
-
-### Intent changes since the brief
-- D1: the owner authorized the merge, the release and the install.
-
-### Limitations
-- Example 5 cannot be checked in the commit that it releases.
-
-### Review
-**Open blockers**: none
-**Non-blocking limitations**: none
-Review: BLOCK, 2 findings (codex, base 2947d78). Verify: PASS (2 of 2 fixed: F1, a config of just `null` no longer stops the watcher from telling the owner; F2, the README and the watcher docs say which release a new one is compared with)
+- On c64b649 the 150,000-message test failed after 21 minutes: the daemon, busy sending notices for all of them, did not answer within 60 s. The run before it hit the job's 25 minutes. Earlier runs took 9 to 13 minutes.
+- The bug it guards (c32aa35): `report.dropped.push(...ids)` overflows the stack at that length. It depends on the length of the list, not on stored messages.
 
 ## Finish
-**Outcome**: incomplete
-**Candidate**: 302b26055eba
-**Intent**: 02a72ebb4232 (revision 2)
-**Run**: `gh release view v0.3.0`
+**Outcome**: ready
+**Candidate**: 987a248a68f0
+**Intent**: f1b0036b85a6 (revision 1)
+**Run**: `gh pr checks 32` (read each job's result; the exit code also accepts a job cancelled for time)
 
 ### Examples
 | # | Example (short) | Result | Evidence |
 |---|---|---|---|
-| 1 | README links work and its statements match the code | pass | `ex1` |
-| 2 | A repair starts only when the owner turned it on | pass | `ex2`; its first run showed the old code starting one without a setting |
-| 3 | 0.3.0 everywhere | pass | `ex3` |
-| 4 | The suite passes locally and on GitHub | unverified | `tests` passes here (288); on GitHub it passed before the last test fix (`ex4`, 6c13f49). CI on this very commit decides, and is a condition of the merge |
-| 5 | v0.3.0 is published from a green `main` | unverified | happens after the merge; the owner authorized it (D1) |
+| 1 | A kill with 2,000 stored messages and 150,000 more ids succeeds and lists them all | pass | `ex1` (2 s on its own) |
+| 2 | The original bug, put back, is caught | pass | `ex2` (`Maximum call stack size exceeded`) |
+| 3 | The slow-client test fails instead of hanging | pass | `ex3` |
+| 4 | CI passes, adds up to `npm test`, no job over 10 minutes | pass | `ex4` (288 = 288; the longest took 4.5 min) |
 
 ### Checks
 | Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
 |---|---|---|---|---|---|---|---|
-| ex3 | pass | 0 | 2026-12-24T21:21:29Z | 0 | 4 | current | `bash .build/t/ex3.sh` |
-| ex1 | pass | 0 | 2026-12-24T21:21:29Z | 0 | 4 | current | `python3 -I .build/t/ex1.py` |
-| ex2 | pass | 0 | 2026-12-24T21:21:29Z | 2 | 5 | current | `bash .build/t/ex2.sh` |
-| tests | pass | 0 | 2026-12-24T21:21:31Z | 289 | 2 | current | `bash -o pipefail -c npm\ run\ build\ \&\&\ node\ --test\ --test-reporter=tap\ test/\*.test.mjs\ \>\ .build/t/npm-test.out\;\ r=\$\?\;\ grep\ -E\ \"\^#\ \(tests\\|pass\\|fail\\|skipped\)\\|\^not\ ok\"\ .build/t/npm-test.out\ \\|\ tail\ -12\;\ exit\ \$r` |
-| ex4 | pass | 0 | 2026-12-24T21:13:40Z | 10 | 1 | STALE 56e3a768a356 | `python3 -I .build/t/ex4.py run` |
-| ex5 | not run | — | — | — | 0 | — | — |
+| ex1 | pass | 0 | 2026-12-24T22:23:07Z | 28 | 2 | current | `bash .build/t/ex1.sh` |
+| ex2 | pass | 0 | 2026-12-24T22:23:07Z | 30 | 2 | current | `bash .build/t/ex2.sh` |
+| ex3 | pass | 0 | 2026-12-24T22:23:07Z | 38 | 2 | current | `bash .build/t/ex3.sh` |
+| tests | pass | 0 | 2026-12-24T22:56:57Z | 185 | 2 | current | `bash -o pipefail -c npm\ run\ build\ \&\&\ node\ --test\ --test-reporter=tap\ test/\*.test.mjs\ \>\ .build/t/npm-test.out\;\ r=\$\?\;\ grep\ -E\ \"\^#\ \(tests\\|pass\\|fail\\|skipped\\|duration\)\\|\^not\ ok\"\ .build/t/npm-test.out\ \\|\ tail\ -12\;\ exit\ \$r` |
+| ex4 | pass | 0 | 2026-12-24T23:00:02Z | 8 | 1 | current | `python3 -I .build/t/ex4.py` |
 
-Source: .build/builds/b-20261224-release-v0-3-0-6ecd/checks.log — 5 check name(s) ran, 1 listed but not run, 1 stale. Current candidate: 302b26055eba.
+Source: .build/builds/b-20261224-light-backlog-test-901c/checks.log — 5 check name(s) ran, 0 listed but not run, 0 stale. Current candidate: 987a248a68f0.
 
 ### Tests
-- Added one: the watcher program itself starts a repair only for `"codexRepair": true`, not for a missing, `false`, broken, `null` or text setting.
-- Corrected one: the owner API's slow client reads again when the daemon gives up on it, not after a fixed 0.7 s.
+- One test made light (`test/spawn.test.mjs`), one given a time limit (`test/owner-api.test.mjs`).
 
 ### Intent changes since the brief
-- D1: the owner authorized the merge, the release and the install.
+none
 
 ### Limitations
-- Examples 4 and 5 can only be completed by this commit's own CI run and by the release: see the pull request's checks and the release page.
-- The corrected slow-client test has no time limit of its own: if the daemon stopped giving up on such clients, it would hang instead of failing.
+- No test takes 150,000 stored messages through the daemon any more. That it is slow with so many is issue #31.
+- A first local run failed 2 of 288 tests, timeouts in unchanged tests, while other work loaded the machine to about 700. On the quiet machine all pass.
 
 ### Review
 **Open blockers**: none
-**Non-blocking limitations**: 1 (the missing time limit above)
-Review: PASS (codex, base 2947d78, on c4c3980). An earlier review of this build found 2 blocking points, both fixed and verified.
+**Non-blocking limitations**: 1 (the 150,000 reported ids are counted, not compared one by one)
+Review: PASS (codex, base aa21fc1)
