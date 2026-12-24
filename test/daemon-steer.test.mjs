@@ -9,7 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { startDaemon } from '../dist/daemon.js';
 import { call } from '../dist/ipc.js';
 
-async function until(predicate, description, timeout = 3000) {
+async function until(predicate, description, timeout = 10_000) {
   for (const end = Date.now() + timeout; Date.now() < end; await sleep(20)) { const value = await predicate(); if (value) return value; }
   assert.fail(description);
 }

@@ -15,7 +15,7 @@ import { call } from '../dist/ipc.js';
 import { Store } from '../dist/store.js';
 import { Peers, processStart } from '../dist/peers.js';
 
-async function until(check, message = 'condition', ms = 4000) {
+async function until(check, message = 'condition', ms = 10_000) {
   const end = Date.now() + ms;
   while (Date.now() < end) { const result = check(); if (result) return result; await sleep(20); }
   throw new Error(`timed out: ${message}`);

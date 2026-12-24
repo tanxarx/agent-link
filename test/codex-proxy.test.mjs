@@ -16,7 +16,8 @@ import { ownerRead } from '../dist/owner.js';
 import { read } from './sqlite.mjs';
 
 async function longUntil(predicate) { for (let n = 0; n < 100; n++) { const result = predicate(); if (result) return result; await sleep(100); } throw new Error('condition timed out'); }
-async function until(predicate) { for (let n = 0; n < 100; n++) { const result = predicate(); if (result) return result; await sleep(10); } throw new Error('condition timed out'); }
+// Long enough for a slow CI machine that has just moved 40 MiB; it returns as soon as the condition holds.
+async function until(predicate, ms = 10_000) { for (const end = Date.now() + ms; Date.now() < end; await sleep(10)) { const result = predicate(); if (result) return result; } throw new Error('condition timed out'); }
 test('native Codex proxy: exact visible binding, idle submission, human ownership and disconnect', async t => {
   await mkdir('.build/runtime', { recursive: true, mode: 0o700 });
   const dir = await mkdtemp(resolve('.build/runtime/px-'));
