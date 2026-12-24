@@ -1,31 +1,36 @@
 # agent-link
 
+[![CI](https://github.com/tanxarx/agent-link/actions/workflows/ci.yml/badge.svg)](https://github.com/tanxarx/agent-link/actions/workflows/ci.yml)
+
 Local messaging between **visible Claude Code, Pi, Codex and Grok TUIs**. A Node/TypeScript daemon
 owns a durable SQLite mailbox and translates native peer, Codex app-server and Grok ACP protocols.
 It does **not** wrap the TUIs or inject keystrokes. Sessions keep their own approval/trust UI.
 
-**Status: local MVP implemented; the real 12-route four-harness matrix and all six acceptance examples pass.**
+What it does:
 
-See [acceptance evidence and limits](docs/findings-2026-10-15-acceptance.md). This is a single-user
-local bridge, not a sandbox or a secure boundary between agents.
-The completed matrix is separate from the local protocol/recovery tests and earlier live slices.
-The [archived messaging brief](.build/briefs/2026-10-15-four-harness-messaging.md) records that
-build's checks/review; see [Validation](#validation). The current [`BRIEF.md`](BRIEF.md) covers
-the versioned [owner socket API](docs/owner-api.md): capabilities, retained endpoints/native
-activity, discovery diagnostics, mailbox cursors, bounded subscriptions and audited resolution.
-Owner composition (`owner.send`) is deferred pending its frame-policy decision.
+- **Messages** between visible sessions, as requests with a matched answer or as notifications, kept in a durable mailbox
+  ([delivery meaning](#mcp-tools-identity-and-delivery-meaning)). Claude and Pi reach each other directly, without it.
+- **[Spawned Codex workers](#spawned-codex-workers)**: a session opens visible Codex TUIs, directs them and stops them.
+- **[Codex updates](docs/codex-watch.md)**: an optional watcher checks each new Codex release and admits it when nothing
+  agent-link relies on has changed.
+- **An [owner socket API](docs/owner-api.md)** for apps: endpoints and their activity, messages, events, and settling
+  uncertain deliveries.
+
+This is a single-user local bridge, not a sandbox or a secure boundary between agents. All twelve routes between the four
+harnesses passed a live run in October 2026 ([evidence and limits](docs/findings-2026-10-15-acceptance.md)); see
+[Validation](#validation) for what is tested now. What changed: [releases](https://github.com/tanxarx/agent-link/releases).
 
 ## Prerequisites
 
 - Node **>=22.13** and npm. Node 22 may print an experimental SQLite warning.
 - The native discovery used here was observed on macOS (`ps`, `lsof`, Unix sockets); the optional
   persistent service template is macOS launchd-specific.
-- Codex **0.162.x**, **0.163.x**, **0.164.x**, **0.173.x**, **0.178.0** or **0.180.0**, plus any release the optional Codex watcher admitted on the same
-  evidence (`<state>/codex-admitted.json`; [`docs/codex-watch.md`](docs/codex-watch.md)) (live evidence: **0.162.1**, **0.163.0**, **0.164.0**; **0.173.0** by same live behavior as the admitted 0.167.2, [`docs/findings-2026-12-03-codex-0169-0173.md`](docs/findings-2026-12-03-codex-0169-0173.md); **0.178.0** by hand, [`docs/findings-2026-12-16-codex-0178.md`](docs/findings-2026-12-16-codex-0178.md); **0.180.0** by hand, [`docs/findings-2026-12-24-codex-0180.md`](docs/findings-2026-12-24-codex-0180.md)) and Grok
-  **1.0.52**. Native joining is version-gated on the app-server's version (`thread.cliVersion`); do not assume newer
-  releases work without validation. 0.163.0 was admitted after `node scripts/compare-codex.mjs 0.162.1 0.163.0`
-  found the relied-upon app-server protocol and launcher subcommands unchanged (only additive read-state methods)
-  and both live Codex scripts passed on it; 0.164.0 the same way (`docs/findings-2026-10-24-codex-0164.md`).
+- Codex **0.162.x–0.164.x**, **0.173.x**, **0.178.0** or **0.180.0**, or a release that the optional
+  [Codex watcher](docs/codex-watch.md) admitted on your machine (`<state>/codex-admitted.json`). Any other release is
+  refused, by the app-server's version (`thread.cliVersion`): its sessions work as usual but do not join. The
+  evidence for the built-in releases is in [`docs/`](docs/) (`findings-*`).
+- Grok **1.0.52**; other releases are refused in the same way.
+- For spawned workers: `tmux`.
 - Claude Code with its native cross-session messaging enabled and accepting inbound messages;
   Pi with **[pi-claude-link](https://github.com/alonw0/pi-claude-link) already installed/enabled**.
   Their native messaging tools/extension, registry entries and inbox sockets must work first.
@@ -68,7 +73,7 @@ before installing; merge existing TOML sections rather than duplicating them.
 | `agent-link-codex.zsh` | Source the reviewed file in an interactive zsh; optionally add its absolute `source` path to your own `~/.zshrc`. It defines `agent_link_codex`, `codex` and [`agent_link_codex_restart`](docs/launcher.md#restart-the-shared-codex-daemon). |
 | `superset-preset.json` | Optionally create a Superset split-pane script running `agent_link_codex`, as described in `docs/launcher.md`. The shell must source the launcher first. |
 | `local.agent-link.daemon.plist` | Optionally install/load the service yourself, instead of running the foreground daemon. Create the chosen state directory with mode 0700 **before** loading: launchd opens its logs first. |
-| `local.agent-link.codex-watch.plist` | Optionally install/load the Codex watcher ([`docs/codex-watch.md`](docs/codex-watch.md)): it qualifies and admits new Codex releases when Codex updates and every 3 hours, running live checks in Superset. |
+| `local.agent-link.codex-watch.plist` | Optionally install/load the Codex watcher ([`docs/codex-watch.md`](docs/codex-watch.md)): when Codex updates, and every 3 hours, it compares the new release with the last admitted one and runs live checks in Superset. It admits the release if both pass, and notifies you otherwise. |
 
 For example, after review, the optional launchd installation is an owner-run operation:
 
@@ -292,6 +297,8 @@ Supported optional fields (omit a block for defaults; set it to `false` to disab
 | `codex` | `backend`: `~/.codex/app-server-control/app-server-control.sock`; `steer`: `false` (owner opt-in: deliver into a busy thread's running turn with `turn/steer`; a thread attached mid-turn is steerable from its next turn) |
 | `peers` | `registry`: `~/.claude/sessions`; `socketDir`: private owned native socket directory (auto-selects from the platform temp `cc-socks`, `/tmp/cc-socks`, `/tmp/cc-socks-<uid>` candidates) |
 | `grok` | `binary`: `grok`; `leaderSockets`: array, default `["~/.grok/leader.sock"]`; `registry`: `~/.grok/active_sessions.json`; `node`: running Node binary; `stallMs`: 300000, `submitMs`: 15000, `interactionMs`: 10000 |
+| `scopes` | A folder path, not a block: the owner's scope files for spawned workers; default `~/.config/agent-link/scopes` |
+| `codexRepair` | `true` lets the Codex watcher repair, merge and deploy agent-link by itself when a Codex release breaks it; default off. Experimental: read [Repair](docs/codex-watch.md#repair) first. The watcher reads it, not the daemon |
 
 The `~` paths above describe defaults, **not JSON tilde expansion**; use absolute paths in your
 configuration. Grok's MCP script/socket are supplied by the daemon, not configurable fields.
@@ -303,33 +310,35 @@ custom socket override. `AGENT_LINK_GROK_TOKEN` is adapter-managed, not an owner
 
 ## Validation
 
-Evidence already recorded by the build (not a claim that these checks ran during this README edit):
+`npm test` runs the whole suite offline (about five minutes): mailbox and router, the Codex proxy, stubs, launcher, spawned
+workers in a real tmux, the watcher and its repair, crash recovery. [CI](.github/workflows/ci.yml) runs the same on every pull
+request and every push to `main`, on GitHub's Intel Macs. Neither uses a real Codex, Claude, Pi or Grok: the live scripts do,
+on the owner's machine ([what runs where](WORKFLOW.md)).
+
+Live evidence recorded by earlier builds (not a claim that these checks ran for the current version):
 
 | Evidence | Scope / limitation |
 |---|---|
-| **18 original local tests**, plus owner-API tests (`tests`, `npm test`) | Mailbox/router, protocol fixtures, native proxy/stubs, launcher, official-SDK identity refusal, real SIGKILL recovery and stale-socket restart. Not a live harness matrix. |
 | [`live-codex`](docs/findings-2026-10-15-build-codex.md) | Two real visible same-folder Codex TUIs: production MCP request, exact receiver turn/correlated answer, membership removal on close. |
 | `node scripts/tui-steady.mjs` (`--plugin-list`) | A real Codex TUI through an isolated, freshly built proxy in front of the running app-server stays on one tunnel for 12 s with no reconnect screens; `--plugin-list` compares the >16 MiB `plugin/list` reply direct vs proxied. Read-only; leaves the launchd daemon alone. |
-| `live-peers` (recorded in the archived messaging brief) | Real Claude, Pi and Codex TUIs, six directed routes and correlated replies; earlier failed runs and parser repair are recorded, not hidden. This is a **three-harness** check. |
+| `live-peers` (October 2026) | Real Claude, Pi and Codex TUIs, six directed routes and correlated replies; earlier failed runs and parser repair are recorded, not hidden. This is a **three-harness** check. |
 | [`grok-live`](docs/findings-2026-10-15-grok.md) | Real Grok TUIs/leader and adapter, visible delivery, busy queue, ambiguity/close behavior and token identity via a **fixture MCP server**, not the production MCP. See ex1/ex5 below for final production MCP and native lifecycle coverage. |
 
-`npm run check:ex1` through `npm run check:ex6` implement the **archived messaging brief's**
-acceptance commands and have historical recorded passes. They are not this API build's local
-`ex1`–`ex5` checks, and the live matrix was not rerun for the API extension. `ex1` launches the real four-harness matrix, including **production Grok MCP**;
+`npm run check:ex1` through `npm run check:ex6` are the acceptance commands of the first messaging build, with
+recorded passes from then. `ex1` launches the real four-harness matrix, including **production Grok MCP**;
 `ex5` adds real Codex human-approval wait/queue/close and Grok busy/switch/close checks. `ex6` combines
-CLI/launcher/config tests with real native Codex resume/fork/cwd checks. The actual CLI also generated
-`.build/install/validated` and refused a second invocation without overwriting it.
+CLI/launcher/config tests with real native Codex resume/fork/cwd checks.
 
 The [acceptance findings](docs/findings-2026-10-15-acceptance.md) distinguish real TUI proof, native
 protocol fixtures, offline tests and earlier failures. No persistent launchd installation or Grok
 ask-first result is claimed. Unix socket paths must remain short, particularly on macOS.
 
-For local development, record checks through the build lane:
+For local development:
 
 ```sh
-~/.claude/build-lane/bin/build-check build -- npm run build
-~/.claude/build-lane/bin/build-check test -- npm test
-~/.claude/build-lane/bin/build-check demo -- npm run demo
+npm run build
+npm test          # needs macOS and tmux
+npm run demo
 ```
 
 The demo is **offline**, with a demonstration adapter. It is not live integration evidence. Live
@@ -338,9 +347,11 @@ do not run them as an ordinary unit-test step.
 
 ## Further reading
 
+- [`WORKFLOW.md`](WORKFLOW.md): how a change gets from a goal to the running daemon, and what CI covers.
+- [`docs/spawn.md`](docs/spawn.md): spawned Codex workers, their states, events and limits.
 - [`docs/owner-api.md`](docs/owner-api.md): versioned app socket contract, cursors/events, explicit owner resolution and audit.
 - [`docs/launcher.md`](docs/launcher.md): generated artifacts, exact argv rules and local test limits.
-- [`docs/codex-watch.md`](docs/codex-watch.md): automatic qualification and admission of new Codex releases.
+- [`docs/codex-watch.md`](docs/codex-watch.md): how new Codex releases are checked and admitted, and the optional repair.
 - [`docs/findings-2026-10-15-remote.md`](docs/findings-2026-10-15-remote.md): Codex top-level identity metadata, remote cwd and folder trust.
 - [`docs/findings-2026-10-15-lifecycle.md`](docs/findings-2026-10-15-lifecycle.md): why saved threads/MCP process lifetime alone cannot prove a visible TUI.
 - [`docs/design-overview.md`](docs/design-overview.md), [`docs/diagrams/`](docs/diagrams/): revision-4 design background; dated proposal text is not current validation status.
