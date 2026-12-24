@@ -27,17 +27,22 @@ Reduce time to the last green job, cold and warm. Measure the entire run and the
 - A local row-by-row comparison caught a difference in fixture event numbers. Insert attempts after live messages to retain the original ordering. The first fixture now matches all 50,011 messages, 50,001 attempts and 100,012 events.
 - Run 51689252654 passed 289 tests in 85.81 seconds warm. The last job finished 11.66 seconds behind the next. Overlap the two socket suites with the repair tests and build the cold tmux dependency with concurrent downloads and lighter compiler options.
 
+- Run 51689702397 took 158 seconds. Cold tmux preparation fell from 105 to 83 seconds. Move proxy tests back to avoid competing with repair and keep the idle owner API check parallel. All jobs succeeded, but one hosted log ended before the TAP totals. Validate the totals inside the job and remove duplicate log lines.
+
 ## Finish
-**Candidate**: 9aaa9817adeb
+**Candidate**: 026a2297d3dd
 **Run**: Check every job on the PR head. The PR description records the final warm timings.
 
 ### Evidence
-- `ex1`: All 288 original names including repeats, plus one CI test, in each of the first four hosted runs. No skips, cancellations or todos.
+- `ex1`: All 288 original names including repeats, plus one CI test, in each of the first five hosted runs. No skips, cancellations or todos.
 - `ex2`: Compare an ordinary 119-case run to the five routed jobs. Inject one failing test on each side of both large suites and check that each job fails.
 - `ex3`: Wall time spans the first to the last runner log including inter-job waits. Runner time sums job durations. Initial queueing before a runner writes its first line is excluded.
 - `artifact`: A local archive round-trip preserved tracked files, executable fixtures, npm links and emitted JavaScript. 101 tests passed from the extracted tree with build dependencies removed.
 - `fixture`: Compared messages, attempts and events row by row with the first original large store.
 - `lint`: actionlint, ShellCheck for the tmux build, and git whitespace checks.
+- `sources`: Both invalid source downloads were rejected before extraction.
+- `tap`: A real failure, a skip, a todo, missing counts, empty input and a nonzero subprocess exit all fail the reporting pipeline.
+- `node-step`: Check a valid cached Node and fallback for missing, incomplete, ambiguous or broken installations.
 
 ### Limitations
 Runner speed and availability vary. No test result is cached. Timeouts and traffic to GitHub services still affect wall time. No releases, live agents or running daemons were changed.

@@ -104,7 +104,23 @@ jobs:
             tar -xzf "$RUNNER_TEMP/tmux.tar.gz" -C "$RUNNER_TEMP"
             echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           fi
+      - name: Use the runner's Node 22 when unambiguous
+        id: node
+        run: |
+          # setup-node normally selects this same tool-cache entry. Fall back on a miss or multiple versions.
+          candidates=("$RUNNER_TOOL_CACHE"/node/22.*/x64)
+          dir=${candidates[0]}
+          if [[ ${#candidates[@]} == 1 && -f "$dir.complete" && -x "$dir/bin/node" && -x "$dir/bin/npm" ]] &&
+             "$dir/bin/node" -e '
+               console.log(process.version);
+               const [major, minor] = process.versions.node.split(".").map(Number);
+               process.exitCode = major === 22 && minor >= 13 ? 0 : 1
+             '; then
+            echo "$dir/bin" >> "$GITHUB_PATH"
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outputs.ready != 'true'
         with:
           node-version: 22
           package-manager-cache: false
@@ -115,7 +131,22 @@ jobs:
             npm run build
           fi
       - name: Test
-        run: node .github/test.mjs "${{ matrix.part }}"
+        shell: bash
+        run: |
+          # Keep names, timings and diagnostics. Large bursts of redundant TAP lines have been
+          # truncated in hosted logs. Check completeness here before the log leaves the runner.
+          # Explicit bash also sets pipefail, so a failing test process still fails the job.
+          node .github/test.mjs "${{ matrix.part }}" | awk '
+            /^# tests / { total = $3 }
+            /^# pass / { passed = $3 }
+            /^# Subtest: / || /^  (---|\.\.\.|type: )/ { next }
+            { print }
+            END {
+              if (total < 1 || passed != total) {
+                print "Expected every registered test to pass, got " (passed + 0) " of " (total + 0)
+                exit 1
+              }
+            }'
 
   spawn:
     needs: [build, tmux]
