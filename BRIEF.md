@@ -39,4 +39,5 @@ Every pull request and every push to `main` builds agent-link and runs its whole
 ## Working notes
 - Split (local seconds): spawn 345, codex-repair 117, all other files 33. `other` takes every file the others do not name.
 - First run (four jobs on macos-26): 286 of 287 tests passed; the fourth job got no machine, twice, after 15 minutes each ("not acquired"). No outage on GitHub's status page.
-- Trial on a throwaway branch (deleted): macos-26-intel started in 7 s to 5 min; macos-latest took 11 min; macos-15 and macos-15-intel got none in 15 to 20 min. On Intel `other` and `codex-repair` pass in 178 s and 260 s, but Homebrew builds tmux from source there (over 25 min). So spawn asks for the one Apple silicon machine, the rest runs on Intel.
+- Trial on a throwaway branch (deleted): macos-26-intel started in 7 s to 5 min; macos-latest took 11 min; macos-15 and macos-15-intel got none in 15 to 20 min. On Intel `other` and `codex-repair` pass in 178 s and 260 s, but Homebrew builds tmux from source there (over 25 min).
+- With only spawn on Apple silicon, the run on 102bed1 passed (287 tests), and on e640f3c that job again got no machine. So all jobs run on Intel, and `.github/tmux.sh` builds tmux from the official releases (30 s here).
