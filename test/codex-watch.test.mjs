@@ -388,8 +388,8 @@ test('watcher repair: the program starts one only when the owner turned repairs 
     await new Promise(r => child.on('close', r)); const s = readStatus(state)['0.165.0'];
     return [s.state, s.repairs ?? 0, existsSync(notes) && /needs your review/.test(readFileSync(notes, 'utf8'))];
   };
-  const [none, no, broken, text, yes] = await Promise.all([run('none'), run('no', '{"codexRepair":false}'), run('broken', '{'), run('text', '{"codexRepair":"true"}'), run('yes', '{"codexRepair":true}')]);
-  for (const r of [none, no, broken, text]) assert.deepEqual(r, ['needs-owner', 0, true]);
+  const [none, no, broken, nothing, text, yes] = await Promise.all([run('none'), run('no', '{"codexRepair":false}'), run('broken', '{'), run('null', 'null'), run('text', '{"codexRepair":"true"}'), run('yes', '{"codexRepair":true}')]);
+  for (const r of [none, no, broken, nothing, text]) assert.deepEqual(r, ['needs-owner', 0, true]);
   assert.deepEqual(yes, ['retrying', 1, false], 'started, and stopped at once: the scratch folder is no git checkout');
 });
 
