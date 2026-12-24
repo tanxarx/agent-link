@@ -73,7 +73,7 @@ before installing; merge existing TOML sections rather than duplicating them.
 | `agent-link-codex.zsh` | Source the reviewed file in an interactive zsh; optionally add its absolute `source` path to your own `~/.zshrc`. It defines `agent_link_codex`, `codex` and [`agent_link_codex_restart`](docs/launcher.md#restart-the-shared-codex-daemon). |
 | `superset-preset.json` | Optionally create a Superset split-pane script running `agent_link_codex`, as described in `docs/launcher.md`. The shell must source the launcher first. |
 | `local.agent-link.daemon.plist` | Optionally install/load the service yourself, instead of running the foreground daemon. Create the chosen state directory with mode 0700 **before** loading: launchd opens its logs first. |
-| `local.agent-link.codex-watch.plist` | Optionally install/load the Codex watcher ([`docs/codex-watch.md`](docs/codex-watch.md)): when Codex updates, and every 3 hours, it compares the new release with the newest admitted one below it and runs live checks in Superset. It admits the release if both pass, and notifies you otherwise. |
+| `local.agent-link.codex-watch.plist` | Optionally install/load the Codex watcher ([`docs/codex-watch.md`](docs/codex-watch.md)): when Codex updates, and every 3 hours, it compares the new release with an admitted one and runs live checks in Superset. It admits the release if both pass, and notifies you otherwise. |
 
 For example, after review, the optional launchd installation is an owner-run operation:
 

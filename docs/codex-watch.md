@@ -14,7 +14,7 @@ change in agent-link waits for the owner, or, if the owner turned repairs on, is
    two minutes old, so the updater can finish.
 2. For each candidate, stops at the first failing step:
    - `compare`: `scripts/compare-codex.mjs <baseline> <candidate>`. The baseline is the newest admitted release
-     below the candidate, from disk or from the snapshot saved when it was admitted (`<state>/codex-surface/`).
+     below the candidate, or without one the newest admitted release, from disk or from the snapshot saved when it was admitted (`<state>/codex-surface/`).
      A subcommand the candidate removed fails the comparison unless agent-link's launcher only passes it through
      and the candidate's binary refuses it as an unrecognized subcommand (Codex 0.175.0 removed `apply` and
      `cloud`); such a word can never reach a TUI that agent-link did not join.
