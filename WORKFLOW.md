@@ -78,7 +78,8 @@ gate as shipped. These local results go into the PR as evidence, because CI cann
 
 **CI** ([`ci.yml`](.github/workflows/ci.yml)) builds every pull request and every push to `main` and runs the whole test
 suite on GitHub's Intel Macs in five independent jobs. `other` audits dependencies, runs the full TypeScript build
-and picks up every test file except the two large suites. Each large suite runs on two machines, four isolated
+and picks up all test files without an explicit assignment in [the plan](.github/plan.mjs).
+The spawn machines also run store reads and the Codex comparator, one file apiece. Each large suite runs on two machines, four isolated
 Node processes apiece. Each case goes to one process by registration order, including new table rows and
 duplicate names. Each machine emits JavaScript locally. Only `other` needs to check the types. A cold tmux
 build overlaps installation and compilation on the spawn machines. CI has no secrets, and its logs are public. It does not

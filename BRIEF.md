@@ -19,3 +19,5 @@ Reduce time to the last green job, cold and warm. Measure the entire run and the
 ## Working notes
 - Run 51683600666 took 332 seconds from the first runner log to the last. Repair, spawn and other tests took 296, 239 and 101 seconds. All 288 passed.
 - The build host cannot bind Unix sockets or nest macOS sandboxes. Hosted CI is the full integration check.
+
+- Run 51686964588 passed all 288 original test names and the new partition check in 149 seconds, including two tmux cache misses. The slowest repair job took 101 seconds. The remaining job took 130 seconds, including 45 seconds each of store reads and the comparator. Move these independent files onto the spawn machines.
