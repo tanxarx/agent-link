@@ -78,3 +78,46 @@ Source: .build/builds/b-20261224-release-v0-3-0-6ecd/checks.log — 5 check name
 **Open blockers**: none
 **Non-blocking limitations**: none
 Review: BLOCK, 2 findings (codex, base 2947d78). Verify: PASS (2 of 2 fixed: F1, a config of just `null` no longer stops the watcher from telling the owner; F2, the README and the watcher docs say which release a new one is compared with)
+
+## Finish
+**Outcome**: incomplete
+**Candidate**: 302b26055eba
+**Intent**: 02a72ebb4232 (revision 2)
+**Run**: `gh release view v0.3.0`
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | README links work and its statements match the code | pass | `ex1` |
+| 2 | A repair starts only when the owner turned it on | pass | `ex2`; its first run showed the old code starting one without a setting |
+| 3 | 0.3.0 everywhere | pass | `ex3` |
+| 4 | The suite passes locally and on GitHub | unverified | `tests` passes here (288); on GitHub it passed before the last test fix (`ex4`, 6c13f49). CI on this very commit decides, and is a condition of the merge |
+| 5 | v0.3.0 is published from a green `main` | unverified | happens after the merge; the owner authorized it (D1) |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| ex3 | pass | 0 | 2026-12-24T21:21:29Z | 0 | 4 | current | `bash .build/t/ex3.sh` |
+| ex1 | pass | 0 | 2026-12-24T21:21:29Z | 0 | 4 | current | `python3 -I .build/t/ex1.py` |
+| ex2 | pass | 0 | 2026-12-24T21:21:29Z | 2 | 5 | current | `bash .build/t/ex2.sh` |
+| tests | pass | 0 | 2026-12-24T21:21:31Z | 289 | 2 | current | `bash -o pipefail -c npm\ run\ build\ \&\&\ node\ --test\ --test-reporter=tap\ test/\*.test.mjs\ \>\ .build/t/npm-test.out\;\ r=\$\?\;\ grep\ -E\ \"\^#\ \(tests\\|pass\\|fail\\|skipped\)\\|\^not\ ok\"\ .build/t/npm-test.out\ \\|\ tail\ -12\;\ exit\ \$r` |
+| ex4 | pass | 0 | 2026-12-24T21:13:40Z | 10 | 1 | STALE 56e3a768a356 | `python3 -I .build/t/ex4.py run` |
+| ex5 | not run | — | — | — | 0 | — | — |
+
+Source: .build/builds/b-20261224-release-v0-3-0-6ecd/checks.log — 5 check name(s) ran, 1 listed but not run, 1 stale. Current candidate: 302b26055eba.
+
+### Tests
+- Added one: the watcher program itself starts a repair only for `"codexRepair": true`, not for a missing, `false`, broken, `null` or text setting.
+- Corrected one: the owner API's slow client reads again when the daemon gives up on it, not after a fixed 0.7 s.
+
+### Intent changes since the brief
+- D1: the owner authorized the merge, the release and the install.
+
+### Limitations
+- Examples 4 and 5 can only be completed by this commit's own CI run and by the release: see the pull request's checks and the release page.
+- The corrected slow-client test has no time limit of its own: if the daemon stopped giving up on such clients, it would hang instead of failing.
+
+### Review
+**Open blockers**: none
+**Non-blocking limitations**: 1 (the missing time limit above)
+Review: PASS (codex, base 2947d78, on c4c3980). An earlier review of this build found 2 blocking points, both fixed and verified.
