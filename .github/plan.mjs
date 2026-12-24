@@ -1,7 +1,11 @@
 // One owner for every test file. The two big files use eight processes each, four per machine.
-// Use the spare slot on each spawn machine for a long, independent file, so the rest finish sooner.
+// Fill the fifth slot on each machine with an independent file. The socket tests spend much
+// of their time waiting for real deadlines and can overlap the Git and npm subprocesses.
 const split = ['spawn', 'codex-repair'];
-const owners = new Map([['store-reads.test.mjs', 'spawn'], ['compare-codex.test.mjs', 'spawn-2']]);
+const owners = new Map([
+  ['store-reads.test.mjs', 'spawn'], ['compare-codex.test.mjs', 'spawn-2'],
+  ['codex-proxy.test.mjs', 'codex-repair'], ['owner-api.test.mjs', 'codex-repair-2'],
+]);
 export const jobs = [...split.flatMap(suite => [suite, suite + '-2']), 'other'];
 
 export function plan(part, files) {

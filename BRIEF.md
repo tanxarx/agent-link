@@ -25,6 +25,7 @@ Reduce time to the last green job, cold and warm. Measure the entire run and the
 - Run 51688097915 shared a single clean build. All 289 passed in 104 seconds, using 320 runner-seconds. Next, remove build tools from the archive, parallelize the launcher tests and prepare tmux once alongside the JavaScript build.
 - Run 51688605740 passed 289 tests with a cold tmux cache and warm npm cache in 167 seconds. The once-per-run tmux job took 105 seconds. The two spawn jobs took 47 seconds each. The original main baseline had a warm tmux cache.
 - A local row-by-row comparison caught a difference in fixture event numbers. Insert attempts after live messages to retain the original ordering. The first fixture now matches all 50,011 messages, 50,001 attempts and 100,012 events.
+- Run 51689252654 passed 289 tests in 85.81 seconds warm. The last job finished 11.66 seconds behind the next. Overlap the two socket suites with the repair tests and build the cold tmux dependency with concurrent downloads and lighter compiler options.
 
 ## Finish
 **Candidate**: 9aaa9817adeb
