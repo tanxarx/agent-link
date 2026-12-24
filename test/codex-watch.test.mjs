@@ -441,6 +441,15 @@ test('watcher repair: a deployed repair is recorded as admitted only with its su
   assert.equal(g.deploys.length, 0); assert.deepEqual(g.notes, []);
 });
 
+test('watcher repair: a release that is deployed but not recorded does not hold up the retries of another one', async t => {
+  const f = await fixture(t, { daemon: '0.166.0', standalone: '0.165.0' }), o = withRepairs(f, { result: 'deployed', detail: 'ok', commit: 'abc' }, { result: 'failed', detail: 'no fix' });
+  await mkdir(f.state, { recursive: true }); await writeFile(join(f.state, 'codex-surface'), 'in the way'); const surface = join(f.dir, 'surface'), ran = [];
+  const steps = [{ name: 'lifecycle', run: async c => { ran.push(c.version); return c.version === '0.165.0' ? { ok: false, differs: true, detail: 'differs', surface } : { ok: false, detail: 'down', surface }; } }];
+  await watch({ state: f.state, packages: f.packages, root: process.cwd(), settleMs: 0, notify: title => { f.notes.push(title); }, steps, ...o }, 5);
+  assert.deepEqual(f.repairs.map(r => r.version).sort(), ['0.165.0', '0.166.0']); assert.equal(ran.filter(v => v === '0.166.0').length, NOTIFY_AFTER); assert.equal(ran.filter(v => v === '0.165.0').length, 1);
+  assert.equal(readStatus(f.state)['0.165.0'].state, 'merged');
+});
+
 test('watcher repair: neither a failed notification nor an interrupted run starts the same repair again', async t => {
   for (const kind of ['differs', 'failing']) for (const broken of ['notify', 'crash']) {
     const f = await fixture(t); if (kind === 'differs') f.compare = 'differs'; const o = withRepairs(f, { result: 'failed', detail: 'no fix' }); const real = o.repairer.repair;

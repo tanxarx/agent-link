@@ -67,13 +67,14 @@ Codex-release repairs that pass every gate without asking (2026-12-24); it does 
    that nothing of the repair's could write to: `BUILTIN_CODEX` admits the release; every live check, with
    `main`'s own scripts and real Codex sessions. Build and suite run in a macOS sandbox: no internet, no logins, not the live agent-link,
    Codex, Claude sessions or tmux, no writes outside the checkout and temporary directories. The live checks need all of
-   that, so there the reviewed code runs as the owner, as it would once deployed. A rejected attempt is redone with the
+   that, so there the reviewed code runs as the owner, as it would once deployed (accepted by the owner, 2026-12-24). A rejected attempt is redone with the
    reason and never reaches GitHub.
 3. **Merge.** A PR, then the GitHub review by Codex: its findings, or the owner's comments, start another round. A review
    that has started (summary comment, 👀, review record) is waited for; if none starts within 10 minutes it goes on.
    The watcher makes the merge commit itself, with exactly the tree the gates saw, and pushes it without force: GitHub
    refuses it if `main` moved even at that moment (`gh pr merge` cannot pin `main`), and otherwise shows the PR as merged.
-   A PR that someone closed, or whose branch is no longer at the proven commit, is not merged; one closed in the very moment of the merge is not deployed.
+   A PR that someone closed, or whose branch is no longer at the proven commit, is not merged; one closed in the very moment
+   of the push still lands on `main` (git cannot ask GitHub whether a PR is open), but is not deployed.
    If `main` moved, it is taken in and every gate runs again.
 4. **Deploy.** Exactly the merge commit, never what `main` became since, as in `WORKFLOW.md` section 6. The primary checkout
    must be on `main` without changes. The build goes beside `dist/`; it waits up to two hours until no Codex session is

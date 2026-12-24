@@ -150,24 +150,35 @@ export function testChanges(diff: string, version: string): string[] {
     .match(/'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|(?<=[(,=:[]\s*)\/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/[a-z]*|[\w$]+|[^\s\w$]/g) ?? [];
   const isText = (s: string) => s.length > 1 && /^['"/]/.test(s), isVersion = (s: string) => /^\d+\.\d+\.(?:\d+|x)$/.test(s), isFlag = (s: string) => s === 'true' || s === 'false';
   const words = (s: string) => s.replaceAll('\\.', '.').match(/\d+\.\d+\.(?:\d+|x)|\w+|[^\s\w]/gu) ?? [];
-  /** What was put into `before` to make `after`; undefined if anything of `before` is missing. */
-  const added = (before: string[], after: string[], same: (old: string, now: string, i: number) => boolean) => {
-    const put: string[] = []; let i = 0; for (const now of after) if (i < before.length && same(before[i]!, now, i)) i++; else put.push(now);
+  /** What was put into `before` to make `after`; undefined if anything of `before` is missing. `at`: where each part of it went. */
+  const added = (before: string[], after: string[], same: (old: string, now: string, i: number) => boolean, at: number[] = []) => {
+    const put: string[] = []; let i = 0; after.forEach((now, n) => { if (i < before.length && same(before[i]!, now, i)) { i++; at.push(n); } else put.push(now); });
     return i === before.length ? put : undefined;
   };
   const sameText = (old: string, now: string) => {
     const put = added(words(old), words(now), (a, b) => a === b || (a === version && isVersion(b)));
     return put !== undefined && (!put.length || (put.some(isVersion) && put.every(w => isVersion(w) || w === ',')));
   };
+  /** For everything but brackets and commas: its depth in brackets and its number in the innermost one. */
+  const places = (parts: string[]) => {
+    const items = [0]; let depth = 0;
+    return parts.map(s => {
+      if (s === '[') { depth++; items.push(0); } else if (s === ']') { depth--; items.pop(); if (!items.length) items.push(0); } else if (s === ',') items[items.length - 1]!++; else return `${depth}:${items.at(-1)}`;
+      return '';
+    });
+  };
   const out: string[] = [];
   for (const file of diff.split(/^diff --git /m).slice(1)) for (const hunk of file.split(/^@@ .*$/m).slice(1)) {
     const lines = hunk.split('\n'), side = (sign: string) => lines.filter(l => l.startsWith(sign)).map(l => l.slice(1));
     const before = code(side('-')), after = code(side('+'));
-    const about = (i: number) => before.slice(Math.max(0, i - 2), i).some(s => isText(s) && s.slice(1, -1) === version);
-    const put = added(before, after, (old, now, i) => old === now || (isText(old) && isText(now) && old[0] === now[0] && sameText(old, now)) || (isFlag(old) && isFlag(now) && about(i)));
+    const at: number[] = [], about = (i: number) => before.slice(Math.max(0, i - 2), i).some(s => isText(s) && s.slice(1, -1) === version);
+    const put = added(before, after, (old, now, i) => old === now || (isText(old) && isText(now) && old[0] === now[0] && sameText(old, now)) || (isFlag(old) && isFlag(now) && about(i)), at);
     const count = (s: string) => put!.filter(p => p === s).length;
-    // An item brings its comma, and a row both its brackets: `cases[0]` is neither.
-    if (!put || (put.length && !(put.includes(',') && count('[') === count(']') && put.every(p => p === ',' || p === '[' || p === ']' || (isText(p) && p[0] !== '/') || isFlag(p) || /^\d+$/.test(p)))))
+    // What was there keeps its place: how deep it is in brackets, and which item it is there. So a row may come anywhere in
+    // a table, but not around another one, and a value only at the end of its list. A bracket after a name would pick items.
+    const moved = places(before).some((p, i, all) => p && p !== places(after)[at[i]!]) || after.some((s, i) => s === '[' && !at.includes(i) && i > 0 && !['[', ',', '('].includes(after[i - 1]!));
+    // An item brings its comma, and a row both its brackets.
+    if (!put || moved || (!before.length && put.length && put.at(-1) !== ',') || (put.length && !(put.includes(',') && count('[') === count(']') && put.every(p => p === ',' || p === '[' || p === ']' || (isText(p) && p[0] !== '/') || isFlag(p) || /^\d+$/.test(p)))))
       out.push(...lines.filter(l => /^[-+]/.test(l)));
   }
   return out;
@@ -388,7 +399,7 @@ export async function repair(q: RepairRequest, tools: RepairTools): Promise<Repa
      * force: the server refuses it unless main is still its first parent. GitHub then shows the pull request as merged.
      * Someone may have closed the pull request or added to it, which is a no. The push holds only if its branch is still at
      * the proven commit; whether it is open git cannot say, so that is asked right before, and again after: what was closed
-     * in that moment is not deployed. false: main moved. */
+     * in the moment of the push still lands on main, but is not deployed. false: main moved. */
     const land = async (): Promise<boolean> => {
       const view = async (): Promise<any> => { try { return JSON.parse((await gh(['pr', 'view', pr!, '--json', 'state,headRefOid,baseRefName'])).stdout); } catch { return undefined; } };
       const made = (await git(root, ['commit-tree', `${commit}^{tree}`, '-p', base, '-p', commit, '-m', `Merge pull request #${/(\d+)$/.exec(pr!)![1]} from ${branch}`, '-m', `fix(codex): ${title}`])).trim();

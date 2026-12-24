@@ -269,7 +269,7 @@ test('repair: which paths a repair may change, and which tests it lost', () => {
 test('repair: existing test files may only gain rows and releases', () => {
   const list = l => [l].flat(), changed = (before, after) => testChanges(`diff --git a/test/x b/test/x\n--- a/test/x\n+++ b/test/x\n@@ -1 +1 @@\n${list(before).map(l => `-${l}\n`).join('')}${list(after).map(l => `+${l}\n`).join('')}`, '0.181.0');
   for (const [what, before, after] of [
-    ['another case', "  ['a', true]];", "  ['a', true], ['b', false]];"], ['a row of its own', [], "    ['b', '0.182.0', false],"],
+    ['another case', "  ['a', true]];", "  ['a', true], ['b', false]];"], ['a row of its own', [], "    ['b', '0.182.0', false],"], ['a row in front', "const cases = [['a', true]];", "const cases = [['b', false], ['a', true]];"], ['another item', "for (const v of ['a', 'b']) go(v, 1);", "for (const v of ['a', 'b', 'c']) go(v, 1);"],
     ['the release is now admitted', "['v180', '0.180.0', true], ['v181', '0.181.0', false]];", "['v180', '0.180.0', true], ['v181', '0.181.0', true], ['v182', '0.182.0', false]];"],
     ['another release stands for a refused one', 'match(x, /Codex 0\\.181\\.0 is not/)', 'match(x, /Codex 0\\.999\\.0 is not/)'],
     ['a longer list', 'match(x, /0\\.178\\.0, 0\\.180\\.0 range/)', 'match(x, /0\\.178\\.0, 0\\.180\\.0, 0\\.181\\.0 range/)'],
@@ -281,7 +281,9 @@ test('repair: existing test files may only gain rows and releases', () => {
     ['commented out in part', 'await go(); assert.ok(joined);', 'await go(); // assert.ok(joined);'], ['a weaker check', "assert.equal(a, 'x');", 'assert.ok(a);'],
     ['a shortened loop', 'for (const [a, b] of cases) {', 'for (const [a, b] of cases.slice(1)) {'], ['one case picked', 'for (const c of cases) {', 'for (const c of cases[0]) {'], ['an early return', [], '  return;'],
     ['a condition', 'assert.ok(joined);', 'if (joined) assert.ok(joined);'], ['a way out', 'assert.ok(joined);', 'assert.ok(joined || true);'], ['a negation', 'assert.ok(joined);', 'assert.ok(!joined);'],
-    ['a looser pattern', 'match(x, /is refused/)', 'match(x, /is refused|/)'], ['a looser pattern of releases', 'match(x, /0\\.180\\.0 range/)', 'match(x, /0\\.180\\.0|0\\.181\\.0 range/)'], ['a new statement', [], 'cases.length = 1;'], ['a wider range', "'0.178.0, 0.180.0'", "'0.178.0–0.180.0, 0.180.0'"],
+    ['a looser pattern', 'match(x, /is refused/)', 'match(x, /is refused|/)'], ['a looser pattern of releases', 'match(x, /0\\.180\\.0 range/)', 'match(x, /0\\.180\\.0|0\\.181\\.0 range/)'], ['a new statement', [], 'cases.length = 1;'],
+    ['a case inside a new row', "[['a', '0.165.0', false], ['b', '0.166.0', false]]", "[['c', '0.182.0', false, ['a', '0.165.0', false]], ['b', '0.166.0', false]]"], ['values that shift the old ones', "['a', '0.165.0', false]", "['c', 'a', '0.165.0', false]"],
+    ['two cases joined', "['a', '0.165.0'], ['b', '0.166.0']", "['a', '0.165.0', ['b', '0.166.0'], 1]"], ['one case picked by a list', 'for (const c of cases) {', 'for (const c of cases[0, 1]) {'], ['a loose list', [], '  [0, 1]'], ['a wider range', "'0.178.0, 0.180.0'", "'0.178.0–0.180.0, 0.180.0'"],
   ]) assert.deepEqual(changed(before, after), [...list(before).map(l => `-${l}`), ...list(after).map(l => `+${l}`)], what);
   // The same code added elsewhere does not make up for it.
   assert.deepEqual(testChanges('diff --git a/t b/t\n--- a/t\n+++ b/t\n@@ -3 +2,0 @@\n-  [1, 2],\n@@ -9,0 +9 @@\n+  [1, 2],\n', '0.181.0'), ['-  [1, 2],']);

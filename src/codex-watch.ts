@@ -31,7 +31,9 @@ export type Entry = { state: 'admitted' | 'needs-owner' | 'retrying' | 'merged';
   live?: number };
 export type Repairer = { repair: (q: Omit<RepairRequest, 'root'>) => Promise<RepairOutcome>; deploy: (runDir: string, pin: Pin) => Promise<RepairOutcome> };
 export type Options = { state: string; packages: string; root: string; steps?: Step[]; force?: string; baseline?: string;
-  notify?: (title: string, body: string) => void | Promise<void>; settleMs?: number; log?: (line: string) => void; timeouts?: Timeouts; repairer?: Repairer };
+  notify?: (title: string, body: string) => void | Promise<void>; settleMs?: number; log?: (line: string) => void; timeouts?: Timeouts; repairer?: Repairer;
+  /** Releases whose repair this process deployed: it still runs the build from before, so the next one judges what is live. */
+  deployed?: Set<string> };
 
 /** Consecutive transient failures before the owner hears about them; retries continue after that. */
 export const NOTIFY_AFTER = 3;
@@ -187,7 +189,7 @@ export async function watchOnce(o: Options): Promise<void> {
     }
     if (!candidates.length) { log(`nothing to qualify (running: ${all.map(c => c.version).join(', ') || 'none'})`); return; }
     for (const c of candidates) {
-      if (settled.has(c.version)) continue;
+      if (settled.has(c.version) || o.deployed?.has(c.version)) continue;
       const entry = status[c.version];
       if (entry?.state === 'needs-owner') { log(`${c.version}: waiting for the owner (${entry.reason.split('\n')[0]}); --reset ${c.version} to retry`); continue; }
       if (entry?.state === 'merged' && live(entry)) {
@@ -270,6 +272,7 @@ async function concluded(o: Options, status: Record<string, Entry>, version: str
   let note: [string, string] | undefined;
   const first = r.detail.split('\n')[0]!, where = pr ? ` ${pr}` : '';
   if (r.result === 'deployed') {
+    o.deployed?.add(version);
     // The build that was deployed admits the release by itself; the file also makes it the next release's baseline, so it
     // is recorded only with its surface. Until that is saved the release stays `merged`, and every run tries again.
     const kept = surface && completeSurface(surface) ? saveSurface(o.state, version, surface) : 'no complete surface was kept';
@@ -298,12 +301,11 @@ async function concluded(o: Options, status: Record<string, Entry>, version: str
 /** Runs until nothing is worth retrying soon: a failed live check is tried again after `retryMs`, not at the next
  * scheduled run hours later, until it passes or has failed often enough to be repaired. */
 export async function watch(o: Options, retryMs = 10 * 60_000): Promise<void> {
+  o = { ...o, deployed: new Set() };
   for (let n = 1; ; n++) {
     await watchOnce(o);
     const status = readStatus(o.state), running = installed(o.packages).map(c => c.version);
-    if (n >= NOTIFY_AFTER || !running.some(v => status[v]?.state === 'retrying' && status[v]!.failures < NOTIFY_AFTER && !status[v]!.repairs)
-      // This process still runs the build from before that deploy: what is live now is for the next run to judge.
-      || running.some(v => status[v]?.state === 'merged' && live(status[v]!))) return;
+    if (n >= NOTIFY_AFTER || !running.some(v => status[v]?.state === 'retrying' && status[v]!.failures < NOTIFY_AFTER && !status[v]!.repairs)) return;
     await sleep(retryMs);
   }
 }
