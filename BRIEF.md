@@ -35,3 +35,42 @@ CI goes red for a wrong result, not because GitHub's machine was slow or one set
 
 ## Working notes
 - First run on `main` (3eace8b): `other` failed, codex-proxy's `until` gave up after about 1 s; `spawn-queue` hung in the tmux step until the job's 25 min were over. The same code passed twice on the pull request.
+
+## Finish
+**Outcome**: ready
+**Candidate**: 44ed26635ac3
+**Intent**: 08e6612553ac (revision 1)
+**Run**: `gh pr checks 29`
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | A session that joins 3 s late no longer fails the proxy test | pass | `ex1` (the old wait fails, the new one passes) |
+| 2 | A condition that never holds still fails, within 15 s | pass | `ex2` (all five helpers, 10 s) |
+| 3 | A hanging tmux build is stopped and retried; later runs use the cache | pass | `ex3`; the second run on f55c2d1 took tmux from the cache in under a second |
+| 4 | CI passes and adds up to `npm test` | pass | `ex4` (287 = 287, two runs on f55c2d1) |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| ex1 | pass | 0 | 2026-12-24T17:00:45Z | 6 | 3 | current | `bash .build/t/ex1.sh` |
+| ex3 | pass | 0 | 2026-12-24T17:00:40Z | 5 | 3 | current | `bash .build/t/ex3.sh` |
+| ex2 | pass | 0 | 2026-12-24T17:00:45Z | 10 | 3 | current | `node .build/t/ex2.mjs` |
+| tests | pass | 0 | 2026-12-24T17:00:59Z | 283 | 1 | current | `bash -o pipefail -c npm\ run\ build\ \&\&\ node\ --test\ --test-reporter=tap\ test/\*.test.mjs\ \>\ .build/t/npm-test.out\;\ r=\$\?\;\ grep\ -E\ \"\^#\ \(tests\\|pass\\|fail\\|skipped\)\\|\^not\ ok\"\ .build/t/npm-test.out\ \\|\ tail\ -12\;\ exit\ \$r` |
+| ex4 | pass | 0 | 2026-12-24T17:26:08Z | 10 | 2 | current | `python3 -I .build/t/ex4.py run` |
+
+Source: .build/builds/b-20261224-steady-ci-on-slow-machin-8fae/checks.log — 5 check name(s) ran, 0 listed but not run, 0 stale. Current candidate: 44ed26635ac3.
+
+### Tests
+- No test added; five wait helpers wait longer. No assertion changed.
+
+### Intent changes since the brief
+none
+
+### Limitations
+- What hung in the tmux step on `main` is unknown; that job left no log. Rerun with the same code, both failed jobs passed.
+
+### Review
+**Open blockers**: none
+**Non-blocking limitations**: none open; the cache restore the review had not seen has been observed since
+Review: PASS (codex, base 85fa18c)
