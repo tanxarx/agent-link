@@ -10,8 +10,8 @@ goal → worktree from origin/main → /build → PR → merge on GitHub
 ```
 
 The owner decides when to merge and when to deploy. A merged PR changes source; a deploy changes what
-the daemon, the watcher and every Codex pane run. You can stop after either. The one exception: the watcher merges and
-deploys its own Codex-release repairs when they pass every gate ([Repair](docs/codex-watch.md#repair)).
+the daemon, the watcher and every Codex pane run. You can stop after either. The one exception, off
+unless the owner turns it on: the watcher merges and deploys its own Codex-release repairs ([Repair](docs/codex-watch.md#repair)).
 
 ## 1. Know the checkouts
 
@@ -47,7 +47,7 @@ it to its own branch if it has to move.
 | If you are changing… | Start here |
 | --- | --- |
 | Which Codex releases may join | [`src/admitted.ts`](src/admitted.ts), [watcher](docs/codex-watch.md), the latest `docs/findings-*-codex-*.md` |
-| What a new Codex release may change | [`src/codex-compare.ts`](src/codex-compare.ts) (the comparison rules stay strict; a release that differs is [repaired](docs/codex-watch.md#repair), or a person admits it) |
+| What a new Codex release may change | [`src/codex-compare.ts`](src/codex-compare.ts) (the comparison rules stay strict; a person admits a release that differs, or a [repair](docs/codex-watch.md#repair) does if the owner turned them on) |
 | The Codex proxy, joining, delivery, activity | [`src/codex.ts`](src/codex.ts) |
 | Mailbox, routing, MCP tools, owner API | [`src/store.ts`](src/store.ts), [`src/router.ts`](src/router.ts), [`src/mcp.ts`](src/mcp.ts), [owner API](docs/owner-api.md) |
 | The Codex launcher and install templates | [`src/install.ts`](src/install.ts), [launcher](docs/launcher.md) |
@@ -150,9 +150,9 @@ test ! -e "$failed" && mv dist "$failed" && mv "$prev" dist &&
 ## 7. When a new Codex release is refused
 
 The watcher qualifies each new release on its own and admits it into `codex-admitted.json`; the running
-daemon re-reads that file within about 2 s. A release that differs, or keeps failing the live checks, is repaired, merged
-and deployed unattended ([Repair](docs/codex-watch.md#repair)). When that cannot be proven it stops at `needs-owner`, and
-a person decides, starting from the kept worktree and the evidence directory named in `<state>/codex-watch.json`:
+daemon re-reads that file within about 2 s. A release with a difference agent-link may notice
+stops at `needs-owner`, and a person decides, starting from the evidence directory named in `<state>/codex-watch.json`. (With
+repairs on, it stops there only when the [repair](docs/codex-watch.md#repair) cannot be proven, and keeps its worktree.)
 
 1. Run `node scripts/compare-codex.mjs <baseline> <candidate>` and confirm agent-link does not use what
    changed (precedents: [0.173](docs/findings-2026-12-03-codex-0169-0173.md),

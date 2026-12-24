@@ -3,9 +3,9 @@
 Codex updates itself (the managed app-server daemon under `~/.codex/packages/app-server-daemon/`, and the
 standalone CLI under `~/.codex/packages/standalone/`). agent-link only joins sessions whose app-server
 version it has validated, so every update used to leave Codex sessions in Not Joined until someone
-approved the release by hand. `dist/codex-watch.js` does that approval on the same evidence, and has a release that
-needs a change in agent-link repaired, merged and deployed (see [Repair](#repair)). The owner is needed only when that
-cannot be proven.
+approved the release by hand. `dist/codex-watch.js` does that approval on the same evidence. A release that needs a
+change in agent-link waits for the owner, or, if the owner turned repairs on, is repaired, merged and deployed (see
+[Repair](#repair)).
 
 ## What one run does
 
@@ -41,16 +41,20 @@ cannot be proven.
 | Outcome | What happens |
 |---|---|
 | all steps pass, with a complete surface | The surface snapshot is saved to `<state>/codex-surface/<version>/` and the release is added to `<state>/codex-admitted.json`; without a complete surface it can save, nothing is admitted (`retrying`). The running daemon re-reads the file within about 2 s: new sessions join, and open sessions refused for that version join without reconnecting (activity shows "unknown" until Codex's next status event). `hello.tested.codex` reports the newest admitted release. Notification: "Codex X admitted". |
-| `compare` finds a difference | Nothing is admitted and no live check runs. The repair starts at once. With repairs off: status `needs-owner`, notification "Codex X needs your review", once; a person decides and then runs `node dist/codex-watch.js --reset X`. |
-| anything else fails (Superset closed, flake, timeout, missing binary) | Status `retrying`; tried again after 10 minutes. The 3rd consecutive failure of the live checks starts the repair; three of any other kind (nothing a worker could fix), or repairs being off, give a notification. Later scheduled runs keep trying. |
+| `compare` finds a difference | Nothing is admitted and no live check runs. With repairs on, the repair starts at once. Otherwise: status `needs-owner`, notification "Codex X needs your review", once; a person decides and then runs `node dist/codex-watch.js --reset X`. |
+| anything else fails (Superset closed, flake, timeout, missing binary) | Status `retrying`; tried again after 10 minutes. The 3rd failure in a row gives a notification; with repairs on, a 3rd one of the live checks starts the repair instead. Later scheduled runs keep trying. |
 
 Admission is per exact release (0.165.0 does not admit 0.165.1; that release is qualified on its own).
 Runs never overlap (claims in `<state>/codex-watch.claims/`; a run that sees another live run exits). The run log is `<state>/codex-watch.log`.
 
 ## Repair
 
-`src/codex-repair.ts`, only in the scheduled run of the primary checkout. The owner has authorized it to merge and deploy
-Codex-release repairs that pass every gate without asking (2026-12-24); it does nothing else unattended.
+**Off unless the owner turns it on** with `"codexRepair": true` in `<state>/config.json`: a repair is merged and deployed
+with nobody reading it. It is experimental, with known gaps
+([open issues](https://github.com/tanxarx/agent-link/issues?q=is%3Aissue+is%3Aopen+%22Codex+repair%22)).
+
+`src/codex-repair.ts`, only in the scheduled run of the primary checkout. It merges and deploys Codex-release repairs that
+pass every gate; it does nothing else unattended.
 
 0. **Baseline.** `main` is built and its whole suite run. If that fails, nothing starts. Here and before every later suite or
    live check it waits, up to two hours, while the machine is busy (load above 1.5 per core): time limits would fail.
@@ -92,7 +96,7 @@ Codex-release repairs that pass every gate without asking (2026-12-24); it does 
 | rolled back | The merge stays on `main`, the previous build runs, status `needs-owner`, notification. The same when someone puts an older build back by hand before the release was recorded. |
 
 Until a release is admitted its sessions only show in Not Joined; nothing else stops working. Everything a repair did is
-in the run's evidence directory. To turn repairs off, set `"codexRepair": false` in `<state>/config.json`.
+in the run's evidence directory.
 
 ## Install (owner action)
 

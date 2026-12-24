@@ -380,8 +380,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const status = readStatus(state); delete status[reset]; writeAtomic(statusFile(state), { versions: status }); log(`${reset}: status cleared`);
   } else {
     const root = dirname(dirname(fileURLToPath(import.meta.url))), packages = process.env.CODEX_PACKAGES ?? join(homedir(), '.codex', 'packages');
-    // Only the live install repairs and deploys itself, and only its scheduled run: not a worktree, not a manual --force.
-    const enabled = !flag('--force') && readJSON<any>(join(state, 'config.json'), {}).codexRepair !== false && existsSync(join(root, '.git')) && lstatSync(join(root, '.git')).isDirectory();
+    // Repairs merge and deploy with nobody reading them, so the owner has to turn them on. Only the live install does them, and
+    // only its scheduled run: not a worktree, not a manual --force.
+    const enabled = !flag('--force') && readJSON<any>(join(state, 'config.json'), {}).codexRepair === true && existsSync(join(root, '.git')) && lstatSync(join(root, '.git')).isDirectory();
     await watch({ state, packages, root, repairer: enabled ? repairer({ state, packages, root, log }) : undefined, force: flag('--force'), baseline: flag('--baseline'), notify: notifier(), log,
       settleMs: process.env.AGENT_LINK_SETTLE_MS !== undefined ? Number(process.env.AGENT_LINK_SETTLE_MS) : undefined })
       .catch(e => { log(`watcher error: ${e?.stack ?? e}`); process.exitCode = 1; });
