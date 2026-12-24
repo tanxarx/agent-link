@@ -2,7 +2,7 @@
 **Build**: b-20261224-release-v0-3-0-6ecd
 **Format**: 1
 **Started**: 2026-12-25 · **Owner's words**: "okay once in main, then ensure readme is updated and also do a github release as well"
-**Intent revision**: 1
+**Intent revision**: 2
 
 ## Goal
 The README says what agent-link does today, and v0.3.0 is on GitHub with notes on everything since v0.2.0.
@@ -32,7 +32,48 @@ The README says what agent-link does today, and v0.3.0 is on GitHub with notes o
 ## Decisions
 <!-- append-only: one line per change to Goal, Success examples, Constraints or Exclusions:
      "D<n> (<date>, rev <N>): <owner | builder> — <what changed and why>" -->
-- none
+- D1 (2026-12-25, rev 2): owner — "Merge and release", "Yes, install it": the PR is merged when CI and the review pass, v0.3.0 is published once `main` is green, and it is then installed on the owner's machine. The owner was told that repairs are now off by default.
 
 ## Working notes
 - Repairs were on by default, also with a missing or broken config. With seven open issues about them, a public release should not start them by itself.
+
+## Finish
+**Outcome**: ready with limitations
+**Candidate**: 56e3a768a356
+**Intent**: 02a72ebb4232 (revision 2)
+**Run**: `gh release view v0.3.0`
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | README links work and its statements match the code | pass | `ex1` |
+| 2 | A repair starts only when the owner turned it on | pass | `ex2`; its first run showed the old code starting one without a setting |
+| 3 | 0.3.0 everywhere | pass | `ex3` |
+| 4 | The suite passes locally and on GitHub | pass | `ex4`, `tests` (288 = 288) |
+| 5 | v0.3.0 is published from a green `main` | unverified | happens after the merge; the owner authorized it (D1) |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| ex3 | pass | 0 | 2026-12-24T20:59:00Z | 1 | 3 | current | `bash .build/t/ex3.sh` |
+| ex1 | pass | 0 | 2026-12-24T20:58:46Z | 1 | 3 | current | `python3 -I .build/t/ex1.py` |
+| ex2 | pass | 0 | 2026-12-24T20:59:07Z | 3 | 4 | current | `bash .build/t/ex2.sh` |
+| tests | pass | 0 | 2026-12-24T20:59:02Z | 287 | 1 | current | `bash -o pipefail -c npm\ run\ build\ \&\&\ node\ --test\ --test-reporter=tap\ test/\*.test.mjs\ \>\ .build/t/npm-test.out\;\ r=\$\?\;\ grep\ -E\ \"\^#\ \(tests\\|pass\\|fail\\|skipped\)\\|\^not\ ok\"\ .build/t/npm-test.out\ \\|\ tail\ -12\;\ exit\ \$r` |
+| ex4 | pass | 0 | 2026-12-24T21:13:40Z | 10 | 1 | current | `python3 -I .build/t/ex4.py run` |
+| ex5 | not run | — | — | — | 0 | — | — |
+
+Source: .build/builds/b-20261224-release-v0-3-0-6ecd/checks.log — 5 check name(s) ran, 1 listed but not run, 0 stale. Current candidate: 56e3a768a356.
+
+### Tests
+- Added one: the watcher program itself starts a repair only for `"codexRepair": true`, not for a missing, `false`, broken, `null` or text setting.
+
+### Intent changes since the brief
+- D1: the owner authorized the merge, the release and the install.
+
+### Limitations
+- Example 5 cannot be checked in the commit that it releases.
+
+### Review
+**Open blockers**: none
+**Non-blocking limitations**: none
+Review: BLOCK, 2 findings (codex, base 2947d78). Verify: PASS (2 of 2 fixed: F1, a config of just `null` no longer stops the watcher from telling the owner; F2, the README and the watcher docs say which release a new one is compared with)
