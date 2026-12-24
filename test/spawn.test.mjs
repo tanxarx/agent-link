@@ -120,9 +120,7 @@ async function harness(t, { config = {}, scopes = {}, managed = false } = {}) {
   const cli = (args, extra = {}) => new Promise(done => execFile(process.execPath, ['dist/cli.js', ...args], { env: { ...env, ...extra }, timeout: 60_000 },
     (error, stdout, stderr) => done({ code: error ? error.code ?? 1 : 0, stdout, stderr, json: (() => { try { return JSON.parse(stdout); } catch { return undefined; } })() })));
   const tmux = (...args) => { try { return execFileSync('tmux', ['-S', tmuxSocket, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return null; } };
-  // CI raises the usual 5 s for the 150,000-message test: on its slower machines the daemon is busy for longer at a stretch.
-  const patience = Number(process.env.TEST_CALL_TIMEOUT_MS) || 5000;
-  const owner = (method, args = {}) => call(join(dir, 'tools.sock'), { ...args, method }, patience);
+  const owner = (method, args = {}) => call(join(dir, 'tools.sock'), { ...args, method });
   const launched = async () => Promise.all((await readdir(log)).map(async f => JSON.parse(await readFile(join(log, f), 'utf8'))));
   t.after(async () => {
     tmux('kill-server');
@@ -974,21 +972,25 @@ test('daemon step: expire, drain, deliver without a second expiry, drain what de
   assert.match(steps, /^(expire drainNotices tick\(expire:false\) drainNotices ?)+$/, steps);
 });
 
-// Review F4: a large first-pass backlog does not abort the kill.
-test('kill: a worker with 150,000 queued messages is killed, and the report lists them all', async t => {
+// Review F4: a large first-pass backlog does not abort the kill. What broke it was the length of the list of ids, so the real
+// backlog is small and the mailbox reports 150,000 more. Storing that many takes over 20 minutes on a slow CI machine.
+test('kill: a worker with a very large backlog is killed, and the report lists it all', async t => {
   const h = await harness(t);
   const sender = h.daemon.store.join({ native: 'sender', harness: 'claude', name: 'sender', cwd: h.work, binding: 'b', seen: Date.now() });
   const w = (await h.cli(['spawn', 'codex', '--name', 'many', '--cwd', h.work, '--json'])).json;
   h.daemon.router.fence(w.endpoint_id); // nothing is delivered while the backlog is built
-  const target = h.daemon.store.endpoint(w.endpoint_id), now = Date.now();
-  h.daemon.store.transaction(() => {
-    for (let i = 0; i < 150_000; i++) h.daemon.store.insert({ id: `msg_bulk_${i}`, conversation_id: 'conv_bulk', in_reply_to: null, kind: 'notification',
+  const store = h.daemon.store, target = store.endpoint(w.endpoint_id), now = Date.now(), queued = Array.from({ length: 2000 }, (_, i) => `msg_bulk_${i}`);
+  store.transaction(() => {
+    for (const id of queued) store.insert({ id, conversation_id: 'conv_bulk', in_reply_to: null, kind: 'notification',
       from_id: sender.id, from_gen: sender.generation, to_id: target.id, to_gen: target.generation, body: 'x', hop: 0, created: now, expires_at: now + 600_000,
       state: 'queued', reason: null, turn_id: null, request_state: null });
   });
+  const more = Array.from({ length: 150_000 }, (_, i) => `msg_more_${i}`), real = store.closeMailbox.bind(store);
+  store.closeMailbox = (...args) => [...real(...args), ...(args[0] === target.id ? more.splice(0) : [])];
   const report = await h.daemon.workers.kill({ name: 'many', state: 'killed' });
-  assert.equal(report.dropped.length, 150_000);
-  assert.equal((await h.owner('workers', { name: 'many', all: true }))[0].state, 'killed');
+  delete store.closeMailbox;
+  assert.equal(report.dropped.length, 152_000); assert.deepEqual(report.dropped.slice(0, 2000).sort(), [...queued].sort());
+  assert.equal(store.message(queued.at(-1)).state, 'failed'); assert.equal((await h.owner('workers', { name: 'many', all: true }))[0].state, 'killed');
 });
 
 // Verify F7: a drain that throws after delivery started never leaves the delivery promise unhandled.
