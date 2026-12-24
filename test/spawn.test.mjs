@@ -120,7 +120,9 @@ async function harness(t, { config = {}, scopes = {}, managed = false } = {}) {
   const cli = (args, extra = {}) => new Promise(done => execFile(process.execPath, ['dist/cli.js', ...args], { env: { ...env, ...extra }, timeout: 60_000 },
     (error, stdout, stderr) => done({ code: error ? error.code ?? 1 : 0, stdout, stderr, json: (() => { try { return JSON.parse(stdout); } catch { return undefined; } })() })));
   const tmux = (...args) => { try { return execFileSync('tmux', ['-S', tmuxSocket, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return null; } };
-  const owner = (method, args = {}) => call(join(dir, 'tools.sock'), { ...args, method });
+  // CI raises the usual 5 s for the 150,000-message test: on its slower machines the daemon is busy for longer at a stretch.
+  const patience = Number(process.env.TEST_CALL_TIMEOUT_MS) || 5000;
+  const owner = (method, args = {}) => call(join(dir, 'tools.sock'), { ...args, method }, patience);
   const launched = async () => Promise.all((await readdir(log)).map(async f => JSON.parse(await readFile(join(log, f), 'utf8'))));
   t.after(async () => {
     tmux('kill-server');

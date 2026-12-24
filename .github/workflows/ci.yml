@@ -1,0 +1,55 @@
+# The build and the whole test suite on GitHub's own macOS machines (free for this public repository). What needs the
+# owner's logins, the live checks above all, stays on the owner's Mac: WORKFLOW.md, section 4.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Anyone can open a pull request here, so the token only reads and there are no secrets.
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.part }}
+    # Intel, because GitHub is short of Apple silicon machines: a job often got none and was given up after 15 minutes.
+    runs-on: macos-26-intel
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        # Together these are `npm test`: `spawn` and `spawn-queue` use one pattern and its opposite, and `other` takes every
+        # file that no other part names, so a new test file always runs.
+        include:
+          - part: spawn
+            tests: --test-skip-pattern=150,000 test/spawn.test.mjs
+          - part: spawn-queue
+            tests: --test-name-pattern=150,000 test/spawn.test.mjs
+            call_timeout_ms: 60000
+          - part: codex-repair
+            tests: test/codex-repair.test.mjs
+          - part: other
+            tests: test/!(spawn|codex-repair).test.mjs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build tmux, which spawned workers run in
+        if: startsWith(matrix.part, 'spawn')
+        run: |
+          bash .github/tmux.sh "$RUNNER_TEMP/tmux"
+          echo "$RUNNER_TEMP/tmux/bin" >> "$GITHUB_PATH"
+      - run: npm run build
+      - name: Test
+        env:
+          TEST_CALL_TIMEOUT_MS: ${{ matrix.call_timeout_ms }}
+        run: |
+          shopt -s extglob
+          node --test --test-reporter=tap ${{ matrix.tests }}

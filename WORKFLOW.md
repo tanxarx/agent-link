@@ -74,8 +74,13 @@ node scripts/live-codex.mjs --lifecycle && node scripts/live-codex.mjs --resume-
 ```
 
 `AGENT_LINK_QUALIFY=<version>` admits one unadmitted release for a single run; leave it unset to test the
-gate as shipped. GitHub has no CI for this repository, so these local results are the evidence a
-reviewer sees.
+gate as shipped. These local results go into the PR as evidence, because CI cannot run them.
+
+**CI** ([`ci.yml`](.github/workflows/ci.yml)) builds every pull request and every push to `main` and runs the whole test
+suite on GitHub's macOS machines (Intel), in four parallel jobs. It has no secrets, and its logs are public. It does not
+replace the live checks, the review or a rehearsal: they need the owner's Codex, Claude or saved state. A test that
+passes here and fails there is often a time limit, since those machines are slower: find out why before raising it. "The
+job was not acquired" means that GitHub had no machine free and nothing was tested: `gh run rerun <run> --failed`.
 
 ## 5. Open the PR
 
@@ -98,6 +103,7 @@ comment against the code, fix real defects with a regression test, push, and wai
 
 ```sh
 gh pr view <n> --json headRefOid,mergeable,mergeStateStatus,reviews,comments
+gh pr checks <n>                          # every CI job passed on that head
 gh pr merge <n> --merge --match-head-commit "$(git rev-parse HEAD)"
 ```
 
