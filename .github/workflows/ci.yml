@@ -41,11 +41,17 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: startsWith(matrix.part, 'spawn')
+        with:
+          path: ~/tmux
+          key: tmux-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/tmux.sh') }}
       - name: Build tmux, which spawned workers run in
         if: startsWith(matrix.part, 'spawn')
+        timeout-minutes: 11
         run: |
-          bash .github/tmux.sh "$RUNNER_TEMP/tmux"
-          echo "$RUNNER_TEMP/tmux/bin" >> "$GITHUB_PATH"
+          [ -x "$HOME/tmux/bin/tmux" ] || bash .github/retry.sh 300 bash .github/tmux.sh "$HOME/tmux"
+          echo "$HOME/tmux/bin" >> "$GITHUB_PATH"
       - run: npm run build
       - name: Test
         env:

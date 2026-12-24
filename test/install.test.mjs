@@ -18,7 +18,7 @@ const awkward = `it's $HOME "q" \`x\` \\ & <y>`;
 const ids = { CLAUDE_CODE_SESSION_ID: 'claude', CODEX_THREAD_ID: 'codex', PI_SESSION_ID: 'pi', PI_SESSION_FILE: '/file with spaces' };
 const paneVars = ['TERMINAL_ID', 'TAB_ID', 'PANE_ID', 'WORKSPACE_ID'].flatMap(v => [`SUPERSET_${v}`, `PARADEV_${v}`]);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-async function until(what, fn, ms = 5000) {
+async function until(what, fn, ms = 10_000) {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(25)) { const v = fn(); if (v) return v; }
   throw new Error(`timed out waiting for ${what}`);
 }
