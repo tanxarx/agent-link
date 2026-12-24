@@ -2,7 +2,7 @@
 // with the real-binary checks replaced by scripted steps. scripts/watch-e2e.mjs runs the real steps.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, mkdir, rm, writeFile, symlink, readFile } from 'node:fs/promises';
+import { chmod, cp, mkdtemp, mkdir, rm, writeFile, symlink, readFile } from 'node:fs/promises';
 import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { resolve, join } from 'node:path';
@@ -375,6 +375,22 @@ test('watcher repair: a repair that could not run is tried again, a bounded numb
   const o = withRepairs(f, ...Array.from({ length: 9 }, () => ({ result: 'environment', detail: 'usage limit' })));
   for (let i = 0; i < MAX_REPAIRS + 2; i++) await f.once(o);
   assert.equal(f.repairs.length, MAX_REPAIRS); assert.equal(readStatus(f.state)['0.165.0'].state, 'needs-owner'); assert.deepEqual(f.notes, ['Codex 0.165.0 needs you']);
+});
+
+// The program itself, as launchd runs it, in a scratch checkout whose comparison always finds a difference.
+test('watcher repair: the program starts one only when the owner turned repairs on', async t => {
+  const f = await fixture(t), root = join(f.dir, 'root'), surface = join(f.dir, 'surface');
+  await mkdir(join(root, 'scripts'), { recursive: true }); await mkdir(join(root, '.git')); await cp('dist', join(root, 'dist'), { recursive: true }); await cp('package.json', join(root, 'package.json')); await symlink(resolve('node_modules'), join(root, 'node_modules'));
+  await writeFile(join(root, 'scripts/compare-codex.mjs'), `import { writeFileSync } from 'node:fs'; const a = process.argv; writeFileSync(a[a.indexOf('--verdict') + 1], JSON.stringify({ format: 1, baseline: a[2], candidate: a[3], verdict: 'different', failures: ['Thread changed'], surface: ${JSON.stringify(surface)} })); process.exit(1);`);
+  const run = async (name, config) => {
+    const state = join(f.dir, name), notes = join(f.dir, `${name}.notes`); await mkdir(state, { mode: 0o700 }); if (config !== undefined) await writeFile(join(state, 'config.json'), config);
+    const child = spawn(process.execPath, [join(root, 'dist/codex-watch.js')], { cwd: root, stdio: 'ignore', env: { ...process.env, AGENT_LINK_STATE: state, CODEX_PACKAGES: f.packages, AGENT_LINK_NOTIFY: notes, AGENT_LINK_SETTLE_MS: '0', GIT_CEILING_DIRECTORIES: f.dir } });
+    await new Promise(r => child.on('close', r)); const s = readStatus(state)['0.165.0'];
+    return [s.state, s.repairs ?? 0, existsSync(notes) && /needs your review/.test(readFileSync(notes, 'utf8'))];
+  };
+  const [none, no, broken, nothing, text, yes] = await Promise.all([run('none'), run('no', '{"codexRepair":false}'), run('broken', '{'), run('null', 'null'), run('text', '{"codexRepair":"true"}'), run('yes', '{"codexRepair":true}')]);
+  for (const r of [none, no, broken, nothing, text]) assert.deepEqual(r, ['needs-owner', 0, true]);
+  assert.deepEqual(yes, ['retrying', 1, false], 'started, and stopped at once: the scratch folder is no git checkout');
 });
 
 test('watcher repair: a merged repair only deploys on later runs', async t => {

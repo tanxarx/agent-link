@@ -249,7 +249,7 @@ export class Grok implements Adapter {
       try {
         const init = await rpc.call('initialize', { protocolVersion: 1,
           clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-          clientInfo: { name: 'agent-link', version: '0.2.0' } });
+          clientInfo: { name: 'agent-link', version: '0.3.0' } });
         const version = String(init?._meta?.agentVersion ?? 'unknown');
         if (!VALIDATED_GROK.test(version)) {
           if (!this.versions.has(version)) this.diagnostic(`Grok ${version} not validated; native joining refused`);

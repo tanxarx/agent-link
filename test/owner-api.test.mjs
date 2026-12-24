@@ -10,6 +10,7 @@ import { connect, createServer } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { startDaemon } from '../dist/daemon.js';
+import { Subscriptions } from '../dist/owner.js';
 import { BUILTIN_CODEX } from '../dist/admitted.js';
 import { call } from '../dist/ipc.js';
 import { Store } from '../dist/store.js';
@@ -149,12 +150,15 @@ test('subscription: ordered replay, native changes, idle lifetime, resync and bo
   slow.setEncoding('utf8'); slow.on('data', chunk => { buf += chunk; while (buf.includes('\n')) { const n = buf.indexOf('\n'); received.push(JSON.parse(buf.slice(0, n))); buf = buf.slice(n + 1); } });
   t.after(() => slow.destroy());
   await new Promise(resolve => slow.once('connect', resolve));
+  // The daemon closes such a client one second after giving up on it, so the client reads again right then, not after a guess.
+  const { resync } = Subscriptions.prototype; const gaveUp = new Promise(resolve => { Subscriptions.prototype.resync = function (...args) { resync.apply(this, args); resolve(); }; });
+  t.after(() => { Subscriptions.prototype.resync = resync; });
   slow.write(JSON.stringify({ method: 'subscribe', after_seq: cursor }) + '\n');
   f.daemon.store.transaction(() => {
     for (let i = 0; i < 400; i++) f.daemon.store.insert({ ...message, id: `pressure-${i}`, body: 'x'.repeat(16384) });
   });
-  await sleep(700); slow.resume();
-  await until(() => received.some(e => e.type === 'resync'), 'slow client resync', 6000);
+  await gaveUp; Subscriptions.prototype.resync = resync; slow.resume();
+  await until(() => received.some(e => e.type === 'resync'), 'slow client resync');
   assert.equal(received.filter(e => e.type === 'resync').length, 1);
   await until(() => slow.destroyed, 'slow client disconnected');
   f.daemon.store.transaction(() => { for (let i = 0; i < 10_010; i++) f.daemon.store.pause(Boolean(i % 2)); });
