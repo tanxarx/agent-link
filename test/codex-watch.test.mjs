@@ -10,7 +10,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const SURFACE_FILES = ['codex_app_server_protocol.v2.schemas.json', 'codex_app_server_protocol.schemas.json',
   'ClientRequest.json', 'ServerNotification.json', 'ServerRequest.json', 'help.txt', 'version.txt'];
-import { watchOnce, readStatus, baselineFor, NOTIFY_AFTER, lock, defaultSteps } from '../dist/codex-watch.js';
+import { watchOnce, watch, readStatus, baselineFor, NOTIFY_AFTER, MAX_REPAIRS, lock, defaultSteps } from '../dist/codex-watch.js';
 import { readAdmitted } from '../dist/admitted.js';
 
 /** The smallest surface the comparator can read as a baseline (definitions, method lists, a Commands: block, version). */
@@ -36,9 +36,10 @@ async function fixture(t, { daemon = '0.165.0', standalone = '0.164.0' } = {}) {
   await usableSurface(surface);
   const f = { dir, packages, state, install, notes: [], ran: [], live: 'fail', compare: 'pass' };
   const steps = [
-    { name: 'compare', run: async c => { f.ran.push(['compare', c.version]); return f.compare === 'differs' ? { ok: false, differs: true, detail: 'differs from 0.164.0:\nFAIL Thread changed' } : { ok: true, detail: 'unchanged', surface }; } },
+    { name: 'compare', run: async c => { f.ran.push(['compare', c.version]); return f.compare === 'differs' ? { ok: false, differs: true, detail: 'differs from 0.164.0:\nFAIL Thread changed', surface: f.noSurface ? undefined : surface } : { ok: true, detail: 'unchanged', surface }; } },
     { name: 'lifecycle', run: async c => { f.ran.push(['lifecycle', c.version]); if (f.slow) await sleep(f.slow); return f.live === 'pass' ? { ok: true, detail: 'live passed' } : { ok: false, detail: 'superset unavailable' }; } },
   ];
+  f.steps = steps;
   f.once = (extra = {}) => watchOnce({ state, packages, root: process.cwd(), steps, settleMs: 0, notify: (title, body) => { f.notes.push(title); }, ...extra });
   return f;
 }
@@ -328,4 +329,143 @@ test('watcher: surface copies hold the files, not links: changing the comparator
     assert.equal(lstatSync(join(copy, 'help.txt')).isSymbolicLink(), false, copy);
     assert.match(readFileSync(join(copy, 'help.txt'), 'utf8'), /Commands:/, copy);
   }
+});
+
+// The repair itself is test/codex-repair.test.mjs; here: when it starts, how often, and what each outcome leads to.
+function withRepairs(f, ...outcomes) {
+  f.repairs = []; f.deploys = [];
+  const next = () => outcomes.shift() ?? { result: 'failed', detail: 'unexpected call' };
+  return { repairer: { repair: async q => { f.repairs.push(q); f.during = readStatus(f.state)[q.version]; return next(); }, deploy: async (d, pin) => { f.deploys.push([d, pin]); return next(); } } };
+}
+const admittedNow = f => readAdmitted(join(f.state, 'codex-admitted.json')).map(a => a.version);
+
+test('watcher repair: a protocol difference is repaired at once; a deployed repair admits the release', async t => {
+  const f = await fixture(t); f.compare = 'differs';
+  const o = withRepairs(f, { result: 'deployed', detail: 'deployed; 3 sessions came back', pr: 'https://x/pull/9' });
+  await f.once(o);
+  assert.equal(f.repairs.length, 1); assert.equal(f.repairs[0].kind, 'differs'); assert.match(f.repairs[0].reason, /FAIL Thread changed/); assert.ok(existsSync(f.repairs[0].evidence));
+  assert.equal(f.during.repairs, 1, 'counted before it starts, so a crash cannot repeat it for ever');
+  assert.deepEqual(admittedNow(f), ['0.165.0']); const s = readStatus(f.state)['0.165.0'];
+  assert.equal(s.state, 'admitted'); assert.equal(s.repair.pr, 'https://x/pull/9'); assert.deepEqual(f.notes, ['Codex 0.165.0 repaired']);
+  await f.once(o); assert.equal(f.repairs.length, 1);
+});
+
+test('watcher repair: a live check failing three times is repaired, not before; a failed repair is not repeated until reset', async t => {
+  const f = await fixture(t), o = withRepairs(f, { result: 'failed', detail: 'the reviewer blocked it', worktree: '.build/r1650' });
+  await f.once(o); await f.once(o); assert.equal(f.repairs.length, 0);
+  await f.once(o); assert.equal(f.repairs.length, 1); assert.equal(f.repairs[0].kind, 'failing'); assert.match(f.repairs[0].reason, /^lifecycle: superset unavailable/);
+  assert.deepEqual(admittedNow(f), []); assert.deepEqual(f.notes, ['Codex 0.165.0 needs you']);
+  await f.once(o); await f.once(o); assert.equal(f.repairs.length, 1, 'no second repair'); assert.equal(f.notes.length, 1);
+  // A live check that recovers by itself still admits.
+  f.live = 'pass'; await f.once(o); assert.deepEqual(admittedNow(f), ['0.165.0']);
+});
+
+test('watcher repair: a failed or undone repair of a difference waits for the owner', async t => {
+  for (const [result, note] of [['failed', /could not be repaired/], ['rolled-back', /merged but undone/]]) {
+    const f = await fixture(t); f.compare = 'differs'; const bodies = [];
+    const o = { ...withRepairs(f, { result, detail: 'why' }), notify: (title, body) => { bodies.push(body); } };
+    await f.once(o); await f.once(o);
+    assert.equal(readStatus(f.state)['0.165.0'].state, 'needs-owner'); assert.equal(f.repairs.length, 1); assert.deepEqual(admittedNow(f), []);
+    assert.equal(bodies.length, 1); assert.match(bodies[0], note);
+  }
+});
+
+test('watcher repair: a repair that could not run is tried again, a bounded number of times', async t => {
+  const f = await fixture(t); f.compare = 'differs';
+  const o = withRepairs(f, ...Array.from({ length: 9 }, () => ({ result: 'environment', detail: 'usage limit' })));
+  for (let i = 0; i < MAX_REPAIRS + 2; i++) await f.once(o);
+  assert.equal(f.repairs.length, MAX_REPAIRS); assert.equal(readStatus(f.state)['0.165.0'].state, 'needs-owner'); assert.deepEqual(f.notes, ['Codex 0.165.0 needs you']);
+});
+
+test('watcher repair: a merged repair only deploys on later runs', async t => {
+  const f = await fixture(t); f.compare = 'differs';
+  const o = withRepairs(f, { result: 'merged', detail: 'not deployed yet: 1 Codex session(s) still working', pr: 'https://x/pull/9', commit: 'abc' }, { result: 'merged', detail: 'still working', commit: 'abc' }, { result: 'deployed', detail: 'ok' });
+  await f.once(o); assert.equal(readStatus(f.state)['0.165.0'].state, 'merged'); assert.deepEqual(admittedNow(f), [], 'the old build cannot serve it');
+  await usableSurface(join(readStatus(f.state)['0.165.0'].evidence, 'surface')); // where the real comparison keeps it
+  await f.once(o); await f.once(o);
+  assert.equal(f.repairs.length, 1); assert.deepEqual(f.deploys.map(d => d[1].commit), ['abc', 'abc'], 'only the commit that was proven'); assert.equal(f.ran.length, 1, 'not qualified again');
+  assert.deepEqual(admittedNow(f), ['0.165.0']); assert.equal(readStatus(f.state)['0.165.0'].repair.pr, 'https://x/pull/9');
+  assert.deepEqual(f.notes, ['Codex 0.165.0 fix is merged', 'Codex 0.165.0 repaired']);
+});
+
+test('watcher repair: failed live checks are retried soon until they pass or are repaired, then it stops', async t => {
+  const f = await fixture(t); const o = withRepairs(f, { result: 'failed', detail: 'no fix' });
+  const all = extra => watch({ state: f.state, packages: f.packages, root: process.cwd(), settleMs: 0, notify: title => { f.notes.push(title); }, ...extra }, 5);
+  const surface = join(f.dir, 'surface'), steps = [{ name: 'lifecycle', run: async () => { f.ran.push('run'); return { ok: false, detail: 'down', surface }; } }];
+  await all({ steps, ...o }); assert.equal(f.ran.length, NOTIFY_AFTER); assert.equal(f.repairs.length, 1);
+  await all({ steps, ...o }); assert.equal(f.ran.length, NOTIFY_AFTER + 1, 'one attempt per scheduled run afterwards'); assert.equal(f.repairs.length, 1);
+});
+
+test('watcher repair: without a complete surface nothing is repaired or admitted', async t => {
+  const f = await fixture(t), o = withRepairs(f, { result: 'deployed', detail: 'ok' });
+  const steps = [{ name: 'compare', run: async () => ({ ok: false, detail: 'comparison gave no readable verdict' }) }];
+  for (let i = 0; i < NOTIFY_AFTER + 1; i++) await f.once({ ...o, steps });
+  assert.equal(f.repairs.length, 0); assert.deepEqual(admittedNow(f), []); assert.equal(readStatus(f.state)['0.165.0'].state, 'retrying');
+  assert.deepEqual(f.notes, ['Codex 0.165.0 checks keep failing']);
+  const g = await fixture(t); g.compare = 'differs'; g.noSurface = true; const p = withRepairs(g);
+  await g.once(p); assert.equal(g.repairs.length, 0); assert.equal(readStatus(g.state)['0.165.0'].state, 'needs-owner');
+});
+
+test('watcher repair: a merged repair that a person deployed is admitted with its surface', async t => {
+  // The deployed build admits the release itself: 0.173.0 is built in.
+  const f = await fixture(t, { daemon: '0.173.0', standalone: '0.173.0' }), evidence = join(f.state, 'run'); await usableSurface(join(evidence, 'surface'));
+  await writeFile(join(f.state, 'codex-watch.json'), JSON.stringify({ versions: { '0.173.0': { ...PENDING, evidence } } }));
+  await f.once(withRepairs(f)); assert.equal(f.repairs.length, 0); assert.equal(f.deploys.length, 0);
+  assert.equal(readStatus(f.state)['0.173.0'].state, 'admitted'); assert.ok(existsSync(join(f.state, 'codex-surface', '0.173.0', 'version.txt')));
+});
+const PENDING = { state: 'merged', failures: 0, attempts: 1, last_run: 'x', reason: 'by hand', repairs: 1, repair: { result: 'merged', detail: 'x', commit: 'abc', hold: 'by hand' } };
+
+test('watcher repair: neither a run for another release nor the allowlist passes a merged repair off as deployed', async t => {
+  const f = await fixture(t), evidence = join(f.state, 'run'); await usableSurface(join(evidence, 'surface'));
+  await writeFile(join(f.state, 'codex-watch.json'), JSON.stringify({ versions: { '0.165.0': { ...PENDING, evidence } } }));
+  const o = withRepairs(f, { result: 'merged', detail: 'still working', commit: 'abc' });
+  await f.once({ ...o, force: '0.164.0' });
+  assert.equal(readStatus(f.state)['0.165.0'].state, 'merged'); assert.equal(admittedNow(f).includes('0.165.0'), false); assert.equal(f.notes.includes('Codex 0.165.0 repaired'), false); assert.equal(f.deploys.length, 0);
+  // Checked by hand, it still only waits for its deploy: nothing is qualified, repaired again or forgotten.
+  const ran = f.ran.length; await f.once({ force: '0.165.0' }); assert.equal(f.ran.length, ran); assert.equal(readStatus(f.state)['0.165.0'].state, 'merged'); assert.equal(readStatus(f.state)['0.165.0'].repair.commit, 'abc');
+  await writeFile(join(f.state, 'codex-admitted.json'), JSON.stringify({ versions: [{ version: '0.165.0', admitted_at: 'x', evidence: 'by hand' }] }));
+  await f.once(o); assert.equal(readStatus(f.state)['0.165.0'].state, 'merged'); assert.equal(f.deploys.length, 1, 'its deploy is still tried');
+});
+
+test('watcher repair: a deployed repair is recorded as admitted only with its surface, on a later run if need be', async t => {
+  const f = await fixture(t); f.compare = 'differs'; const o = withRepairs(f, { result: 'deployed', detail: 'ok', commit: 'abc' });
+  await mkdir(f.state, { recursive: true }); await writeFile(join(f.state, 'codex-surface'), 'in the way');
+  await watch({ state: f.state, packages: f.packages, root: process.cwd(), settleMs: 0, notify: title => { f.notes.push(title); }, steps: f.steps, ...o }, 5);
+  assert.equal(readStatus(f.state)['0.165.0'].state, 'merged'); assert.match(readStatus(f.state)['0.165.0'].reason, /not recorded as admitted: surface could not be saved/);
+  assert.deepEqual(admittedNow(f), []); assert.deepEqual(f.notes, ['Codex 0.165.0 repaired']); assert.equal(f.ran.length, 1, 'not judged again by the process that still runs the old build');
+  // The build that runs next does not admit the release: someone put an older one back. It is not admitted, nor deployed again.
+  await f.once(o); assert.equal(readStatus(f.state)['0.165.0'].state, 'needs-owner'); assert.deepEqual(admittedNow(f), []); assert.equal(f.deploys.length, 0); assert.equal(f.repairs.length, 1);
+  // The deployed build does admit it (0.173.0 is built in): recorded as soon as the surface can be saved, without another word.
+  const g = await fixture(t, { daemon: '0.173.0', standalone: '0.173.0' }), evidence = join(g.state, 'run'), p = withRepairs(g); await usableSurface(join(evidence, 'surface'));
+  await writeFile(join(g.state, 'codex-watch.json'), JSON.stringify({ versions: { '0.173.0': { ...PENDING, repair: { result: 'deployed', detail: 'ok', commit: 'abc' }, evidence } } })); await writeFile(join(g.state, 'codex-surface'), 'in the way');
+  await g.once(p); assert.equal(readStatus(g.state)['0.173.0'].state, 'merged'); assert.deepEqual(admittedNow(g), []);
+  await rm(join(g.state, 'codex-surface')); await g.once(p); assert.equal(readStatus(g.state)['0.173.0'].state, 'admitted'); assert.deepEqual(admittedNow(g), ['0.173.0']);
+  assert.equal(g.deploys.length, 0); assert.deepEqual(g.notes, []);
+});
+
+test('watcher repair: a release that is deployed but not recorded does not hold up the retries of another one', async t => {
+  const f = await fixture(t, { daemon: '0.166.0', standalone: '0.165.0' }), o = withRepairs(f, { result: 'deployed', detail: 'ok', commit: 'abc' }, { result: 'failed', detail: 'no fix' });
+  await mkdir(f.state, { recursive: true }); await writeFile(join(f.state, 'codex-surface'), 'in the way'); const surface = join(f.dir, 'surface'), ran = [];
+  const steps = [{ name: 'lifecycle', run: async c => { ran.push(c.version); return c.version === '0.165.0' ? { ok: false, differs: true, detail: 'differs', surface } : { ok: false, detail: 'down', surface }; } }];
+  await watch({ state: f.state, packages: f.packages, root: process.cwd(), settleMs: 0, notify: title => { f.notes.push(title); }, steps, ...o }, 5);
+  assert.deepEqual(f.repairs.map(r => r.version).sort(), ['0.165.0', '0.166.0']); assert.equal(ran.filter(v => v === '0.166.0').length, NOTIFY_AFTER); assert.equal(ran.filter(v => v === '0.165.0').length, 1);
+  assert.equal(readStatus(f.state)['0.165.0'].state, 'merged');
+});
+
+test('watcher repair: neither a failed notification nor an interrupted run starts the same repair again', async t => {
+  for (const kind of ['differs', 'failing']) for (const broken of ['notify', 'crash']) {
+    const f = await fixture(t); if (kind === 'differs') f.compare = 'differs'; const o = withRepairs(f, { result: 'failed', detail: 'no fix' }); const real = o.repairer.repair;
+    if (broken === 'crash') o.repairer.repair = async q => { await real(q); throw new Error('the machine went down'); };
+    const notify = title => { f.notes.push(title); if (broken === 'notify') throw new Error('no notification service'); };
+    for (let i = 0; i < NOTIFY_AFTER + 3; i++) await f.once({ ...o, notify }).catch(e => assert.match(e.message, /went down/));
+    assert.equal(f.repairs.length, 1, `${kind}, ${broken}`); assert.equal(readStatus(f.state)['0.165.0'].state, kind === 'differs' ? 'needs-owner' : 'retrying'); assert.deepEqual(f.notes, ['Codex 0.165.0 needs you'], `${kind}, ${broken}`);
+  }
+});
+
+test('watcher repair: only live checks failing three times in a row start one, not a surface that cannot be saved', async t => {
+  const f = await fixture(t), o = withRepairs(f, { result: 'failed', detail: 'no fix' }); await mkdir(f.state, { recursive: true }); await writeFile(join(f.state, 'codex-surface'), 'in the way');
+  f.live = 'pass'; for (let i = 0; i < NOTIFY_AFTER + 1; i++) await f.once(o);
+  assert.equal(f.repairs.length, 0); assert.match(readStatus(f.state)['0.165.0'].reason, /^surface: /); assert.deepEqual(admittedNow(f), []);
+  f.live = undefined; for (let i = 1; i < NOTIFY_AFTER; i++) await f.once(o); assert.equal(f.repairs.length, 0, 'the other failures do not count');
+  await f.once(o); assert.equal(f.repairs.length, 1);
 });

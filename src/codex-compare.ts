@@ -3,6 +3,7 @@
 // subcommand probes) stays in the script, which runs supervised. The relied-upon names are an argument (`rules`), so
 // the rules can be tested on hand-written fixtures; `PRODUCTION_RULES` is what the script uses.
 import { codexPassthrough } from './install.js';
+import { ATTENTION } from './attention.js';
 
 type Definitions = Record<string, any>;
 /** The files a surface is made of: what the comparator collects and what the watcher saves as a release's snapshot. */
@@ -28,7 +29,7 @@ export type Probes = {
 export type Rules = {
   /** Definitions read or sent; any change except added optional properties or changed descriptions differs. */
   relied: string[];
-  /** Unions where agent-link touches one variant: that variant must not change, none may vanish. */
+  /** Unions where agent-link touches one variant: that variant may only gain optional properties, none may vanish. */
   unions: Record<string, string>;
   /** Only `properties.thread` and `required` are read. */
   readResponse: string;
@@ -38,6 +39,8 @@ export type Rules = {
   exact: string[];
   /** Methods agent-link calls / listens for; each must exist in the new release. */
   client: string[]; notifications: string[];
+  /** Server requests attention detection matches: none may be removed. */
+  attention: RegExp;
   /** Subcommand classes: the launcher opens a TUI for these, passes these through, and relies on these hidden ones. */
   tui: string[]; passthrough: string[]; hidden: string[];
 };
@@ -73,6 +76,7 @@ export const PRODUCTION_RULES: Rules = {
   // src/codex.ts (the proxy, `probe` and `stop`).
   client: ['initialize', 'thread/start', 'thread/resume', 'thread/fork', 'thread/read', 'thread/unsubscribe', 'turn/start', 'turn/steer', 'turn/interrupt'],
   notifications: ['turn/started', 'turn/completed', 'thread/status/changed', 'item/completed'],
+  attention: ATTENTION,
   // src/install.ts: the launcher.
   tui: ['resume', 'fork'], passthrough: codexPassthrough, hidden: ['responses-api-proxy', 'stdio-to-uds', 'execpolicy'],
 };
@@ -126,6 +130,23 @@ export function removedToProbe(before: Surface, after: Surface, rules: Rules) {
   return before.subcommands.filter(c => !after.subcommands.includes(c) && rules.passthrough.includes(c));
 }
 
+/** Definitions agent-link depends on in a surface: those the rules name, and all they refer to. Of a union where one
+ * variant is used, only that variant is followed (the others may change, so what only they refer to may go). */
+function reachable(defs: Definitions, roots: string[], rules: Rules): Set<string> {
+  const seen = new Set<string>();
+  const visit = (k: string) => {
+    if (seen.has(k) || !defs[k]) return;
+    seen.add(k);
+    const used = rules.unions[k];
+    JSON.stringify(used ? variants(defs[k])?.[used] ?? defs[k] : defs[k], (key, v) => {
+      if (key === '$ref' && typeof v === 'string') visit(v.split('/').at(-1)!);
+      return v;
+    });
+  };
+  for (const k of roots) visit(k);
+  return seen;
+}
+
 export function compareSurfaces(a: Surface, b: Surface, probes: Probes, rules: Rules): Comparison {
   const lines: string[] = []; const failures: string[] = [];
   const fail = (message: string) => { failures.push(message); lines.push(`FAIL ${message}`); };
@@ -151,7 +172,7 @@ export function compareSurfaces(a: Surface, b: Surface, probes: Probes, rules: R
       if (!vx) return malformed(`${k} in ${a.version} is not a union of typed variants`);
       if (!vy) return malformed(`${k} in ${b.version} is not a union of typed variants`);
       for (const t of Object.keys(vx)) if (!vy[t]) fail(`${k} variant ${t} removed`);
-      if (bare(vx[used]) !== bare(vy[used])) fail(`${k} ${used} variant changed`);
+      if (vx[used] && vy[used] ? !compatible(`${k} ${used}`, vx[used], vy[used]) : vx[used] !== vy[used]) fail(`${k} ${used} variant changed`);
       const other = Object.keys(vx).filter(t => t !== used && vy[t] && JSON.stringify(vx[t]) !== JSON.stringify(vy[t]));
       if (other.length) additive.push(`${k}: unused variants ${other.join(', ')}`);
     } else if (!compatible(k, x, y)) fail(`${k} changed`);
@@ -170,8 +191,9 @@ export function compareSurfaces(a: Surface, b: Surface, probes: Probes, rules: R
     fail(`${rules.readResponse}.thread or its required set changed`);
   for (const m of rules.client) if (!b.client.includes(m)) fail(`client request ${m} missing`);
   for (const m of rules.notifications) if (!b.notifications.includes(m)) fail(`notification ${m} missing`);
-  // Attention detection matches requestApproval|requestUserInput|elicitation on server-request method names.
-  if (JSON.stringify(a.requests) !== JSON.stringify(b.requests)) fail(`server requests changed: ${a.requests} -> ${b.requests}`);
+  // Attention detection matches server-request method names (`rules.attention`). A new request may be one that waits for
+  // a human without matching, so any addition differs; a removed one matters only if attention detection relied on it.
+  if (b.requests.some(m => !a.requests.includes(m)) || a.requests.some(m => rules.attention.test(m) && !b.requests.includes(m))) fail(`server requests changed: ${a.requests} -> ${b.requests}`);
   const diffList = (x: string[], y: string[]) => ({ added: y.filter(m => !x.includes(m)), removed: x.filter(m => !y.includes(m)) });
   const defs = { added: Object.keys(b.v2).filter(k => !a.v2[k]), removed: Object.keys(a.v2).filter(k => !b.v2[k]),
     changed: Object.keys(a.v2).filter(k => b.v2[k] && JSON.stringify(a.v2[k]) !== JSON.stringify(b.v2[k])) };
@@ -179,7 +201,12 @@ export function compareSurfaces(a: Surface, b: Surface, probes: Probes, rules: R
   lines.push(`client requests ${JSON.stringify(diffList(a.client, b.client))}`);
   lines.push(`notifications ${JSON.stringify(diffList(a.notifications, b.notifications))}`);
   lines.push(`server requests ${JSON.stringify(diffList(a.requests, b.requests))}`);
-  if (defs.removed.length) fail(`definitions removed: ${defs.removed}`);
+  // Only a removed definition that something relied upon refers to matters (Codex 0.178.0 renamed two that nothing did).
+  // The handshake (`exact`) lives in the full schema, and so does what it refers to.
+  const needed = reachable(a.v2, [...rules.relied, rules.readResponse, ...rules.since.flatMap(g => g.definitions)], rules);
+  const shaken = reachable(a.all, rules.exact, rules);
+  const gone = [...new Set([...defs.removed.filter(k => needed.has(k)), ...[...shaken].filter(k => !b.all[k] && !rules.exact.includes(k))])];
+  if (gone.length) fail(`definitions removed: ${gone}`);
 
   // Launcher: every subcommand of the new release must be classified exactly as before. A new subcommand is allowed only
   // once the launcher classifies it. A removed one fails unless the launcher passes it through and the new release

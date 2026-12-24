@@ -11,12 +11,10 @@ import { RPC, NativeError } from './rpc.js';
 import { createRequire } from 'node:module';
 import { peerPid } from './peer-pid.js';
 import { readAdmitted, codexAdmitted, admittedRange, type Admission } from './admitted.js';
+import { needsHuman } from './attention.js';
 
 const version: string = createRequire(import.meta.url)('../package.json').version;
 type Pending = { resolve: (r: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout };
-/** A native server request that waits for a human (approval, user input, elicitation): the same test for the owned
- * turn's notice and for the status view. */
-const needsHuman = (method: unknown) => /requestApproval|requestUserInput|elicitation/.test(String(method ?? ''));
 /** One line of at most `max` characters (a terminal's command in a stop report). */
 const one = (text: string, max: number) => { const flat = text.replace(/\s+/g, ' ').trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
 /** A turn's final answer text: an agentMessage item with no phase or the final_answer phase. */
