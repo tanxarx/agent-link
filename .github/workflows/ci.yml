@@ -11,10 +11,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
   test:
     name: ${{ matrix.part }}
@@ -35,7 +31,7 @@ jobs:
             tests: test/codex-repair.test.mjs
           - part: other
             os: macos-26-intel
-            tests: $(ls test/*.test.mjs | grep -vxE 'test/(spawn|codex-repair)\.test\.mjs')
+            tests: test/!(spawn|codex-repair).test.mjs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,4 +46,6 @@ jobs:
         run: which tmux || brew install --quiet tmux
       - run: npm run build
       - name: Test
-        run: node --test --test-reporter=tap ${{ matrix.tests }}
+        run: |
+          shopt -s extglob
+          node --test --test-reporter=tap ${{ matrix.tests }}
