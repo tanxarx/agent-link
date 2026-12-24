@@ -36,8 +36,9 @@ The README says what agent-link does today, and v0.3.0 is on GitHub with notes o
 
 ## Working notes
 - Repairs were on by default, also with a missing or broken config. With seven open issues about them, a public release should not start them by itself.
+- CI on b2fe22d failed in the owner API's slow-client test: it paused for a fixed 0.7 s, and the daemon closes such a client 1 s after giving up on it. With a stall of 0.6 to 0.9 s added, the old test fails 6 of 6 times with GitHub's error, and the corrected one passes 6 of 6. agent-link itself is unchanged.
 
-## Finish
+## Earlier finish: ready with limitations (2026-12-25)
 **Outcome**: ready with limitations
 **Candidate**: 56e3a768a356
 **Intent**: 02a72ebb4232 (revision 2)
