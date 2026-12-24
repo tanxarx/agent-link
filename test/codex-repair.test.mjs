@@ -10,7 +10,8 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, resolve, join } from 'node:path';
-import { repair, deploy, mayChange, exec, lost, testChanges } from '../dist/codex-repair.js';
+import { createServer } from 'node:net';
+import { repair, deploy, mayChange, exec, lost, testChanges, unfitToPublish, liveDaemon } from '../dist/codex-repair.js';
 
 const TESTS = extra => `import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { works } from '../dist/admitted.js';\ntest('works', () => { assert.ok(works); assert.equal(process.env.AGENT_LINK_STATE, undefined); });\nfor (const phase of ['one', 'two']) test('phase ' + phase, () => {});\ntest('table', () => {\n  for (const [v, joins] of [['1.0.0', true], ['0.9.0', false],\n    ['0.8.0', false], ['1.1.0', false]])\n    assert.equal(typeof joins, 'boolean', v);\n});\n${extra ?? ''}`;
 const ADMITTED = versions => `const BUILTIN = ${JSON.stringify(versions)};\nexport const works = true;\nexport const codexAdmitted = v => BUILTIN.includes(v);\n`;
@@ -60,14 +61,15 @@ async function fixture(t, { worker, review = { verdict: 'PASS', findings: [] }, 
   // Runs on the server when main is about to change, before it does.
   if (mainHook) await writeFile(join(origin, 'hooks/pre-receive'), `#!/bin/sh\nunset GIT_QUARANTINE_PATH\nwhile read old new ref; do if [ "$ref" = refs/heads/main ]; then ${mainHook}\nfi; done\n`, { mode: 0o755 });
   const f = { dir, root, origin, runDir, git, logs: [], restarts: 0, lived: [], live: { ok: true, detail: 'ok' },
-    sessions: [{ native: 's1', harness: 'codex', busy: false, pid: process.pid, joined: true }, { native: 's2', harness: 'claude', busy: true, pid: null, joined: true }] };
+    sessions: [{ native: 's1', name: 'private-plans', harness: 'codex', busy: false, pid: process.pid, joined: true }, { native: 's2', harness: 'claude', busy: true, pid: null, joined: true }] };
   f.tools = { claude, codex, gh, rounds: 1, load: () => 0, log: l => f.logs.push(l), timeouts: { idle: 400, back: 600, poll: 40, retry: 10, appear: 300, github: 1500, shown: 300 },
     live: async at => { f.lived.push({ at, admitted: readFileSync(join(at, 'dist/admitted.js'), 'utf8'), script: readFileSync(join(at, 'scripts/live.mjs'), 'utf8') }); await f.onLive?.(); return f.live; },
     build: async (from, out) => { execFileSync(process.execPath, ['build.mjs', out], { cwd: from }); return { ok: true, detail: '' }; },
-    daemon: { sessions: async () => { f.onSessions?.(); return f.sessions; }, restart: async () => { f.restarts++; f.onRestart?.(f.restarts); } } };
+    daemon: { sessions: async () => { f.onSessions?.(); return f.sessions; }, restart: async () => { f.restarts++; f.onRestart?.(f.restarts); }, report: async () => f.report } };
+  f.report = { tested: '1.1.0', refused: [], errors: [] };
   f.request = { version: '1.1.0', kind: 'differs', reason: 'FAIL Thread changed', baseline: '1.0.0', evidence, root, runDir };
   f.repair = tools => repair(f.request, { ...f.tools, ...tools });
-  f.deploy = (pin, tools) => deploy(root, runDir, { ...f.tools, ...tools }, { commit: f.main(), ...pin });
+  f.deploy = (pin, tools) => deploy(root, runDir, { ...f.tools, ...tools }, { commit: f.main(), version: '1.1.0', ...pin });
   f.main = () => git(origin, 'rev-parse', 'main'); f.dist = () => readFileSync(join(root, 'dist/admitted.js'), 'utf8'); f.old = f.dist();
   /** Someone else's commit on top of main, adding `file`, pushed to `to`. */
   f.other = (file, text = '', to = 'main') => { const w = join(dir, `other-${file.replaceAll('/', '_')}`); git(dir, 'clone', '-q', origin, w); execFileSync('mkdir', ['-p', resolve(w, file, '..')]); execFileSync(process.execPath, ['-e', 'require("fs").writeFileSync(process.argv[1], process.argv[2])', join(w, file), text]);
@@ -94,6 +96,8 @@ test('repair: a proven fix is merged at the tested commit, deployed, and leaves 
   const [w] = await f.lines('worker.jsonl'), [v] = await f.lines('review.jsonl');
   assert.notEqual(f.lived[0].at, w.cwd); assert.equal(v.built, false, 'reviewed before anything was built'); assert.ok(v.args.includes('read-only'));
   assert.ok(w.args.includes('--restricted')); assert.equal(w.env.includes('AL_SECRET'), false); assert.match(w.args[w.args.indexOf('--settings') + 1], /"allowUnsandboxedCommands":false/);
+  const { permissions, sandbox } = JSON.parse(w.args[w.args.indexOf('--settings') + 1]);
+  assert.equal(permissions.blockReadsOutsideWorkingDirectories, true); assert.ok(sandbox.filesystem.denyRead.includes(homedir())); assert.ok(sandbox.filesystem.allowRead.every(p => p !== homedir() && p !== f.root), 'only parts of the checkout'); assert.ok(sandbox.filesystem.allowRead.includes(w.cwd));
   assert.equal(f.git(f.root, 'worktree', 'list').split('\n').length, 1); assert.equal(f.git(f.root, 'branch', '--list', 'auto/*'), '');
   assert.equal(readdirSync(join(f.root, '.build')).filter(d => d.startsWith('dist-prev-')).length, 1, 'the previous build is kept');
 });
@@ -113,6 +117,8 @@ const refused = {
   'a broken build': [{ worker: ({ fix, fs }) => { fix(); fs.writeFileSync('src/admitted.js', 'export const works = '); } }, 'failed', /test suite failed/],
   'a release still not admitted': [{ worker: ({ result, fs }) => { fs.mkdirSync('docs'); fs.writeFileSync('docs/x.md', 'x'); result(); } }, 'failed', /does not admit 1\.1\.0/],
   'a private path': [{ worker: ({ fix }) => fix({ summary: `See ${process.env.HOME}/notes.` }) }, 'failed', /home-directory path/],
+  'a session name': [{ worker: ({ fix }) => fix({ summary: 'Seen in private-plans.' }) }, 'failed', /name of the owner/],
+  'an AI attribution': [{ worker: ({ fix }) => fix({ summary: 'Codex renamed a field.\n\nCo-Authored-By: Someone <a@b.c>' }) }, 'failed', /AI attribution/],
   'no change': [{ worker: ({ result }) => result() }, 'failed', /nothing was changed/],
   'a reviewer that blocks': [{ review: { verdict: 'BLOCK', findings: ['weakens the gate'] } }, 'failed', /blocked it:\nweakens the gate/],
   'a reviewer that fails': [{ reviewExit: 1 }, 'failed', /no verdict in 3 tries/],
@@ -246,7 +252,7 @@ test('repair: another worktree of the same name elsewhere keeps its branch and s
 
 test('repair: tests a worker wrote run without the internet, the live state or a way to write elsewhere', async t => {
   // Outside every directory the gate may write to. Only a file this test made, had the sandbox let it, is removed again.
-  const mark = randomUUID(), probe = join(homedir(), `.agent-link-gate-probe-${mark}`);
+  const mark = randomUUID().replaceAll('-', ''), probe = join(homedir(), `.agent-link-gate-probe-${mark}`);
   t.after(() => { try { if (readFileSync(probe, 'utf8') === mark) rmSync(probe); } catch { /* denied, as it should be */ } });
   const f = await fixture(t, { worker: `({ fix, fs }) => { fs.writeFileSync('test/new.test.mjs', ${JSON.stringify(`import { test } from 'node:test'; import assert from 'node:assert/strict';
 import fs from 'node:fs'; import net from 'node:net'; import { homedir } from 'node:os';
@@ -283,10 +289,33 @@ test('repair: existing test files may only gain rows and releases', () => {
     ['a condition', 'assert.ok(joined);', 'if (joined) assert.ok(joined);'], ['a way out', 'assert.ok(joined);', 'assert.ok(joined || true);'], ['a negation', 'assert.ok(joined);', 'assert.ok(!joined);'],
     ['a looser pattern', 'match(x, /is refused/)', 'match(x, /is refused|/)'], ['a looser pattern of releases', 'match(x, /0\\.180\\.0 range/)', 'match(x, /0\\.180\\.0|0\\.181\\.0 range/)'], ['a new statement', [], 'cases.length = 1;'],
     ['a case inside a new row', "[['a', '0.165.0', false], ['b', '0.166.0', false]]", "[['c', '0.182.0', false, ['a', '0.165.0', false]], ['b', '0.166.0', false]]"], ['values that shift the old ones', "['a', '0.165.0', false]", "['c', 'a', '0.165.0', false]"],
-    ['two cases joined', "['a', '0.165.0'], ['b', '0.166.0']", "['a', '0.165.0', ['b', '0.166.0'], 1]"], ['one case picked by a list', 'for (const c of cases) {', 'for (const c of cases[0, 1]) {'], ['a loose list', [], '  [0, 1]'], ['a wider range', "'0.178.0, 0.180.0'", "'0.178.0–0.180.0, 0.180.0'"],
+    ['two cases joined', "['a', '0.165.0'], ['b', '0.166.0']", "['a', '0.165.0', ['b', '0.166.0'], 1]"], ['one case picked by a list', 'for (const c of cases) {', 'for (const c of cases[0, 1]) {'], ['a loose list', [], '  [0, 1]'], ['a release turned into a list', "['a', '0.165.0', false]", "['a', '0.165.0, 0.181.0', false]"], ['a wider range', "'0.178.0, 0.180.0'", "'0.178.0–0.180.0, 0.180.0'"],
   ]) assert.deepEqual(changed(before, after), [...list(before).map(l => `-${l}`), ...list(after).map(l => `+${l}`)], what);
   // The same code added elsewhere does not make up for it.
   assert.deepEqual(testChanges('diff --git a/t b/t\n--- a/t\n+++ b/t\n@@ -3 +2,0 @@\n-  [1, 2],\n@@ -9,0 +9 @@\n+  [1, 2],\n', '0.181.0'), ['-  [1, 2],']);
+});
+
+test('repair: what may not be published', () => {
+  for (const ok of ['~/.codex/packages', 'the home directory', 'made by Codex 0.181.0 sessions'.replace('made by', 'sent by'), 'agent-link', 'see docs/x.md', 'private-plans-2']) assert.equal(unfitToPublish(ok, ['private-plans']), undefined, ok);
+  for (const bad of ['/Users/someone/x', '~/Projects/x', '$HOME/x', '${HOME}/x', '11111111-2222-3333-4444-555555555555', 'Generated with [Claude Code](x)', 'Co-authored-by: x', '🤖', 'written by an AI', 'in private-plans,', 'Private-Plans']) assert.ok(unfitToPublish(bad, ['private-plans']), bad);
+});
+
+test('deploy: a build that does not admit the release, or refuses a session, is undone; new log errors are reported', async t => {
+  const f = await fixture(t);
+  f.report = { tested: '1.0.0', refused: [], errors: [] }; let r = await f.deploy(); assert.equal(r.result, 'rolled-back', JSON.stringify(r)); assert.match(r.detail, /admits Codex up to 1\.0\.0, not 1\.1\.0; the previous build is running again/);
+  f.sessions.push({ native: 'old', harness: 'codex', busy: false, pid: process.pid, joined: false });
+  f.report = { tested: '1.1.0', refused: [{ native: 'old', reason: 'Codex 1.1.0 is outside the tested range' }], errors: [] }; r = await f.deploy(); assert.equal(r.result, 'rolled-back'); assert.match(r.detail, /1 Codex session\(s\) are refused/);
+  f.report = { tested: '1.1.0', refused: [{ native: 'new', reason: 'Codex 1.0.9 is outside the tested range' }], errors: [] }; r = await f.deploy(); assert.equal(r.result, 'rolled-back');
+  // A session on yet another release was refused before and still is: not this deploy's doing.
+  f.report = { tested: '1.2.0', refused: [{ native: 'old', reason: 'Codex 1.3.0 is outside the tested range' }], errors: ['Error: x'] }; r = await f.deploy(); assert.equal(r.result, 'deployed', JSON.stringify(r)); assert.match(r.warning, /Error: x/);
+});
+
+test('deploy: the live daemon reports its release, refused sessions and only new errors', async t => {
+  const f = await fixture(t), state = join(f.dir, 's'); await mkdir(state); await writeFile(join(state, 'agentlinkd.log'), 'Error: known 12\nlistening\nError: new one\n');
+  const answers = { hello: { tested: { codex: '1.1.0' } }, candidates: [{ harness: 'codex', native: 'a', code: 'UNTESTED_VERSION', reason: 'Codex 9.9.9 is outside' }, { harness: 'grok', native: 'b', code: 'UNTESTED_VERSION', reason: 'x' }, { harness: 'codex', code: 'HOME_SCREEN', reason: 'y' }] };
+  const server = createServer(c => c.on('data', d => c.end(JSON.stringify({ ok: true, result: answers[JSON.parse(d).method] }) + '\n'))); await new Promise(r => server.listen(join(state, 'tools.sock'), r)); t.after(() => server.close());
+  const r = await liveDaemon(state, f.root, 'none').report();
+  assert.equal(r.tested, '1.1.0'); assert.deepEqual(r.refused, [{ native: 'a', reason: 'Codex 9.9.9 is outside' }]); assert.deepEqual(r.errors, ['Error: known 12', 'Error: new one']);
 });
 
 test('deploy: waits for a working Codex session, a refused one too, and gives up without touching dist/', async t => {

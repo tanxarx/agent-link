@@ -421,6 +421,8 @@ test('watcher repair: neither a run for another release nor the allowlist passes
   const o = withRepairs(f, { result: 'merged', detail: 'still working', commit: 'abc' });
   await f.once({ ...o, force: '0.164.0' });
   assert.equal(readStatus(f.state)['0.165.0'].state, 'merged'); assert.equal(admittedNow(f).includes('0.165.0'), false); assert.equal(f.notes.includes('Codex 0.165.0 repaired'), false); assert.equal(f.deploys.length, 0);
+  // Checked by hand, it still only waits for its deploy: nothing is qualified, repaired again or forgotten.
+  const ran = f.ran.length; await f.once({ force: '0.165.0' }); assert.equal(f.ran.length, ran); assert.equal(readStatus(f.state)['0.165.0'].state, 'merged'); assert.equal(readStatus(f.state)['0.165.0'].repair.commit, 'abc');
   await writeFile(join(f.state, 'codex-admitted.json'), JSON.stringify({ versions: [{ version: '0.165.0', admitted_at: 'x', evidence: 'by hand' }] }));
   await f.once(o); assert.equal(readStatus(f.state)['0.165.0'].state, 'merged'); assert.equal(f.deploys.length, 1, 'its deploy is still tried');
 });

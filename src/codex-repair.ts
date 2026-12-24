@@ -6,10 +6,11 @@
 // directory is never executed and its .git file is never trusted.
 import { spawn } from 'node:child_process';
 import { copyFileSync, cpSync, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { availableParallelism, homedir, loadavg } from 'node:os';
-import { join, resolve } from 'node:path';
+import { availableParallelism, homedir, loadavg, userInfo } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { compareVersions } from './admitted.js';
 import { call } from './ipc.js';
 import { RPC } from './rpc.js';
 
@@ -18,12 +19,18 @@ export type RepairRequest = { version: string; kind: 'differs' | 'failing'; reas
   evidence: string; before?: string; after?: string; root: string; runDir: string };
 /** deployed: live. merged: on main, deploy still to do. environment: no worker did any work, so trying again later repeats
  * nothing. failed: not proven, nothing merged. rolled-back: merged, but the deploy was undone. */
-export type RepairOutcome = { result: 'deployed' | 'merged' | 'environment' | 'failed' | 'rolled-back'; detail: string; pr?: string; worktree?: string } & Partial<Pin>;
-/** What may be deployed: the repair's own merge commit and nothing later. `hold`: why a person has to deploy it. */
-export type Pin = { commit: string; hold?: string };
+export type RepairOutcome = { result: 'deployed' | 'merged' | 'environment' | 'failed' | 'rolled-back'; detail: string; pr?: string; worktree?: string;
+  /** It is live, but the owner should look at something. */
+  warning?: string } & Partial<Pin>;
+/** What may be deployed: the repair's own merge commit and nothing later. `version`: the release it is for, which the new
+ * build must admit. `hold`: why a person has to deploy it. */
+export type Pin = { commit: string; version: string; hold?: string };
 /** `joined` is false for a Codex session agent-link refuses: nobody expects it back, but it must not be interrupted. */
-export type Session = { native: string; harness: string; busy: boolean; pid: number | null; joined: boolean };
-export type DaemonControl = { sessions(): Promise<Session[]>; restart(): Promise<void> };
+export type Session = { native: string; harness: string; busy: boolean; pid: number | null; joined: boolean; name?: string };
+/** What the running daemon says of itself: the newest Codex release it admits, the Codex sessions it refuses for their
+ * release, and errors in its log since the last restart that were not there before. */
+export type Report = { tested: string; refused: { native: string; reason: string }[]; errors: string[] };
+export type DaemonControl = { sessions(): Promise<Session[]>; restart(): Promise<void>; report(): Promise<Report> };
 export type RepairTools = {
   /** The live checks, on the checkout at `root`. */
   live: (root: string, runDir: string) => Promise<{ ok: boolean; detail: string }>;
@@ -89,10 +96,21 @@ export async function primaryProblem(root: string, fetch = true): Promise<string
   if (ahead !== '0') return `the primary checkout is ${ahead} commit(s) ahead of origin/main`;
 }
 
-const SANDBOX = JSON.stringify({ sandbox: { enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: true, allowUnsandboxedCommands: false,
-  excludedCommands: [], network: { allowedDomains: [] } } });
+/** The worker's settings: its commands have no network and write only to the worktree. Neither they nor its file tools read
+ * the owner's files (the live agent-link, logins, other projects, mounted disks): only the worktree, its git record, the
+ * dependencies and Node. */
+export const workerSettings = (root: string, work: string) => JSON.stringify({
+  permissions: { blockReadsOutsideWorkingDirectories: true },
+  sandbox: { enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: true, allowUnsandboxedCommands: false, excludedCommands: [], network: { allowedDomains: [] },
+    filesystem: { denyRead: [homedir(), '/Volumes'], allowRead: [work, join(root, '.git'), join(root, 'node_modules'), dirname(dirname(process.execPath))].flatMap(p => [p, realpathSync(p)]) } } });
+/** How the worker is started; its prompt goes to stdin. */
+export const workerArgs = (root: string, work: string, budgetUsd: number) => ['-p', '--restricted', '--strict-mcp-config', '--settings', workerSettings(root, work), '--permission-mode', 'dontAsk',
+  '--tools', 'Read,Edit,Write,Glob,Grep,Bash', '--allowedTools', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash',
+  '--no-session-persistence', '--max-budget-usd', String(budgetUsd), '--output-format', 'json'];
 /** Only what a login needs: no agent-link state, no tokens from the watcher's environment. */
-const bareEnv = () => Object.fromEntries(['HOME', 'USER', 'LOGNAME', 'PATH', 'TMPDIR', 'LANG', 'SHELL'].flatMap(k => process.env[k] ? [[k, process.env[k]]] : [])) as NodeJS.ProcessEnv;
+const bareEnv = (): NodeJS.ProcessEnv => Object.fromEntries(['HOME', 'USER', 'LOGNAME', 'PATH', 'TMPDIR', 'LANG', 'SHELL'].flatMap(k => process.env[k] ? [[k, process.env[k]]] : []));
+/** The worker cannot read the owner's git, npm and shell settings, and git and npm fail unless told to do without them. */
+export const workerEnv = (): NodeJS.ProcessEnv => ({ ...bareEnv(), GIT_CONFIG_GLOBAL: '/dev/null', XDG_CONFIG_HOME: '/var/empty', npm_config_userconfig: '/dev/null', npm_config_script_shell: '/bin/sh', npm_config_update_notifier: 'false' });
 
 /** For the build and tests: the watcher's environment without what points at the live install or an enclosing test run. */
 const gateEnv = () => ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('AGENT_LINK_') && !/TOKEN|SECRET|API_KEY|SSH_AUTH_SOCK/.test(k) && k !== 'NODE_TEST_CONTEXT')),
@@ -157,7 +175,9 @@ export function testChanges(diff: string, version: string): string[] {
   };
   const sameText = (old: string, now: string) => {
     const put = added(words(old), words(now), (a, b) => a === b || (a === version && isVersion(b)));
-    return put !== undefined && (!put.length || (put.some(isVersion) && put.every(w => isVersion(w) || w === ',')));
+    // Only what is a list already may grow: a single release is an input, and as a list it would no longer be that one.
+    const list = words(old).some((w, i, all) => w === ',' && isVersion(all[i - 1] ?? '') && isVersion(all[i + 1] ?? ''));
+    return put !== undefined && (!put.length || (list && put.some(isVersion) && put.every(w => isVersion(w) || w === ',')));
   };
   /** For everything but brackets and commas: its depth in brackets and its number in the innermost one. */
   const places = (parts: string[]) => {
@@ -183,6 +203,14 @@ export function testChanges(diff: string, version: string): string[] {
   }
   return out;
 }
+/** What may not become public in `text`, or undefined. `names`: the owner's user and session names, as far as main does not
+ * contain them anyway. A path in the home directory is only a tool's own (`~/.codex`), never the owner's. */
+export function unfitToPublish(text: string, names: string[]): string | undefined {
+  if (text.includes(homedir()) || /\/Users\/[A-Za-z]|~\/(?!\.)|\$\{?HOME\}?\/(?!\.)/.test(text)) return 'a home-directory path';
+  if (/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(text)) return 'a session id';
+  if (/co-authored-by:|🤖|\b(?:generated|written|authored|made|created|assisted) (?:with|by|using) (?:an? )?(?:\[?claude|codex|chatgpt|gpt|anthropic|openai|ai\b)/i.test(text)) return 'an AI attribution';
+  if (names.some(n => new RegExp(`(?<![\\w-])${n.replace(/[^\w]/g, '\\$&')}(?![\\w-])`, 'i').test(text))) return 'the name of the owner or of one of the owner\'s sessions';
+}
 /** Whether two builds hold the same files with the same contents. */
 function sameFiles(a: string, b: string): boolean {
   const list = (d: string) => readdirSync(d, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => join(e.parentPath, e.name).slice(d.length)).sort();
@@ -205,7 +233,7 @@ Do this:
 4. Add a test that fails without your fix, in a new file, and a findings document docs/findings-<date>-codex-<release>.md like the earlier ones. State only what you verified; the live checks run after you.
 5. Run npm run build and the tests that work in the sandbox (node --test on single files). Tests that need sockets, tmux or ps fail here; the full suite runs after you.
 
-You may only change src/, test/, docs/ and README.md, and not src/codex-repair.ts, src/codex-watch.ts or their tests. The repository is public: write no home-directory paths, user names or session names. Do not commit.
+You may only change src/, test/, docs/ and README.md, and not src/codex-repair.ts, src/codex-watch.ts or their tests. The repository is public: write no home-directory paths (a tool's own, like ~/.codex, is fine), no user or session names, no session ids, and no note of which tool or model wrote this. Do not commit.
 
 Finish by writing .build/repair/result.json: {"status": "fixed" | "environment" | "cannot", "title": "<imperative commit subject, at most 60 characters, no prefix>", "summary": "<what changed in Codex, what you changed and why, in 2-6 plain sentences>"}. Use "environment" when the logs show the failure was not about agent-link or Codex's behavior (a tool was closed, a login or usage limit, a timeout under load), and "cannot" when you have no fix you believe in, or when a live check in scripts/ itself would have to change.${feedback ? `
 
@@ -316,10 +344,8 @@ export async function repair(q: RepairRequest, tools: RepairTools): Promise<Repa
     const write = async (round: number): Promise<string | undefined> => {
       log(`worker, round ${round}`);
       rmSync(join(kit, 'result.json'), { force: true });
-      const w = await exec(tools.claude ?? 'claude', ['-p', '--restricted', '--strict-mcp-config', '--settings', SANDBOX, '--permission-mode', 'dontAsk',
-        '--tools', 'Read,Edit,Write,Glob,Grep,Bash', '--allowedTools', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash',
-        '--no-session-persistence', '--max-budget-usd', String(tools.budgetUsd ?? 20), '--output-format', 'json'],
-        { cwd: work.path, env: bareEnv(), input: workerPrompt(q, feedback), timeout: t.worker, log: join(runDir, `worker-${round}.log`) });
+      const w = await exec(tools.claude ?? 'claude', workerArgs(root, work.path, tools.budgetUsd ?? 20),
+        { cwd: work.path, env: workerEnv(), input: workerPrompt(q, feedback), timeout: t.worker, log: join(runDir, `worker-${round}.log`) });
       let said: any; try { said = JSON.parse(readFileSync(join(kit, 'result.json'), 'utf8')); } catch { /* none */ }
       // Only a worker that did nothing (a login, a usage limit) may be started again on a later run: it says itself that it
       // cost nothing, or could not be run at all. One that ended without saying so may have worked.
@@ -346,7 +372,10 @@ export async function repair(q: RepairRequest, tools: RepairTools): Promise<Repa
     /** Every gate on the commit, in a checkout the worker never touched. It is reviewed before anything of it runs. */
     const prove = async (tag: string): Promise<string | undefined> => {
       const added = (await git(root, ['diff', base, commit])).split('\n').filter(l => l.startsWith('+')).join('\n') + await git(root, ['log', '--format=%B', `${base}..${commit}`]);
-      if (added.includes(homedir()) || /\/Users\/[A-Za-z]/.test(added)) return 'a home-directory path is in the change or its summary; the repository is public';
+      const names: string[] = [];
+      for (const n of new Set([userInfo().username, ...(await tools.daemon.sessions()).flatMap(s => s.name ?? [])]))
+        if (n.length > 3 && !await git(root, ['grep', '-qiwF', '-e', n, base]).then(() => true, () => false)) names.push(n);
+      const unfit = unfitToPublish(added, names); if (unfit) return `${unfit} is in the change or its summary; the repository is public`;
       const out = testChanges(await git(root, ['diff', '-U0', '--no-renames', '--diff-filter=a', '--text', '--no-ext-diff', '--no-color', base, commit, '--', 'test/']), q.version);
       if (out.length) return `existing test files may only gain table rows and releases, but this was changed:\n${out.join('\n')}`;
       await checkout(fresh, commit); gates = [];
@@ -448,7 +477,7 @@ export async function repair(q: RepairRequest, tools: RepairTools): Promise<Repa
     }
     log(`after the merge: ${String((e as Error)?.message ?? e)}`);
   }
-  return { pr, ...await deploy(root, runDir, tools, { commit: merged!, hold }) };
+  return { pr, ...await deploy(root, runDir, tools, { commit: merged!, version: q.version, hold }) };
 }
 
 /** Deploys exactly the repair's merge commit: fast-forwards the primary checkout to it, builds beside dist/, waits until no
@@ -483,16 +512,28 @@ export async function deploy(root: string, runDir: string, tools: RepairTools, p
     const swap = (from: string, keep: string) => { renameSync(dist, keep); try { renameSync(from, dist); } catch (e) { renameSync(keep, dist); throw e; } };
     const expected = before.filter(s => s.joined);
     const missing = async () => { const now = new Set((await tools.daemon.sessions()).filter(s => s.joined).map(s => s.native)); return expected.filter(s => !now.has(s.native) && (s.pid === null || alive(s.pid))); };
-    const returned = async () => {
+    const refusedBefore = new Set(before.filter(s => !s.joined).map(s => s.native));
+    /** What WORKFLOW.md (section 6) has a person check after a deploy, besides the sessions. */
+    const wrong = (r: Report) => {
+      if (compareVersions(r.tested, pin.version) < 0) return `the daemon admits Codex up to ${r.tested}, not ${pin.version}`;
+      const refused = r.refused.filter(c => !refusedBefore.has(c.native) || c.reason.startsWith(`Codex ${pin.version} `));
+      return refused.length ? `${refused.length} Codex session(s) are refused: ${refused[0]!.reason}` : undefined;
+    };
+    const returned = async (deployed: boolean) => {
       const end = Date.now() + t.back; let left: number | string = 'the daemon did not answer';
-      do { try { left = (await missing()).length; if (!left) return undefined; } catch (e) { left = String((e as Error)?.message ?? e); } await sleep(Math.min(t.poll, 1000)); } while (Date.now() < end);
+      do { try { left = (await missing()).length; if (!left) { const w = deployed ? wrong(await tools.daemon.report()) : undefined; if (!w) return undefined; left = w; } } catch (e) { left = String((e as Error)?.message ?? e); } await sleep(Math.min(t.poll, 1000)); } while (Date.now() < end);
       return typeof left === 'number' ? `${left} of ${expected.length} sessions did not come back` : left;
     };
     swap(next, prev); log(`swapped in the new build; the previous one is ${prev.slice(root.length + 1)}`);
-    const why = await tools.daemon.restart().then(returned, e => `the daemon did not restart: ${e.message}`);
-    if (!why) { log(`${expected.length} sessions are back`); return { result: 'deployed', detail: `deployed; ${expected.length} sessions came back`, ...pin }; }
+    const why = await tools.daemon.restart().then(() => returned(true), e => `the daemon did not restart: ${e.message}`);
+    if (!why) {
+      log(`${expected.length} sessions are back`); await sleep(Math.min(t.poll, 5000));
+      const errors = await tools.daemon.report().then(r => r.errors, e => [String(e.message)]);
+      if (errors.length) log(`new errors in the daemon's log:\n${errors.join('\n')}`);
+      return { result: 'deployed', detail: `deployed; ${expected.length} sessions came back`, ...pin, ...(errors.length ? { warning: `new errors in the daemon's log: ${errors[0]!.slice(0, 200)}` } : {}) };
+    }
     swap(prev, join(root, '.build', `dist-failed-${stamp}`));
-    const after = await tools.daemon.restart().then(returned, e => `the daemon did not restart: ${e.message}`);
+    const after = await tools.daemon.restart().then(() => returned(false), e => `the daemon did not restart: ${e.message}`);
     log(`rolled back: ${why}`);
     return { result: 'rolled-back', ...pin, detail: `the new build was undone: ${why}${after ? `; after restoring the previous build: ${after}` : '; the previous build is running again'}` };
   } catch (e) { return later(String((e as Error)?.message ?? e)); }
@@ -522,8 +563,16 @@ async function working(backend: string, threads: string[]): Promise<Set<string>>
 /** The owner's daemon. A daemon started outside launchd (by a Codex launch right after a reboot) survives `kickstart`,
  * so the recorded process is stopped first when it is not launchd's. */
 export function liveDaemon(state: string, root: string, label: string, backend = join(homedir(), '.codex', 'app-server-control', 'app-server-control.sock')): DaemonControl {
-  const socket = join(state, 'tools.sock'), job = `gui/${process.getuid!()}/${label}`;
+  const socket = join(state, 'tools.sock'), job = `gui/${process.getuid!()}/${label}`, logFile = join(state, 'agentlinkd.log');
+  /** The daemon's log at its last restart here: how long it was, and the errors it already had, without their numbers. */
+  const alike = (l: string) => l.replace(/\d+/g, '#'), errorsIn = (s: string) => s.split('\n').filter(l => /error|exception|fatal/i.test(l) && !/ExperimentalWarning/.test(l));
+  let mark = { size: 0, known: new Set<string>() };
+  const readLog = () => { try { return readFileSync(logFile); } catch { return Buffer.alloc(0); } };
   return {
+    async report() {
+      const hello = await call(socket, { method: 'hello' }) as any, refused = (await call(socket, { method: 'candidates' }) as any[]).filter(c => c.harness === 'codex' && c.native && c.code === 'UNTESTED_VERSION');
+      return { tested: String(hello?.tested?.codex), refused: refused.map(c => ({ native: c.native, reason: String(c.reason) })), errors: errorsIn(readLog().subarray(mark.size).toString()).filter(l => !mark.known.has(alike(l))) };
+    },
     async sessions() {
       const ask = (method: string) => call(socket, { method }).catch(e => { throw new Error(`the daemon did not answer: ${e.message}`); }) as Promise<any[]>;
       const joined = (await ask('endpoints')).filter(e => e.joined && e.harness !== 'service');
@@ -531,7 +580,7 @@ export function liveDaemon(state: string, root: string, label: string, backend =
       const refused = (await ask('candidates')).filter(c => c.harness === 'codex' && c.native && !joined.some(e => e.native === c.native) && (!c.pid || alive(c.pid)));
       const unsure = [...joined.filter(e => e.harness === 'codex' && e.activity === 'unknown'), ...refused].map(e => e.native as string);
       const busy = await working(backend, unsure);
-      return [...joined.map(e => ({ native: e.native, harness: e.harness, pid: e.pid ?? null, joined: true, busy: e.activity === 'busy' || busy.has(e.native) })),
+      return [...joined.map(e => ({ native: e.native, harness: e.harness, name: e.name, pid: e.pid ?? null, joined: true, busy: e.activity === 'busy' || busy.has(e.native) })),
         ...refused.map(c => ({ native: c.native, harness: 'codex', pid: c.pid ?? null, joined: false, busy: busy.has(c.native) }))];
     },
     async restart() {
@@ -546,6 +595,7 @@ export function liveDaemon(state: string, root: string, label: string, backend =
         for (let i = 0; i < 100 && alive(recorded); i++) await sleep(100);
         if (alive(recorded)) throw new Error(`the daemon outside launchd (pid ${recorded}) did not stop`);
       }
+      const old = readLog(); mark = { size: old.length, known: new Set(errorsIn(old.toString()).map(alike)) };
       const r = await exec('launchctl', ['kickstart', '-k', job], { cwd: root });
       if (r.code !== 0) throw new Error(`launchctl kickstart failed: ${tail(r.output, 2)}`);
     },

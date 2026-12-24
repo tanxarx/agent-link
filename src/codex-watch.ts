@@ -200,8 +200,10 @@ export async function watchOnce(o: Options): Promise<void> {
         await concluded(o, status, c.version, entry, { result: 'failed', detail: `the repair was interrupted; what it did is in ${entry.evidence} and may be in a pull request` }, undefined, log);
         continue;
       }
-      if (entry?.state === 'merged' && entry.repair?.commit && o.repairer) {
-        const outcome = await o.repairer.deploy(entry.evidence!, { commit: entry.repair.commit, hold: entry.repair.hold });
+      if (entry?.state === 'merged' && entry.repair?.commit) {
+        // Its repair is on main: what is missing is the deploy, not another check or repair, by hand (--force) either.
+        if (!o.repairer) { log(`${c.version}: its repair is merged and waits to be deployed (${entry.reason})`); continue; }
+        const outcome = await o.repairer.deploy(entry.evidence!, { commit: entry.repair.commit, version: c.version, hold: entry.repair.hold });
         await concluded(o, status, c.version, { ...entry, last_run: new Date().toISOString() }, outcome, join(entry.evidence!, 'surface'), log);
         continue;
       }
@@ -281,7 +283,7 @@ async function concluded(o: Options, status: Record<string, Entry>, version: str
       writeAtomic(admittedFile(o.state), { versions: [...list, { version, admitted_at: new Date().toISOString(), evidence: entry.evidence! }] });
     }
     Object.assign(next, kept === true ? { state: 'admitted', failures: 0, reason: `repaired: ${first}` } : { state: 'merged', reason: `deployed, but not recorded as admitted: ${kept}` });
-    if (!live(entry)) note = [`Codex ${version} repaired`, `agent-link was fixed for it, merged and deployed.${where}`];
+    if (!live(entry)) note = [`Codex ${version} repaired`, `agent-link was fixed for it, merged and deployed.${r.warning ? ` Please look: ${r.warning}.` : ''}${where}`];
   } else if (r.result === 'merged') {
     if (entry.state !== 'merged') note = [`Codex ${version} fix is merged`, `${r.hold ? 'It needs you to deploy it' : 'It deploys at the next chance'}: ${first}.${where}`];
     Object.assign(next, { state: 'merged', reason: first });
