@@ -23,3 +23,20 @@ Reduce time to the last green job, cold and warm. Measure the entire run and the
 - Run 51686964588 passed all 288 original test names and the new partition check in 149 seconds, including two tmux cache misses. The slowest repair job took 101 seconds. The remaining job took 130 seconds, including 45 seconds each of store reads and the comparator. Move these independent files onto the spawn machines.
 - Run 51687642736 passed in 187 seconds. One Mac spent 77 seconds on setup-node before reporting a cache timeout and 46 seconds installing dependencies.
 - Run 51688097915 shared a single clean build. All 289 passed in 104 seconds, using 320 runner-seconds. Next, remove build tools from the archive, parallelize the launcher tests and prepare tmux once alongside the JavaScript build.
+- Run 51688605740 passed 289 tests with a cold tmux cache and warm npm cache in 167 seconds. The once-per-run tmux job took 105 seconds. The two spawn jobs took 47 seconds each. The original main baseline had a warm tmux cache.
+- A local row-by-row comparison caught a difference in fixture event numbers. Insert attempts after live messages to retain the original ordering. The first fixture now matches all 50,011 messages, 50,001 attempts and 100,012 events.
+
+## Finish
+**Candidate**: 9aaa9817adeb
+**Run**: Check every job on the PR head. The PR description records the final warm timings.
+
+### Evidence
+- `ex1`: All 288 original names including repeats, plus one CI test, in each of the first four hosted runs. No skips, cancellations or todos.
+- `ex2`: Compare an ordinary 119-case run to the five routed jobs. Inject one failing test on each side of both large suites and check that each job fails.
+- `ex3`: Wall time spans the first to the last runner log including inter-job waits. Runner time sums job durations. Initial queueing before a runner writes its first line is excluded.
+- `artifact`: A local archive round-trip preserved tracked files, executable fixtures, npm links and emitted JavaScript. 101 tests passed from the extracted tree with build dependencies removed.
+- `fixture`: Compared messages, attempts and events row by row with the first original large store.
+- `lint`: actionlint, ShellCheck for the tmux build, and git whitespace checks.
+
+### Limitations
+Runner speed and availability vary. No test result is cached. Timeouts and traffic to GitHub services still affect wall time. No releases, live agents or running daemons were changed.

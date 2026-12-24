@@ -38,10 +38,6 @@ function history() {
           from_id: i % 2 ? 'ep_a' : 'ep_c', to_id: i % 3 ? 'ep_b' : 'ep_d' }));
     });
   } finally { store.close(); }
-  const db = open(file, { write: true });
-  try {
-    db.exec("INSERT INTO attempts SELECT 'attempt_'||id,id,created,'delivered',NULL FROM messages ORDER BY rowid");
-  } finally { db.close(); }
   seed = file;
   return file;
 }
@@ -50,9 +46,8 @@ function history() {
 function large(t) {
   const file = join(runtime(t), 'mail.sqlite');
   copyFileSync(history(), file);
-  const [counts] = read(file, 'SELECT (SELECT COUNT(*) FROM messages) AS messages, (SELECT COUNT(*) FROM attempts) AS attempts');
-  assert.equal(counts.messages, 50_000);
-  assert.equal(counts.attempts, 50_000);
+  const [{ count }] = read(file, 'SELECT COUNT(*) AS count FROM messages');
+  assert.equal(count, 50_000);
   const store = opened(t, file);
   store.transaction(() => {
     // Live: equal `created` (arrival-order ties), other generations, expired, in flight, open requests (due and not).
@@ -63,6 +58,9 @@ function large(t) {
       { created: NOW - 5, state: 'unknown' }, { created: NOW - 4, state: 'failed', request_state: 'open', kind: 'request', expires_at: NOW - 3 }])
       store.insert(msg(o));
   });
+  // Preserve the original event order: every message first, then the historical attempts in insertion order.
+  const result = write(file, "INSERT INTO attempts SELECT 'attempt_'||id,id,created,'delivered',NULL FROM messages ORDER BY rowid LIMIT ?", count);
+  assert.equal(result.changes, count);
   pending(store, 'msg_inflight');
   return store;
 }

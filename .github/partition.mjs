@@ -1,4 +1,4 @@
-// The two long suites mutate process.env and own real child processes. Run their cases in separate
+// The split suites use process-wide state or own real child processes. Run their cases in separate
 // Node processes, never as concurrent callbacks in one process. Ordinary imports always run everything.
 import { test } from 'node:test';
 

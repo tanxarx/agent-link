@@ -78,8 +78,8 @@ gate as shipped. These local results go into the PR as evidence, because CI cann
 
 **CI** ([`ci.yml`](.github/workflows/ci.yml)) runs on each pull request and each push to `main`. One Ubuntu
 job checks out the commit, runs `npm ci` and the full TypeScript build, then passes a single archive to five
-Intel Mac jobs. It contains tracked files, `dist` and the locked runtime packages after pruning build tools. Each job downloads the
-artifact by ID from that run and verifies its digest. If [the dependency check](.github/portable.mjs) finds a
+Intel Mac jobs. The archive holds the tracked files, `dist` and the locked runtime packages. Each job downloads
+the artifact by ID from that run and verifies its digest. If [the dependency check](.github/portable.mjs) finds a
 platform filter, install script or local link, the archive contains only source and each Mac installs and builds.
 Keep the native path for dependencies that generate or download machine-specific files.
 
@@ -87,9 +87,9 @@ In parallel, an Intel Mac checks out the tmux scripts, restores or builds tmux o
 binary. Only the two spawn jobs wait for it. They receive it alongside the JavaScript archive.
 
 Each of `spawn` and `codex-repair` spans two machines with four isolated Node processes apiece. Cases are
-assigned by registration order, including new table rows and duplicate names. The launcher tests run in two processes on `other`. The spawn machines also run
-store reads and the Codex comparator, one file apiece. `other` picks up every test file without an explicit
-assignment in [the plan](.github/plan.mjs). CI has no secrets, and its logs are public. It does not
+assigned by registration order, including new table rows and duplicate names. The launcher tests run in two
+processes on `other`. The spawn machines also run store reads and the Codex comparator, one file apiece.
+`other` picks up every test file without an explicit assignment in [the plan](.github/plan.mjs). CI has no secrets, and its logs are public. It does not
 replace the live checks, the review or a rehearsal: they need the owner's Codex, Claude or saved state. A test that
 passes here and fails there is often a time limit, since those machines are slower: find out why before raising it. "The
 job was not acquired" means that GitHub had no machine free and nothing was tested: `gh run rerun <run> --failed`.
