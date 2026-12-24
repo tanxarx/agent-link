@@ -77,9 +77,10 @@ node scripts/live-codex.mjs --lifecycle && node scripts/live-codex.mjs --resume-
 gate as shipped. These local results go into the PR as evidence, because CI cannot run them.
 
 **CI** ([`ci.yml`](.github/workflows/ci.yml)) builds every pull request and every push to `main` and runs the whole test
-suite on GitHub's macOS machines, in four parallel jobs. It has no secrets, and its logs are public. It does not
+suite on GitHub's macOS machines, in three parallel jobs. It has no secrets, and its logs are public. It does not
 replace the live checks, the review or a rehearsal: they need the owner's Codex, Claude or saved state. A test that
-passes here and fails there is usually a time limit, since those machines have 3 cores: find out why before raising it.
+passes here and fails there is often a time limit, since those machines are slower: find out why before raising it. "The
+job was not acquired" means that GitHub had no machine free and nothing was tested: `gh run rerun <run> --failed`.
 
 ## 5. Open the PR
 

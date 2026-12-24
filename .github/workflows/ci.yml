@@ -18,21 +18,23 @@ concurrency:
 jobs:
   test:
     name: ${{ matrix.part }}
-    runs-on: macos-26
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        # Together these are `npm test`: `spawn` and `spawn-queue` use one pattern and its opposite, and `other` takes every
-        # file that no other part names, so a new test file always runs.
+        # Together these are `npm test`: `other` takes every file that no other part names, so a new test file always runs.
+        # GitHub is often short of Apple silicon machines and then gives up on a job after 15 minutes, so only the part that
+        # needs one asks for it: Homebrew has no ready-built tmux for Intel.
         include:
           - part: spawn
-            tests: --test-skip-pattern=150,000 test/spawn.test.mjs
-          - part: spawn-queue
-            tests: --test-name-pattern=150,000 test/spawn.test.mjs
+            os: macos-26
+            tests: test/spawn.test.mjs
           - part: codex-repair
+            os: macos-26-intel
             tests: test/codex-repair.test.mjs
           - part: other
+            os: macos-26-intel
             tests: $(ls test/*.test.mjs | grep -vxE 'test/(spawn|codex-repair)\.test\.mjs')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,7 +46,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Install tmux, which spawned workers run in
-        if: startsWith(matrix.part, 'spawn')
+        if: matrix.part == 'spawn'
         run: which tmux || brew install --quiet tmux
       - run: npm run build
       - name: Test
