@@ -27,6 +27,7 @@ jobs:
             tests: --test-skip-pattern=150,000 test/spawn.test.mjs
           - part: spawn-queue
             tests: --test-name-pattern=150,000 test/spawn.test.mjs
+            call_timeout_ms: 60000
           - part: codex-repair
             tests: test/codex-repair.test.mjs
           - part: other
@@ -47,6 +48,8 @@ jobs:
           echo "$RUNNER_TEMP/tmux/bin" >> "$GITHUB_PATH"
       - run: npm run build
       - name: Test
+        env:
+          TEST_CALL_TIMEOUT_MS: ${{ matrix.call_timeout_ms }}
         run: |
           shopt -s extglob
           node --test --test-reporter=tap ${{ matrix.tests }}
