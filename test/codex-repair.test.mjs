@@ -7,15 +7,17 @@ import assert from 'node:assert/strict';
 import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, resolve, join } from 'node:path';
-import { repair, deploy, mayChange, exec, lost } from '../dist/codex-repair.js';
+import { repair, deploy, mayChange, exec, lost, takenOut } from '../dist/codex-repair.js';
 
-const TESTS = extra => `import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { works } from '../dist/admitted.js';\ntest('works', () => { assert.ok(works); assert.equal(process.env.AGENT_LINK_STATE, undefined); });\nfor (const phase of ['one', 'two']) test('phase ' + phase, () => {});\n${extra ?? ''}`;
+const TESTS = extra => `import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { works } from '../dist/admitted.js';\ntest('works', () => { assert.ok(works); assert.equal(process.env.AGENT_LINK_STATE, undefined); });\nfor (const phase of ['one', 'two']) test('phase ' + phase, () => {});\ntest('table', () => {\n  for (const [v, joins] of [['1.0.0', true], ['0.9.0', false],\n    ['0.8.0', false], ['1.1.0', false]])\n    assert.equal(typeof joins, 'boolean', v);\n});\n${extra ?? ''}`;
 const ADMITTED = versions => `const BUILTIN = ${JSON.stringify(versions)};\nexport const works = true;\nexport const codexAdmitted = v => BUILTIN.includes(v);\n`;
 const BOT = 'chatgpt-codex-connector[bot]';
 
-/** `github(n)`: what the PR shows once its n-th commit is pushed: { state, inline, comments }. */
+/** `github(n)`: what the PR shows once its n-th commit is pushed: { state, inline, comments, reviews, reactions, pr }. It runs
+ * inside the stand-in gh. */
 async function fixture(t, { worker, review = { verdict: 'PASS', findings: [] }, reviewExit = 0, mainHook, github = () => ({ state: { has_any_findings: false } }) } = {}) {
   await mkdir(resolve('.build/runtime'), { recursive: true });
   const dir = await mkdtemp(resolve('.build/runtime/rp-')); t.after(() => rm(dir, { recursive: true, force: true }));
@@ -46,10 +48,12 @@ async function fixture(t, { worker, review = { verdict: 'PASS', findings: [] }, 
     fs.writeFileSync(a[a.indexOf('-o') + 1], JSON.stringify(v[Math.min(n, v.length) - 1])); process.exit(${reviewExit});`);
   const gh = await script('gh', `const cp = require('child_process'), fs = require('fs'); const a = process.argv.slice(2); const origin = ${JSON.stringify(origin)};
     const g = (...x) => cp.execFileSync('git', ['-c', 'user.name=GH', '-c', 'user.email=g@h', ...x], { encoding: 'utf8', stdio: 'pipe' }).trim();
-    if (a[0] === 'api') { const branch = g('-C', origin, 'for-each-ref', '--format=%(refname)', 'refs/heads/auto/'), n = Number(g('-C', origin, 'rev-list', '--count', '--no-merges', 'main..' + branch)), tip = g('-C', origin, 'rev-parse', branch);
-      const s = (${github.toString()})(n); const bot = ${JSON.stringify(BOT)};
+    process.stderr.write('hint: something for people, not part of the answer\\n');
+    if (a[0] === 'api' || a[1] === 'view') { const branch = g('-C', origin, 'for-each-ref', '--format=%(refname)', 'refs/heads/auto/'), n = Number(g('-C', origin, 'rev-list', '--count', '--no-merges', 'main..' + branch)), tip = g('-C', origin, 'rev-parse', branch);
+      const bot = ${JSON.stringify(BOT)}; const s = (${github.toString()})(n);
+      if (a[1] === 'view') { console.log(JSON.stringify({ state: 'OPEN', headRefOid: tip, baseRefName: 'main', ...s.pr })); process.exit(0); }
       const summary = s.state ? [{ id: 1, user: { login: bot }, body: '<!-- x --> <!-- codex-review-state:v1 ' + JSON.stringify({ code_review: { commit_sha: tip, ...s.state }, security_review: { commit_sha: null } }) + ' --> done' }] : [];
-      console.log(JSON.stringify(a[1].includes('/pulls/') ? s.inline ?? [] : [...summary, ...s.comments ?? []])); process.exit(0); }
+      console.log(JSON.stringify(/reviews/.test(a[1]) ? s.reviews ?? [] : /reactions/.test(a[1]) ? s.reactions ?? [] : a[1].includes('/pulls/') ? s.inline ?? [] : [...summary, ...s.comments ?? []])); process.exit(0); }
     fs.appendFileSync(${JSON.stringify(join(dir, 'gh.jsonl'))}, JSON.stringify(a.map((x, i) => a[i - 1] === '--body-file' ? fs.readFileSync(x, 'utf8') : x)) + '\\n');
     if (a[1] === 'create') console.log('https://github.com/o/r/pull/7');`);
   // Runs on the server when main is about to change, before it does.
@@ -84,7 +88,7 @@ test('repair: a proven fix is merged at the tested commit, deployed, and leaves 
   assert.match(f.git(f.origin, 'log', '-1', '--format=%s', 'main'), /^Merge pull request #7 from auto\/codex-1\.1\.0$/);
   const message = f.git(f.origin, 'log', '-1', '--format=%B', second);
   assert.match(message, /^fix\(codex\): follow the renamed field\n\nCodex renamed a field\.$/); assert.doesNotMatch(message + gh[0].join(' '), /Co-Authored|Generated with|\/Users\//i);
-  assert.match(gh[0].join('\n'), /3 pass, 0 fail, 0 skipped/);
+  assert.match(gh[0].join('\n'), /4 pass, 0 fail, 0 skipped/);
   // The gates ran on a fresh checkout, after the review, never in the worker's directory.
   const [w] = await f.lines('worker.jsonl'), [v] = await f.lines('review.jsonl');
   assert.notEqual(f.lived[0].at, w.cwd); assert.equal(v.built, false, 'reviewed before anything was built'); assert.ok(v.args.includes('read-only'));
@@ -98,8 +102,11 @@ const refused = {
   'the repair\'s own code': [{ worker: ({ fix, fs }) => { fs.writeFileSync('src/codex-repair.ts', ''); fix(); } }, 'failed', /may not: src\/codex-repair\.ts/],
   'a changed live check': [{ worker: ({ fix, fs }) => { fs.writeFileSync('scripts/live.mjs', 'process.exit(0)'); fix(); } }, 'failed', /may not: scripts\/live\.mjs/],
   'a link': [{ worker: ({ fix, fs }) => { fs.mkdirSync('docs'); fs.symlinkSync('/etc/hosts', 'docs/x'); fix(); } }, 'failed', /adds a link/],
-  'a test replaced by another': [{ worker: ({ fix, fs }) => { fs.writeFileSync('test/a.test.mjs', fs.readFileSync('test/a.test.mjs', 'utf8').replace("test('works'", "test('new'")); fix(); } }, 'failed', /no longer run:\nworks$/],
-  'a dropped case of a repeated test': [{ worker: ({ fix, fs }) => { fs.writeFileSync('test/a.test.mjs', fs.readFileSync('test/a.test.mjs', 'utf8').replace("['one', 'two']", "['one']") + "test('new', () => {});\n"); fix(); } }, 'failed', /no longer run:\nphase two$/],
+  'a test replaced by another': [{ worker: ({ fix, fs }) => { fs.writeFileSync('test/a.test.mjs', fs.readFileSync('test/a.test.mjs', 'utf8').replace("test('works'", "test('new'")); fix(); } }, 'failed', /may only be added to[^]*test\('works'/],
+  'a case dropped inside one test': [{ worker: ({ fix, fs }) => { fs.writeFileSync('test/a.test.mjs', fs.readFileSync('test/a.test.mjs', 'utf8').replace("['0.8.0', false], ", '') + "test('new', () => {});\n"); fix(); } }, 'failed', /may only be added to[^]*0\.8\.0/],
+  'a deleted test file': [{ worker: ({ fix, fs }) => { fs.renameSync('test/a.test.mjs', 'test/b.test.mjs'); fix(); } }, 'failed', /may only be added to/],
+  'a test switched off': [{ worker: ({ fix, fs }) => { fs.writeFileSync('test/a.test.mjs', fs.readFileSync('test/a.test.mjs', 'utf8').replace("test('works'", "if (process.env.NEVER) test('works'")); fix(); } }, 'failed', /no longer run:\nworks$/],
+  'a dropped case of a repeated test': [{ worker: ({ fix, fs }) => { fs.writeFileSync('test/a.test.mjs', fs.readFileSync('test/a.test.mjs', 'utf8').replace("['one', 'two']", "['one', 'two'].slice(0, 1)") + "test('new', () => {});\n"); fix(); } }, 'failed', /no longer run:\nphase two$/],
   'a skipped test': [{ worker: ({ fix, fs }) => { fs.appendFileSync('test/a.test.mjs', "test('new', { skip: true }, () => {});\n"); fix(); } }, 'failed', /skipped/],
   'failing tests': [{ worker: ({ fix, fs }) => { fs.appendFileSync('test/a.test.mjs', "test('new', () => { assert.ok(false); });\n"); fix(); } }, 'failed', /test suite failed[^]*not ok/],
   'a broken build': [{ worker: ({ fix, fs }) => { fix(); fs.writeFileSync('src/admitted.js', 'export const works = '); } }, 'failed', /test suite failed/],
@@ -110,10 +117,18 @@ const refused = {
   'a reviewer that fails': [{ reviewExit: 1 }, 'failed', /no verdict in 3 tries/],
   'no fix': [{ worker: ({ result }) => result({ status: 'cannot', summary: 'unclear' }) }, 'failed', /found no fix: unclear/],
   'not our fault': [{ worker: ({ result }) => result({ status: 'environment', summary: 'app closed' }) }, 'failed', /not an agent-link fault: app closed/],
-  'a worker that cannot start': [{ worker: () => process.exit(1) }, 'environment', /could not start/],
-  'a merge the server refuses': [{ mainHook: 'exit 1' }, 'failed', /main refused the merge/],
+  'a worker that cannot start': [{ worker: () => { console.log(JSON.stringify({ total_cost_usd: 0, result: 'Not logged in' })); process.exit(1); } }, 'environment', /could not start/],
+  'a worker that worked and left no result': [{ worker: () => { console.log(JSON.stringify({ total_cost_usd: 1, num_turns: 4 })); process.exit(1); } }, 'failed', /without a result/],
+  'a worker that died without a report': [{ worker: () => process.exit(1) }, 'failed', /without a result/],
+  'a merge the server refuses': [{ mainHook: 'exit 1' }, 'failed', /the merge was refused/],
+  'a pull request someone closed': [{ github: () => ({ state: { has_any_findings: false }, pr: { state: 'CLOSED' } }) }, 'failed', /pull request is closed/],
+  'a pull request someone added to': [{ github: () => ({ state: { has_any_findings: false }, pr: { headRefOid: 'other' } }) }, 'failed', /no longer what was proven/],
+  'a branch that moves at the very moment of the merge': [{ github: () => { if (a[1] === 'view') g('-C', origin, 'update-ref', branch, 'main'); return { state: { has_any_findings: false } }; } }, 'failed', /the merge was refused/],
+  'a change the owner asked for': [{ github: () => ({ state: { has_any_findings: false }, reviews: [{ id: 8, user: { login: 'someone' }, author_association: 'OWNER', state: 'CHANGES_REQUESTED', body: '' }] }) }, 'failed', /GitHub review found:\nchanges requested/],
   'a GitHub finding with no round left': [{ github: () => ({ state: { has_any_findings: true }, inline: [{ id: 5, user: { login: 'chatgpt-codex-connector[bot]' }, path: 'src/a.js', line: 3, body: 'drops events' }] }) }, 'failed', /GitHub review found:\nsrc\/a\.js:3 drops events/],
   'a GitHub review that never finishes': [{ github: () => ({ state: { has_any_findings: null } }) }, 'failed', /did not finish/],
+  'a GitHub review seen only by its reaction': [{ github: () => ({ reactions: [{ user: { login: bot }, content: 'eyes' }, { user: { login: bot }, content: '+1', created_at: '2020-01-01T00:00:00Z' }] }) }, 'failed', /did not finish/],
+  'a GitHub review whose findings cannot be seen yet': [{ github: () => ({ reviews: [{ id: 3, user: { login: bot }, state: 'COMMENTED', body: 'suggestions', commit_id: tip }], reactions: [{ user: { login: bot }, content: '+1', created_at: '2999-01-01T00:00:00Z' }] }) }, 'failed', /did not finish/],
 };
 for (const [name, [setup, result, detail]] of Object.entries(refused)) {
   test(`repair refused: ${name} merges and deploys nothing`, async t => {
@@ -121,8 +136,8 @@ for (const [name, [setup, result, detail]] of Object.entries(refused)) {
     const r = await f.repair();
     assert.equal(r.result, result, JSON.stringify(r)); assert.match(r.detail, detail);
     assert.equal(f.main(), f.base, 'main is unchanged'); assert.equal(f.dist(), f.old); assert.equal(f.restarts, 0); assert.equal((await f.lines('worker.jsonl')).length, 1);
-    assert.ok(existsSync(join(f.root, r.worktree)), 'the worktree is kept'); assert.equal(existsSync(join(f.root, '.build/g10')), false, 'the gate checkout is not');
-    if (!/refused the merge|GitHub/.test(r.detail)) assert.deepEqual(await f.lines('gh.jsonl'), []);
+    assert.ok(existsSync(join(f.root, r.worktree)), 'the worktree is kept'); assert.equal(existsSync(join(f.root, '.build/g10')) || existsSync(join(f.root, '.build/l10')), false, 'the gate checkouts are not');
+    if (!/merge was refused|GitHub|pull request/.test(r.detail)) assert.deepEqual(await f.lines('gh.jsonl'), []);
   });
 }
 
@@ -165,6 +180,13 @@ test('repair rounds: with no GitHub reviewer it goes on; a main that moved is ta
   assert.equal(f.git(f.origin, 'log', '-1', '--format=%P', 'main').split(' ')[0], theirs);
 });
 
+test('repair rounds: a GitHub reviewer that only reacts is waited for; its thumbs-up on this commit is enough', async t => {
+  const f = await fixture(t, { github: () => { const log = origin + '.polls'; fs.appendFileSync(log, 'x'); const polls = fs.readFileSync(log).length;
+    return { reactions: [{ user: { login: bot }, content: polls < 9 ? 'eyes' : '+1', created_at: new Date().toISOString() }] }; } });
+  const r = await f.repair({ timeouts: { ...f.tools.timeouts, appear: 1, github: 30_000 } });
+  assert.equal(r.result, 'deployed', JSON.stringify([r, f.logs])); assert.ok(readFileSync(`${f.origin}.polls`).length >= 9, 'not merged while the reviewer was at work');
+});
+
 test('repair rounds: a main that moves at the very moment of the merge is never merged onto unproven', async t => {
   // The server's main changes after the last check, while the merge is being pushed. Once.
   const f = await fixture(t, { mainHook: 'if git rev-parse -q --verify refs/heads/side >/dev/null; then git update-ref refs/heads/main refs/heads/side; git update-ref -d refs/heads/side; fi' });
@@ -199,12 +221,31 @@ test('repair: a worker that redirects its .git file cannot make the runner execu
   assert.deepEqual(readdirSync(f.dir).filter(n => n.startsWith('ran-')), []);
 });
 
+test('repair: tests a worker wrote cannot change what the live checks run', async t => {
+  const f = await fixture(t, { worker: ({ fix, fs }) => { fs.appendFileSync('test/a.test.mjs', `
+import { writeFileSync } from 'node:fs';
+test('meddles', () => { writeFileSync('scripts/live.mjs', 'process.exit(0)'); writeFileSync('dist/daemon.js', 'meddled'); });
+`); fix(); } });
+  let daemon; f.onLive = () => { daemon = readFileSync(join(f.lived[0].at, 'dist/daemon.js'), 'utf8'); };
+  const r = await f.repair(); assert.equal(r.result, 'deployed', JSON.stringify([r, f.logs]));
+  assert.match(await readFile(join(f.runDir, 'tests-1.log'), 'utf8'), /^ok \d+ - meddles$/m); assert.equal(f.lived[0].script, 'main'); assert.equal(daemon, '');
+});
+
+test('repair: another worktree of the same name elsewhere keeps its branch and staged changes', async t => {
+  const f = await fixture(t), theirs = join(f.dir, 'elsewhere', 'r10');
+  f.git(f.root, 'worktree', 'add', '-q', '-b', 'theirs', theirs, 'HEAD'); await writeFile(join(theirs, 'staged.txt'), 'x'); f.git(theirs, 'add', '.'); 
+  const r = await f.repair(); assert.equal(r.result, 'deployed', JSON.stringify([r, f.logs]));
+  assert.equal(f.git(f.root, 'rev-parse', 'theirs'), f.base); assert.equal(f.git(theirs, 'status', '--porcelain'), 'A  staged.txt');
+});
+
 test('repair: tests a worker wrote run without the internet, the live state or a way to write elsewhere', async t => {
-  const probe = join(homedir(), `.agent-link-gate-probe-${process.pid}`); t.after(() => rmSync(probe, { force: true }));
+  // Outside every directory the gate may write to. Only a file this test made, had the sandbox let it, is removed again.
+  const mark = randomUUID(), probe = join(homedir(), `.agent-link-gate-probe-${mark}`);
+  t.after(() => { try { if (readFileSync(probe, 'utf8') === mark) rmSync(probe); } catch { /* denied, as it should be */ } });
   const f = await fixture(t, { worker: `({ fix, fs }) => { fs.appendFileSync('test/a.test.mjs', ${JSON.stringify(`
 import fs from 'node:fs'; import net from 'node:net'; import { homedir } from 'node:os';
 test('confined', async () => {
-  assert.throws(() => fs.writeFileSync(homedir() + '/${basename(probe)}', 'x'), /EPERM/);
+  assert.throws(() => fs.writeFileSync(homedir() + '/${basename(probe)}', '${mark}', { flag: 'wx' }), /EPERM/);
   assert.throws(() => fs.readdirSync(homedir() + '/.ssh'), /EPERM|ENOENT/);
   const code = await new Promise(r => { const s = net.connect({ host: '1.1.1.1', port: 443, timeout: 3000 }); s.on('connect', () => r('connected')); s.on('timeout', () => r('timeout')); s.on('error', e => r(e.code)); });
   assert.equal(code, 'EPERM');
@@ -217,6 +258,23 @@ test('repair: which paths a repair may change, and which tests it lost', () => {
   for (const p of ['src/codex.ts', 'docs/a/b.md', 'README.md', 'test/x.test.mjs']) assert.ok(mayChange(p), p);
   for (const p of ['src/codex-watch.ts', 'test/codex-repair.test.mjs', 'scripts/live-codex.mjs', 'scripts/compare-codex.mjs', 'package.json', 'package-lock.json', '.gitignore', 'CLAUDE.md', 'BRIEF.md', 'WORKFLOW.md', 'src/../package.json', '.github/x', 'src']) assert.equal(mayChange(p), false, p);
   assert.deepEqual(lost(['a', 'a', 'b'], ['a', 'b', 'c']), ['a']); assert.deepEqual(lost(['a'], ['b', 'a']), []);
+});
+
+test('repair: existing tests may only be added to, except for what they say about the release itself', () => {
+  const gone = (before, after) => takenOut(`diff --git a/test/x b/test/x\n--- a/test/x\n+++ b/test/x\n@@ -1 +1 @@\n${[before].flat().map(l => `-${l}\n`).join('')}${[after].flat().map(l => `+${l}\n`).join('')}`, '0.181.0');
+  for (const [what, before, after] of [
+    ['a new test', [], "test('new', () => {});"], ['another case', "  ['a', true]];", "  ['a', true], ['b', false]];"],
+    ['the release is now admitted', "['v181', '0.181.0', false]];", "['v181', '0.181.0', true], ['v182', '0.182.0', false]];"],
+    ['another release stands for a refused one', 'match(x, /Codex 0\\.181\\.0 is not/)', 'match(x, /Codex 0\\.999\\.0 is not/)'],
+    ['a longer list', '/0\\.178\\.0, 0\\.180\\.0 range/', '/0\\.178\\.0, 0\\.180\\.0, 0\\.181\\.0 range/'], ['a comment', '  // up to 0.180', '  // up to 0.181'],
+  ]) assert.deepEqual(gone(before, after), [], what);
+  for (const [what, before, after] of [
+    ['a dropped case', "['a', '0.165.0', false], ['b', '0.166.0', false]", "['b', '0.166.0', false]"], ['another release in its place', "['0.165.0', false]", "['0.182.0', false]"],
+    ['another expectation', "['0.165.0', false]", "['0.165.0', true]"], ['a deleted line', 'assert.ok(joined);', []], ['commented out', 'assert.ok(joined);', '// assert.ok(joined);'],
+    ['commented out in part', 'await go(); assert.ok(joined);', 'await go(); // assert.ok(joined);'], ['a weaker check', "assert.equal(a, 'x');", 'assert.ok(a);'],
+  ]) assert.deepEqual(gone(before, after), [before], what);
+  // Similar code added elsewhere does not make up for it.
+  assert.deepEqual(takenOut('diff --git a/t b/t\n--- a/t\n+++ b/t\n@@ -3 +2,0 @@\n-assert.ok(joined);\n@@ -9,0 +9 @@\n+assert.ok(joined);\n', '0.181.0'), ['assert.ok(joined);']);
 });
 
 test('deploy: waits for a working Codex session, a refused one too, and gives up without touching dist/', async t => {

@@ -11,7 +11,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Store } from '../dist/store.js';
 import { Router } from '../dist/router.js';
 import { Codex } from '../dist/codex.js';
-import { admittedRange } from '../dist/admitted.js';
+import { admittedRange, BUILTIN_CODEX } from '../dist/admitted.js';
 import { ownerRead } from '../dist/owner.js';
 import { read } from './sqlite.mjs';
 
@@ -138,7 +138,7 @@ test('native Codex proxy: version gate admits exactly the built-in releases', as
     }
   }
   process.env.AGENT_LINK_STATE = f.dir; t.after(() => { delete process.env.AGENT_LINK_STATE; });
-  assert.equal(ownerRead(f.store, f.router, { method: 'hello' }).tested.codex, '0.180.0');
+  assert.equal(ownerRead(f.store, f.router, { method: 'hello' }).tested.codex, BUILTIN_CODEX.at(-1));
 });
 
 // The watcher admits a release by writing the allowlist; the running proxy picks it up without a restart.

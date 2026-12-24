@@ -10,6 +10,7 @@ import { connect, createServer } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { startDaemon } from '../dist/daemon.js';
+import { BUILTIN_CODEX } from '../dist/admitted.js';
 import { call } from '../dist/ipc.js';
 import { Store } from '../dist/store.js';
 import { Peers, processStart } from '../dist/peers.js';
@@ -48,7 +49,7 @@ test('inspection: capability discovery, retained identities, validation and stru
   assert.equal(hello.api, 1); assert.match(hello.version, /^\d+\.\d+\.\d+/);
   assert.ok(hello.methods.includes('messages')); assert.ok(hello.methods.includes('subscribe'));
   assert.equal(hello.limits.body_max, 16384); assert.equal(hello.limits.hop, f.daemon.router.limits.hop);
-  assert.equal(hello.tested.codex, '0.180.0'); assert.equal(hello.tested.grok, '1.0.52');
+  assert.equal(hello.tested.codex, BUILTIN_CODEX.at(-1)); assert.equal(hello.tested.grok, '1.0.52');
   f.daemon.store.leave(f.b.id);
   assert.ok(!(await f.api('endpoints')).some(e => e.id === f.b.id));
   const left = (await f.api('endpoints', { include_left: true })).find(e => e.id === f.b.id);

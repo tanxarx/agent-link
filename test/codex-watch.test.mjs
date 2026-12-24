@@ -406,11 +406,39 @@ test('watcher repair: without a complete surface nothing is repaired or admitted
 });
 
 test('watcher repair: a merged repair that a person deployed is admitted with its surface', async t => {
-  const f = await fixture(t); f.compare = 'differs';
-  await f.once(withRepairs(f, { result: 'merged', detail: 'deploy it by hand', commit: 'abc', hold: 'by hand' }));
-  // What the deployed build then does: it admits the release itself. Here the allowlist stands in for the built-in list.
-  const evidence = readStatus(f.state)['0.165.0'].evidence; await usableSurface(join(evidence, 'surface'));
-  await writeFile(join(f.state, 'codex-admitted.json'), JSON.stringify({ versions: [{ version: '0.165.0', admitted_at: 'x', evidence: 'by hand' }] }));
+  // The deployed build admits the release itself: 0.173.0 is built in.
+  const f = await fixture(t, { daemon: '0.173.0', standalone: '0.173.0' }), evidence = join(f.state, 'run'); await usableSurface(join(evidence, 'surface'));
+  await writeFile(join(f.state, 'codex-watch.json'), JSON.stringify({ versions: { '0.173.0': { ...PENDING, evidence } } }));
   await f.once(withRepairs(f)); assert.equal(f.repairs.length, 0); assert.equal(f.deploys.length, 0);
-  assert.equal(readStatus(f.state)['0.165.0'].state, 'admitted'); assert.ok(existsSync(join(f.state, 'codex-surface', '0.165.0', 'version.txt')));
+  assert.equal(readStatus(f.state)['0.173.0'].state, 'admitted'); assert.ok(existsSync(join(f.state, 'codex-surface', '0.173.0', 'version.txt')));
+});
+const PENDING = { state: 'merged', failures: 0, attempts: 1, last_run: 'x', reason: 'by hand', repairs: 1, repair: { result: 'merged', detail: 'x', commit: 'abc', hold: 'by hand' } };
+
+test('watcher repair: neither a run for another release nor the allowlist passes a merged repair off as deployed', async t => {
+  const f = await fixture(t), evidence = join(f.state, 'run'); await usableSurface(join(evidence, 'surface'));
+  await writeFile(join(f.state, 'codex-watch.json'), JSON.stringify({ versions: { '0.165.0': { ...PENDING, evidence } } }));
+  const o = withRepairs(f, { result: 'merged', detail: 'still working', commit: 'abc' });
+  await f.once({ ...o, force: '0.164.0' });
+  assert.equal(readStatus(f.state)['0.165.0'].state, 'merged'); assert.equal(admittedNow(f).includes('0.165.0'), false); assert.equal(f.notes.includes('Codex 0.165.0 repaired'), false); assert.equal(f.deploys.length, 0);
+  await writeFile(join(f.state, 'codex-admitted.json'), JSON.stringify({ versions: [{ version: '0.165.0', admitted_at: 'x', evidence: 'by hand' }] }));
+  await f.once(o); assert.equal(readStatus(f.state)['0.165.0'].state, 'merged'); assert.equal(f.deploys.length, 1, 'its deploy is still tried');
+});
+
+test('watcher repair: a deployed repair is recorded as admitted only with its surface, on a later run if need be', async t => {
+  const f = await fixture(t); f.compare = 'differs'; const o = withRepairs(f, { result: 'deployed', detail: 'ok', commit: 'abc' });
+  await mkdir(f.state, { recursive: true }); await writeFile(join(f.state, 'codex-surface'), 'in the way');
+  await f.once(o); const s = readStatus(f.state)['0.165.0'];
+  assert.equal(s.state, 'merged'); assert.match(s.reason, /not recorded as admitted: surface could not be saved/); assert.deepEqual(admittedNow(f), []); assert.deepEqual(f.notes, ['Codex 0.165.0 repaired']);
+  await usableSurface(join(s.evidence, 'surface')); // where the real comparison keeps it
+  await f.once(o); assert.equal(readStatus(f.state)['0.165.0'].state, 'merged'); assert.equal(f.deploys.length, 0, 'not deployed again');
+  await rm(join(f.state, 'codex-surface')); await f.once(o);
+  assert.equal(readStatus(f.state)['0.165.0'].state, 'admitted'); assert.deepEqual(admittedNow(f), ['0.165.0']); assert.equal(f.repairs.length, 1); assert.equal(f.notes.length, 1, 'said once');
+});
+
+test('watcher repair: only live checks failing three times in a row start one, not a surface that cannot be saved', async t => {
+  const f = await fixture(t), o = withRepairs(f, { result: 'failed', detail: 'no fix' }); await mkdir(f.state, { recursive: true }); await writeFile(join(f.state, 'codex-surface'), 'in the way');
+  f.live = 'pass'; for (let i = 0; i < NOTIFY_AFTER + 1; i++) await f.once(o);
+  assert.equal(f.repairs.length, 0); assert.match(readStatus(f.state)['0.165.0'].reason, /^surface: /); assert.deepEqual(admittedNow(f), []);
+  f.live = undefined; for (let i = 1; i < NOTIFY_AFTER; i++) await f.once(o); assert.equal(f.repairs.length, 0, 'the other failures do not count');
+  await f.once(o); assert.equal(f.repairs.length, 1);
 });

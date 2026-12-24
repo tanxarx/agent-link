@@ -47,7 +47,7 @@ it to its own branch if it has to move.
 | If you are changing… | Start here |
 | --- | --- |
 | Which Codex releases may join | [`src/admitted.ts`](src/admitted.ts), [watcher](docs/codex-watch.md), the latest `docs/findings-*-codex-*.md` |
-| What a new Codex release may change | [`src/codex-compare.ts`](src/codex-compare.ts) (the comparison rules stay strict; a person admits a differing release) |
+| What a new Codex release may change | [`src/codex-compare.ts`](src/codex-compare.ts) (the comparison rules stay strict; a release that differs is [repaired](docs/codex-watch.md#repair), or a person admits it) |
 | The Codex proxy, joining, delivery, activity | [`src/codex.ts`](src/codex.ts) |
 | Mailbox, routing, MCP tools, owner API | [`src/store.ts`](src/store.ts), [`src/router.ts`](src/router.ts), [`src/mcp.ts`](src/mcp.ts), [owner API](docs/owner-api.md) |
 | The Codex launcher and install templates | [`src/install.ts`](src/install.ts), [launcher](docs/launcher.md) |

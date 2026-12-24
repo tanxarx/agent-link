@@ -26,7 +26,9 @@ export type Timeouts = Partial<Record<'compare' | 'steady' | 'live', number>>;
 export type Step = { name: string; run: (c: Candidate, ctx: Context) => Promise<Outcome> };
 /** merged: a repair is on main and only its deploy is left. */
 export type Entry = { state: 'admitted' | 'needs-owner' | 'retrying' | 'merged'; failures: number; attempts: number; last_run: string;
-  reason: string; evidence?: string; notified?: boolean; repairs?: number; repair?: RepairOutcome };
+  reason: string; evidence?: string; notified?: boolean; repairs?: number; repair?: RepairOutcome;
+  /** How many times in a row the live checks failed, as opposed to anything a repair could not help. */
+  live?: number };
 export type Repairer = { repair: (q: Omit<RepairRequest, 'root'>) => Promise<RepairOutcome>; deploy: (runDir: string, pin: Pin) => Promise<RepairOutcome> };
 export type Options = { state: string; packages: string; root: string; steps?: Step[]; force?: string; baseline?: string;
   notify?: (title: string, body: string) => void | Promise<void>; settleMs?: number; log?: (line: string) => void; timeouts?: Timeouts; repairer?: Repairer };
@@ -174,12 +176,18 @@ export async function watchOnce(o: Options): Promise<void> {
     const all = installed(o.packages);
     const candidates = o.force
       ? [all.find(c => c.version === o.force) ?? { version: o.force, binary: comparableBinary(o.packages, o.force), daemon: false }]
-      : all.filter(c => !codexAdmitted(c.version, admitted));
-    // A repair that waited for a person to deploy it is finished once this build admits the release.
-    for (const [version, entry] of Object.entries(status)) if (entry.state === 'merged' && !candidates.some(c => c.version === version) && all.some(c => c.version === version))
-      await concluded(o, status, version, entry, { ...entry.repair!, result: 'deployed', detail: 'its deploy was completed by hand' }, join(entry.evidence!, 'surface'), log);
+      // A merged repair still has to be deployed, whatever the allowlist says.
+      : all.filter(c => !codexAdmitted(c.version, status[c.version]?.state === 'merged' ? [] : admitted));
+    // A repair that waited for a person to deploy it is finished once this build itself admits the release; neither the
+    // allowlist nor a run for another release says that. One that is live but could not be recorded is recorded now.
+    const settled = new Set<string>();
+    for (const [version, entry] of Object.entries(status)) if (entry.state === 'merged' && (live(entry) || codexAdmitted(version, [])) && all.some(c => c.version === version)) {
+      settled.add(version);
+      await concluded(o, status, version, entry, live(entry) ? entry.repair! : { ...entry.repair!, result: 'deployed', detail: 'its deploy was completed by hand' }, join(entry.evidence!, 'surface'), log);
+    }
     if (!candidates.length) { log(`nothing to qualify (running: ${all.map(c => c.version).join(', ') || 'none'})`); return; }
     for (const c of candidates) {
+      if (settled.has(c.version)) continue;
       const entry = status[c.version];
       if (entry?.state === 'needs-owner') { log(`${c.version}: waiting for the owner (${entry.reason.split('\n')[0]}); --reset ${c.version} to retry`); continue; }
       if (entry?.state === 'merged' && entry.repair?.commit && o.repairer) {
@@ -202,35 +210,37 @@ export async function watchOnce(o: Options): Promise<void> {
         if (!outcome.ok) { failure = outcome; failed = step.name; }
         surface ??= outcome.surface;
       }
-      const now = new Date().toISOString(), attempts = (entry?.attempts ?? 0) + 1;
+      const now = new Date().toISOString(), attempts = (entry?.attempts ?? 0) + 1, before = entry?.state === 'retrying' ? entry : undefined;
       // Admission holds the invariant: no set of steps admits without a complete surface saved for later comparisons.
       if (!failure) {
         const kept = surface && completeSurface(surface) ? saveSurface(o.state, c.version, surface) : 'no complete surface from the checks';
         if (kept !== true) { failure = { ok: false, detail: kept }; failed = 'surface'; }
       }
+      // A worker can fix neither a missing install, nor a comparison that gave no verdict, nor a surface that was not saved.
+      const lives = failure && !failure.differs && !['install', 'compare', 'surface'].includes(failed) ? (before?.live ?? 0) + 1 : 0;
       if (!failure) {
         const list = readAdmitted(admittedFile(o.state)).filter(a => a.version !== c.version);
         writeAtomic(admittedFile(o.state), { versions: [...list, { version: c.version, admitted_at: now, evidence: runDir }] });
         status[c.version] = { state: 'admitted', failures: 0, attempts, last_run: now, reason: `passed against ${ctx.baseline}`, evidence: runDir };
         await o.notify?.(`Codex ${c.version} admitted`, `It passed agent-link's checks against ${ctx.baseline}; its sessions now join.`);
       // Without the release's complete surface there is nothing to repair against and no baseline to admit it with.
-      } else if (o.repairer && surface && completeSurface(surface) && (failure.differs || (entry?.state === 'retrying' ? entry.failures : 0) + 1 >= NOTIFY_AFTER) && (entry?.repairs ?? 0) < MAX_REPAIRS) {
+      } else if (o.repairer && surface && completeSurface(surface) && (failure.differs || lives >= NOTIFY_AFTER) && (entry?.repairs ?? 0) < MAX_REPAIRS) {
         const started: Entry = { state: 'retrying', failures: failure.differs ? 0 : NOTIFY_AFTER, attempts, last_run: now,
-          reason: failure.differs ? failure.detail : `${failed}: ${failure.detail}`, evidence: runDir, repairs: (entry?.repairs ?? 0) + 1 };
+          reason: failure.differs ? failure.detail : `${failed}: ${failure.detail}`, evidence: runDir, repairs: (entry?.repairs ?? 0) + 1, live: lives };
         // Counted before it starts, so a watcher that dies during a repair cannot start it over and over.
         status[c.version] = started; writeAtomic(statusFile(o.state), { versions: status });
-        const before = ctx.baseline && join(o.state, 'codex-surface', ctx.baseline);
+        const base = ctx.baseline && join(o.state, 'codex-surface', ctx.baseline);
         const outcome = await o.repairer.repair({ version: c.version, kind: failure.differs ? 'differs' : 'failing', reason: started.reason, baseline: ctx.baseline,
-          evidence: runDir, before: before && existsSync(before) ? before : undefined, after: surface, runDir });
+          evidence: runDir, before: base && existsSync(base) ? base : undefined, after: surface, runDir });
         await concluded(o, status, c.version, started, outcome, surface, log);
         continue;
       } else if (failure.differs) {
         status[c.version] = { state: 'needs-owner', failures: 0, attempts, last_run: now, reason: failure.detail, evidence: runDir, notified: true };
         await o.notify?.(`Codex ${c.version} needs your review`, `Not admitted: its protocol ${failure.detail.split('\n')[0]}. Details: ${runDir}`);
       } else {
-        const failures = (entry?.state === 'retrying' ? entry.failures : 0) + 1;
+        const failures = (before?.failures ?? 0) + 1;
         // What was already tried stays on record, or the same repair would start over.
-        status[c.version] = { state: 'retrying', failures, attempts, last_run: now, reason: `${failed}: ${failure.detail}`, evidence: runDir,
+        status[c.version] = { state: 'retrying', failures, live: lives, attempts, last_run: now, reason: `${failed}: ${failure.detail}`, evidence: runDir,
           ...(entry?.repairs ? { repairs: entry.repairs, repair: entry.repair } : {}) };
         if (failures === NOTIFY_AFTER) await o.notify?.(`Codex ${c.version} checks keep failing`,
           `${failed} failed ${failures} times in a row; agent-link keeps retrying. Last: ${failure.detail.split('\n')[0]}`);
@@ -240,20 +250,22 @@ export async function watchOnce(o: Options): Promise<void> {
     }
   } finally { unlock(); }
 }
+/** A repair that is deployed but not yet recorded as admitted. */
+const live = (e: Entry) => e.repair?.result === 'deployed';
 /** Records what a repair or a later deploy came to, admits the release if it is live, and tells the owner. */
 async function concluded(o: Options, status: Record<string, Entry>, version: string, entry: Entry, r: RepairOutcome, surface: string | undefined, log: (s: string) => void) {
   const next: Entry = { ...entry, repair: r }, pr = r.pr ?? entry.repair?.pr; if (pr) next.repair = { ...r, pr };
   const first = r.detail.split('\n')[0]!, where = pr ? ` ${pr}` : '';
   if (r.result === 'deployed') {
     // The build that was deployed admits the release by itself; the file also makes it the next release's baseline, so it
-    // is listed only with its surface.
+    // is recorded only with its surface. Until that is saved the release stays `merged`, and every run tries again.
     const kept = surface && completeSurface(surface) ? saveSurface(o.state, version, surface) : 'no complete surface was kept';
     if (kept === true) {
       const list = readAdmitted(admittedFile(o.state)).filter(a => a.version !== version);
       writeAtomic(admittedFile(o.state), { versions: [...list, { version, admitted_at: new Date().toISOString(), evidence: entry.evidence! }] });
-    } else log(`${version}: ${kept}; later releases compare against an older baseline`);
-    Object.assign(next, { state: 'admitted', failures: 0, reason: `repaired: ${first}` });
-    await o.notify?.(`Codex ${version} repaired`, `agent-link was fixed for it, merged and deployed.${where}`);
+    }
+    Object.assign(next, kept === true ? { state: 'admitted', failures: 0, reason: `repaired: ${first}` } : { state: 'merged', reason: `deployed, but not recorded as admitted: ${kept}` });
+    if (!live(entry)) await o.notify?.(`Codex ${version} repaired`, `agent-link was fixed for it, merged and deployed.${where}`);
   } else if (r.result === 'merged') {
     if (entry.state !== 'merged') await o.notify?.(`Codex ${version} fix is merged`, `${r.hold ? 'It needs you to deploy it' : 'It deploys at the next chance'}: ${first}.${where}`);
     Object.assign(next, { state: 'merged', reason: first });
@@ -266,7 +278,7 @@ async function concluded(o: Options, status: Record<string, Entry>, version: str
     Object.assign(next, { state: waits ? 'needs-owner' : 'retrying', notified: true, reason: `repair ${r.result}: ${r.detail}`, repairs: MAX_REPAIRS });
     await o.notify?.(`Codex ${version} needs you`, `${r.result === 'rolled-back' ? 'Its fix was merged but undone' : 'It could not be repaired safely'}: ${first}.${where}`);
   }
-  status[version] = next; log(`${version}: ${next.state} (${r.result}: ${first})`);
+  status[version] = next; log(`${version}: ${next.state} (${r.result}: ${next.state === 'merged' ? next.reason : first})`);
   writeAtomic(statusFile(o.state), { versions: status });
 }
 /** Runs until nothing is worth retrying soon: a failed live check is tried again after `retryMs`, not at the next
