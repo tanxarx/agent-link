@@ -129,3 +129,23 @@ test('not forwarded: a Codex turn that ended with a status other than completed'
   assert.deepEqual(replies(r.id), []);
   assert.equal(store.message(r.id).request_state, 'open');
 });
+
+test('failure while forwarding: a Codex delivery logs the replaced answer\'s error and proceeds', async t => {
+  const { store, codex, thread, replies, request, tickWithoutFlush } = setup(t);
+  const s = thread('one'); const r = await request(s, 'request');
+  const next = s.send('next', 'notification');
+  const logged = t.mock.method(console, 'error', () => {});
+  const message = store.message.bind(store); let failures = 0;
+  t.mock.method(store, 'message', id => {
+    if (id === r.id && !failures++) throw new Error('lookup failed');
+    return message(id);
+  });
+  s.onRead = () => s.finish(r.turn, 'the answer');
+  await tickWithoutFlush();
+  assert.equal(store.message(next).state, 'delivered');
+  const lines = logged.mock.calls.map(c => String(c.arguments[0]));
+  assert.equal(lines.length, 1, 'the failure is logged once');
+  assert.ok(lines[0].includes(r.id) && lines[0].includes('lookup failed'), lines[0]);
+  await macrotask(); codex.flush();
+  assert.deepEqual(replies(r.id), []);
+});

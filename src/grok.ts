@@ -412,7 +412,7 @@ export class Grok implements Adapter {
     if (replaced?.complete) {
       // Its deferred flush may not have run yet, and the entry is replaced below: forward its answer now. A failure
       // here is about the old answer, so it must not become this delivery's outcome.
-      try { this.flushTurn(endpoint.native, replaced); }
+      try { this.flushTurn(endpoint.native, replaced, true); }
       catch (error) { console.error(`Grok answer to ${replaced.message} not forwarded before the next delivery: ${String(error)}`); }
     }
     const t = new Turn(message.id, endpoint.native, text, leader);
@@ -438,8 +438,9 @@ export class Grok implements Adapter {
 
   /** Forward an automatic answer only for the exact, clean, completed turn whose submission is committed. */
   flush() { for (const [session, t] of this.turns) this.flushTurn(session, t); }
-  /** One session's turn: its stall notice while it runs, or its answer once it is complete. */
-  private flushTurn(session: string, t: Turn) {
+  /** One session's turn: its stall notice while it runs, or its answer once it is complete. A turn whose message cannot
+   * be read is dropped: silently by default, or with the error rethrown (`rethrow`) for a caller that logs it. */
+  private flushTurn(session: string, t: Turn, rethrow = false) {
     if (!t.complete) {
       if (!t.stalled && t.prompt && Date.now() - t.last > this.stallMs) {
         t.stalled = true; t.clean = false;
@@ -448,7 +449,7 @@ export class Grok implements Adapter {
       return;
     }
     let m: Message;
-    try { m = this.store.message(t.message); } catch { this.turns.delete(session); return; }
+    try { m = this.store.message(t.message); } catch (error) { this.turns.delete(session); if (rethrow) throw error; return; }
     if (this.store.inFlight(m.id)) return; // the router's submission result is not committed yet
     if (m.state === 'delivered' && t.prompt && m.turn_id === t.prompt) this.router.completed(m.id, t.prompt, t.answer.trim(), t.clean);
     this.turns.delete(session);

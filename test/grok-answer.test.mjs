@@ -122,3 +122,22 @@ test('not forwarded: a Grok turn that ended with a stop reason other than end_tu
   assert.deepEqual(replies(r.id), []);
   assert.equal(store.message(r.id).request_state, 'open');
 });
+
+test('failure while forwarding: a Grok delivery logs the replaced answer\'s error and proceeds', async t => {
+  const { store, grok, session, replies, request, finishThenTick } = setup(t);
+  const s = session('one'); const r = await request(s, 'request');
+  const next = s.send('next', 'notification');
+  const logged = t.mock.method(console, 'error', () => {});
+  const message = store.message.bind(store); let failures = 0;
+  t.mock.method(store, 'message', id => {
+    if (id === r.id && !failures++) throw new Error('lookup failed');
+    return message(id);
+  });
+  await finishThenTick(() => s.finish(r.turn, 'the answer'));
+  assert.equal(store.message(next).state, 'delivered');
+  const lines = logged.mock.calls.map(c => String(c.arguments[0]));
+  assert.equal(lines.length, 1, 'the failure is logged once');
+  assert.ok(lines[0].includes(r.id) && lines[0].includes('lookup failed'), lines[0]);
+  await macrotask(); grok.flush();
+  assert.deepEqual(replies(r.id), []);
+});
