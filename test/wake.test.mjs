@@ -291,8 +291,8 @@ for (const readiness of ['idle', 'busy', 'gone']) {
   });
 }
 
-for (const readiness of ['idle', 'busy']) {
-  test(`pause: a wake whose probe answers ${readiness} after the mailbox was paused submits nothing`, async t => {
+for (const readiness of ['idle', 'busy', 'gone']) {
+  test(`pause: a wake whose probe answers ${readiness} after the mailbox was paused submits nothing and leaves the message queued`, async t => {
     const f = setup(t), held = f.adapter.hold('probe');
     f.adapter.readiness = readiness; f.adapter.steerable = true;
     const id = f.send('hello'); await macrotask();
@@ -300,8 +300,9 @@ for (const readiness of ['idle', 'busy']) {
     f.store.pause(true);
     held.release(); await f.turn();
     assert.deepEqual(f.log, ['flush', 'probe target']);
-    assert.equal(f.store.message(id).state, 'queued');
+    assert.deepEqual(f.state(id), ['queued', null]);
     assert.deepEqual(f.attempts(id), []);
+    assert.deepEqual(f.store.noticesFor(id), []);
   });
 }
 
@@ -312,7 +313,7 @@ test('shutdown: a delivery started by a tick still completes after stopWakeups()
   assert.deepEqual(f.state(id), ['delivered', null]);
 });
 
-test('failure: a rejected wake is logged once and the next tick still delivers', async t => {
+test('failure: a rejected wake is logged once and later messages are still delivered', async t => {
   await t.test('the flush throws', async t => {
     const f = setup(t, store => new Router(store, undefined, () => { throw new Error('flush failed'); }));
     const logged = t.mock.method(console, 'error', () => {});
@@ -320,6 +321,23 @@ test('failure: a rejected wake is logged once and the next tick still delivers',
     assert.deepEqual(logged.mock.calls.map(c => c.arguments), [['Error: flush failed']]);
     assert.deepEqual(f.state(id), ['queued', null]);
     assert.deepEqual(await f.tick(), ['probe target', 'deliver hello']);
+  });
+  await t.test('the adapter\'s deliver() rejects', async t => {
+    const f = setup(t);
+    const logged = t.mock.method(console, 'error', () => {});
+    const deliver = t.mock.method(f.adapter, 'deliver', async () => { throw new Error('connection lost'); });
+    const id = f.send('hello'); await f.turn(); await macrotask();
+    assert.equal(logged.mock.callCount(), 1);
+    const [line] = logged.mock.calls[0].arguments;
+    assert.ok(line.includes(id) && line.includes('connection lost'), line);
+    assert.deepEqual(f.state(id), ['unknown', 'Error: connection lost']);
+    assert.deepEqual(f.attempts(id), ['unknown']);
+    await f.tick();
+    assert.equal(deliver.mock.callCount(), 1, 'an uncertain submission is not retried');
+    // The same rejection in a tick's delivery is recorded and not logged, as before wakes.
+    const ticked = f.send('ticked'); await f.tick(); await f.turn();
+    assert.deepEqual(f.state(ticked), ['unknown', 'Error: connection lost']);
+    assert.equal(logged.mock.callCount(), 1);
   });
   await t.test('the outcome of a delivery cannot be written', async t => {
     const f = setup(t);
@@ -470,6 +488,24 @@ test('daemon: an explicit cadence never wakes', async t => {
     d.step(); await turn();
     assert.equal(d.store.message(id).state, 'delivered');
   });
+});
+
+test('daemon: the cadence is read once, so options changed during start-up do not turn wakes on', async t => {
+  const settings = { tickMs: false };
+  // `daemon()` copies its settings; the start-up itself must get this object.
+  mkdirSync('.build/runtime', { recursive: true, mode: 0o700 });
+  const dir = mkdtempSync(resolve('.build/runtime/wk-')); settings.state = dir;
+  writeFileSync(join(dir, 'config.json'), JSON.stringify({ codex: false, peers: false, grok: false }));
+  let d; t.after(async () => { await d?.close(); rmSync(dir, { recursive: true, force: true }); });
+  const starting = startDaemon(settings);
+  delete settings.tickMs;
+  d = await starting;
+  const adapter = standIn(); d.router.adapters.set('codex', adapter);
+  const from = endpoint(d.store, 'sender', 'codex'), to = endpoint(d.store, 'target', 'codex');
+  const { id } = d.router.send(from.id, 'k', { to: to.id, kind: 'notification', body: 'hello' });
+  await macrotask(); await d.router.settle();
+  assert.equal(d.settings.tickMs, false);
+  assert.deepEqual(adapter.log, []); assert.equal(d.store.message(id).state, 'queued');
 });
 
 /** Every later use of the store by the router is counted. */

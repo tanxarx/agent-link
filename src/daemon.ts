@@ -50,7 +50,7 @@ export async function startDaemon(settings: DaemonSettings = {}) {
   const dir = resolve(settings.state ?? stateDir());
   const socket = settings.socket ?? (settings.state !== undefined ? join(dir, 'tools.sock') : toolSocket());
   const limits = { ...DEFAULT_LIMITS, ...settings.limits };
-  const tickMs = settings.tickMs ?? 300;
+  const cadence = settings.tickMs, tickMs = cadence ?? 300;
   const admitted = settings.admitted ?? admittedFile(dir);
   await privateDirectory(dir);
   const config = await configuration(dir);
@@ -78,7 +78,7 @@ export async function startDaemon(settings: DaemonSettings = {}) {
     store = new Store(join(dir, 'mail.sqlite'));
     const flushTurns = () => { codex?.flush(); grok?.flush(); };
     // An explicit cadence stays under the caller's control: no wakes.
-    router = new Router(store, limits, settings.tickMs === undefined ? flushTurns : undefined);
+    router = new Router(store, limits, cadence === undefined ? flushTurns : undefined);
     subscriptions = new Subscriptions(store);
     // The gateway consumes status acknowledgements without ever starting an answer turn.
     router.adapters.set('service', { async deliver() { return { state: 'delivered' as const }; } });

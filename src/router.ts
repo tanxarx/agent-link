@@ -112,9 +112,10 @@ export class Router {
       const head = this.store.queueHead(to);
       if (head && ids.has(head.id) && head.expires_at > Date.now()) batch.push(head);
     }
-    await this.deliverBatch(batch, { still: () => this.beforeWake !== undefined, steer: false });
+    await this.deliverBatch(batch, { still: () => this.beforeWake !== undefined && !this.store.paused(), steer: false,
+      rejected: (m, error) => console.error(`delivery of ${m.id} failed; its outcome is unknown: ${String(error)}`) });
   }
-  /** No wake starts after this, and one whose probe is in flight submits nothing. `settle()` waits for that one. */
+  /** No wake starts after this, and one whose probe is in flight changes nothing. `settle()` waits for that one. */
   stopWakeups() {
     this.beforeWake = undefined;
     if (this.wake) clearImmediate(this.wake);
@@ -253,9 +254,11 @@ export class Router {
     this.accepted.clear(); // a full sweep supersedes a pending wake
     await this.deliverBatch(this.store.queued());
   }
-  /** The deliveries of a tick or a wake: at most one job per recipient. A wake passes both options: when `still` is false
-   * once the probe has returned, nothing is submitted; with `steer: false` a busy recipient is never steered. */
-  private async deliverBatch(batch: Message[], { still, steer: steering = true }: { still?: () => boolean; steer?: boolean } = {}) {
+  /** The deliveries of a tick or a wake: at most one job per recipient. Only a wake passes options: when `still` is false
+   * once the probe has returned, the job changes nothing; with `steer: false` a busy recipient is never steered;
+   * `rejected` hears of a submission that threw, once its unknown outcome is recorded. */
+  private async deliverBatch(batch: Message[], { still, steer: steering = true, rejected }:
+    { still?: () => boolean; steer?: boolean; rejected?: (m: Message, error: unknown) => void } = {}) {
     const jobs: Promise<void>[] = [];
     for (const m of batch) {
       if (this.delivering.has(m.to_id) || this.fenced.has(m.to_id)) continue;
@@ -271,7 +274,8 @@ export class Router {
         let attempt: string | undefined;
         try {
           const readiness = adapter.probe ? await adapter.probe(e) : 'idle';
-          // First: closing an adapter makes its probe say `gone`, which must not fail a message the wake only looked at.
+          // First: a wake that shutdown or a pause overtook leaves the message alone, whatever the probe said (closing an
+          // adapter makes it say `gone`).
           if (still && !still()) return;
           // The probe was asynchronous: the receiver may have read this message with `inbox` (or a kill dropped it)
           // meanwhile. Its new state stands; nothing below may overwrite it.
@@ -301,8 +305,11 @@ export class Router {
               : result.state === 'busy' ? { message: { state: 'queued', reason: 'native busy; waiting for idle' } }
               : { message: { state: result.state === 'unknown' ? 'unknown' : 'failed', reason: result.reason ?? result.state }, notice: result.reason ?? result.state }) });
         } catch (error) {
-          if (attempt) this.store.finishSubmission(attempt, m.id, { outcome: 'unknown', message: { state: 'unknown', reason: String(error) },
-            notice: 'native submission uncertain; not retried' });
+          if (attempt) {
+            this.store.finishSubmission(attempt, m.id, { outcome: 'unknown', message: { state: 'unknown', reason: String(error) },
+              notice: 'native submission uncertain; not retried' });
+            rejected?.(m, error);
+          }
           // A failed probe is safe to retry; nothing was submitted.
         } finally { this.delivering.delete(e.id); }
       })();
