@@ -1,13 +1,24 @@
 {
-  "name": "agent-link", "version": "0.3.0", "private": true, "type": "module",
+  "name": "@tanxarx/agent-link", "version": "0.4.0", "type": "module",
   "description": "Durable local messaging between visible coding-agent sessions",
+  "license": "MIT", "author": "Tanuj Sharma",
+  "homepage": "https://github.com/tanxarx/agent-link#readme",
+  "repository": { "type": "git", "url": "git+https://github.com/tanxarx/agent-link.git" },
+  "bugs": { "url": "https://github.com/tanxarx/agent-link/issues" },
+  "publishConfig": { "access": "public" },
   "engines": { "node": ">=22.13" },
   "bin": { "agent-link": "dist/cli.js", "agent-linkd": "dist/daemon.js", "agent-link-mcp": "dist/mcp.js" },
+  "files": [
+    "dist/*.js", "!dist/codex-watch.js", "!dist/codex-repair.js", "!dist/codex-compare.js", "commit.json", "skills",
+    "docs/launcher.md", "docs/owner-api.md", "docs/spawn.md", "CHANGELOG.md", "THIRD_PARTY.md"
+  ],
   "scripts": {
+    "prepack": "node scripts/prepack.mjs", "postpack": "node scripts/prepack.mjs --clean",
     "build": "tsc", "start": "node dist/daemon.js", "cli": "node dist/cli.js",
     "demo": "npm run build && node scripts/demo.mjs",
     "demo:owner": "npm run build && node scripts/demo-owner.mjs",
     "test": "node --test test/*.test.mjs",
+    "test:package": "node --test test/packed.mjs",
     "check:ex1": "node scripts/live-peers.mjs --matrix",
     "check:ex2": "node --test --test-name-pattern='identity|MCP|native stubs' test/router.test.mjs test/mcp.test.mjs test/stubs.test.mjs",
     "check:ex3": "node --test --test-name-pattern='correlation|native Codex proxy|delivery:' test/router.test.mjs test/codex-proxy.test.mjs test/grok.test.mjs",

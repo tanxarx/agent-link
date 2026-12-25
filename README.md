@@ -18,7 +18,7 @@ What it does:
 
 This is a single-user local bridge, not a sandbox or a secure boundary between agents. All twelve routes between the four
 harnesses passed a live run in October 2026 ([evidence and limits](docs/findings-2026-10-15-acceptance.md)); see
-[Validation](#validation) for what is tested now. What changed: [releases](https://github.com/tanxarx/agent-link/releases).
+[Validation](#validation) for what is tested now. What changed: [changelog](CHANGELOG.md).
 
 ## Prerequisites
 
@@ -159,6 +159,43 @@ node dist/cli.js stop
 To undo the setup: stop the daemon that way, remove the `[mcp_servers.agent-link]` and `[mcp_servers.agent-link.env]` tables from
 `~/.codex/config.toml`, remove the `source` line if you added one, and remove the [skill links](#the-agent-link-skill-for-agents)
 if you made them. Your messages stay in `~/.local/state/agent-link`.
+
+## Install the command
+
+The setup above runs agent-link from its checkout. You can install it as a command instead, so that nothing depends on where
+the checkout is. The package is **not on the npm registry yet**, so make it from the checkout, after `npm ci`:
+
+```sh
+npm pack
+npm install -g ./tanxarx-agent-link-0.4.0.tgz
+agent-link --version
+```
+
+Once it is published, `npm install -g @tanxarx/agent-link` will replace the first two lines. That command does not work today.
+Installing changes no settings and starts nothing.
+
+Then follow steps 2 to 5 above, with `agent-link` in place of `node dist/cli.js`, and put the generated files in a folder of your
+own. Use one install or the other: both would serve the same messages.
+
+```sh
+agent-link templates ~/.config/agent-link/install
+cat ~/.config/agent-link/install/codex-mcp.toml
+```
+
+Load the launcher in step 4 with `source ~/.config/agent-link/install/agent-link-codex.zsh`. Generated files contain the paths of
+the install and of Node, so make them again, in a new folder, if either moves. A Node version manager keeps separate global
+packages for each Node version.
+
+To give your agents the [skill](#the-agent-link-skill-for-agents) from the installed package:
+
+```sh
+mkdir -p ~/.claude/skills ~/.agents/skills
+[ -e ~/.claude/skills/agent-link ] || [ -L ~/.claude/skills/agent-link ] || ln -s "$(npm root -g)/@tanxarx/agent-link/skills/agent-link" ~/.claude/skills/agent-link
+[ -e ~/.agents/skills/agent-link ] || [ -L ~/.agents/skills/agent-link ] || ln -s "$(npm root -g)/@tanxarx/agent-link/skills/agent-link" ~/.agents/skills/agent-link
+```
+
+To update, install the new package and run `agent-link stop`. To remove it, [undo the setup](#later-sessions-updates-and-undoing-it),
+then run `npm uninstall -g @tanxarx/agent-link`.
 
 ## Generate and explicitly install templates
 
@@ -458,6 +495,7 @@ do not run them as an ordinary unit-test step.
 
 ## Further reading
 
+- [`CHANGELOG.md`](CHANGELOG.md): what each version changes.
 - [`WORKFLOW.md`](WORKFLOW.md): how a change gets from a goal to the running daemon, and what CI covers.
 - [`docs/spawn.md`](docs/spawn.md): spawned Codex workers, their states, events and limits.
 - [`docs/owner-api.md`](docs/owner-api.md): versioned app socket contract, cursors/events, explicit owner resolution and audit.
@@ -468,3 +506,7 @@ do not run them as an ordinary unit-test step.
 - [`docs/design-overview.md`](docs/design-overview.md), [`docs/diagrams/`](docs/diagrams/): revision-4 design background; dated proposal text is not current validation status.
 - [`docs/`](docs/), [`research/`](research/), [`spikes/`](spikes/): earlier evidence/reviews and throwaway experiments (not production launchers).
 - [`THIRD_PARTY.md`](THIRD_PARTY.md): native Claude peer protocol attribution.
+
+## License
+
+[MIT](LICENSE). The Claude peer protocol helpers are derived from an MIT-licensed project ([notice](THIRD_PARTY.md)).
