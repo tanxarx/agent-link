@@ -212,8 +212,13 @@ start-up; the environment is only a default.
 | `state` | `AGENT_LINK_STATE`, else `~/.local/state/agent-link` |
 | `socket` | `<state>/tools.sock` when `state` is given; else `AGENT_LINK_SOCKET`, else `<state>/tools.sock` |
 | `limits` | `{ pair: 20, window: 600000, hop: 6, ttl: 600000 }`, merged with what is given |
-| `tickMs` | `300`; `false` runs no interval |
+| `tickMs` | `300`, plus delivery on acceptance (below); `false` runs no interval |
 | `admitted` | `<state>/codex-admitted.json`, the file `hello.tested.codex` reports from |
+
+When `tickMs` is not given, a message to a Codex or Grok recipient that is idle and has no older queued message also
+starts delivery as soon as it is accepted, without waiting for the interval. Everything else waits for the interval: busy
+recipients, messages behind older queued mail, and Claude and Pi recipients. Giving `tickMs`, a number (even `300`) or
+`false`, turns this off.
 
 The returned object has `step()`: one scheduler step, the interval's body. A step starts discovery and delivery without
 waiting for them, runs one expiry pass, and drains notices before and after delivery starts. It is a no-op once the
