@@ -8,14 +8,14 @@ import { fileURLToPath } from 'node:url';
 export const version: string = createRequire(import.meta.url)('../package.json').version;
 
 export type Build = { release: boolean; commit?: string; modified?: boolean };
-/** What a checkout is: a release is exactly the commit tagged with its version, with no changed files. */
+/** What a checkout is: a release is exactly the commit tagged with its version, with no changed or added files. */
 export function checkoutBuild(root: string, v = version): Build {
   // Only this folder's own repository. An installed copy may sit inside someone else's.
   if (!existsSync(join(root, '.git'))) return { release: false };
   const { GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, ...env } = process.env;
   const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', env, timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   try {
-    const commit = git('rev-parse', 'HEAD'), modified = git('status', '--porcelain', '--untracked-files=no') !== '';
+    const commit = git('rev-parse', 'HEAD'), modified = git('status', '--porcelain', '--untracked-files=normal') !== '';
     return { release: !modified && git('tag', '--points-at', 'HEAD').split('\n').includes(`v${v}`), commit, modified };
   } catch { return { release: false }; }
 }

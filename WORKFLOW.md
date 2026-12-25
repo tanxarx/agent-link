@@ -206,7 +206,7 @@ and old `.build/dist-prev-*` copies is the owner's call.
 
 `npm pack` makes the published package, `@tanxarx/agent-link`. It always builds `dist/` from clean first
 ([`scripts/prepack.mjs`](scripts/prepack.mjs)), so run it in a worktree, never in the primary checkout: there it would replace the
-live `dist/` outside a deploy. `files` in `package.json` lists what ships, and `test/package.test.mjs` fails when a module is
+live `dist/` outside a deploy. `files` in `package.json` names each file that ships, so a new runtime module has to be added there, and `test/package.test.mjs` fails when a module is
 missing or a maintainer's file slips in. The watcher, the repair and the comparator are built into `dist/` for the primary
 checkout and left out of the package.
 

@@ -26,6 +26,8 @@ test('package: ships the runtime, instructions, notices and user documents, and 
   };
   for (const entry of [...Object.values(pkg.bin), 'dist/pane-session.js']) reach(entry); // the launcher starts pane-session
   assert.ok(runtime.has('dist/anchor.js') && runtime.has('dist/store.js'));
+  // Each file by name: a folder or a pattern would also ship whatever else lies there when someone packs.
+  for (const entry of pkg.files) assert.match(entry, /^[\w./-]+\.(js|md|json)$/, entry);
   assert.deepEqual(shipped, [...runtime, 'CHANGELOG.md', 'LICENSE', 'README.md', 'THIRD_PARTY.md', 'package.json',
     'docs/launcher.md', 'docs/owner-api.md', 'docs/spawn.md', 'skills/agent-link/SKILL.md'].sort());
 });
@@ -64,6 +66,8 @@ test('version: a build names its commit unless it is exactly the tagged release'
   assert.equal(says(), `${pkg.version} (development, ${short})`);
   git('tag', 'v0.0.1'); assert.equal(says(), `${pkg.version} (development, ${short})`, 'another version\'s tag');
   git('tag', `v${pkg.version}`); assert.equal(says(), pkg.version);
+  writeFileSync(join(root, 'added.ts'), ''); assert.equal(says(), `${pkg.version} (development, ${short}, modified)`, 'a file git does not know');
+  rmSync(join(root, 'added.ts')); assert.equal(says(), pkg.version);
   writeFileSync(join(root, 'package.json'), readFileSync('package.json', 'utf8') + '\n');
   assert.equal(says(), `${pkg.version} (development, ${short}, modified)`);
   // Installed: no .git, and the record that packing left.
