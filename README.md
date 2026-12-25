@@ -50,7 +50,7 @@ agent-link daemon when it is not running, so there is no service to install. You
 Superset or tmux.
 
 Use Terminal with zsh, the macOS default (from bash, type `zsh` first). The steps assume the default folders `~/.codex` and
-`~/.claude`.
+`~/.claude`, and [the default state directory](#optional-daemon-configuration-and-environment).
 
 **1. Get it and build it.** Any folder works. Keep the checkout where it is afterwards: the generated files contain its path.
 
@@ -76,11 +76,13 @@ nothing else. The rest let Codex read a trial copy of your configuration with th
 ```sh
 node dist/cli.js templates .build/install
 cat .build/install/codex-mcp.toml
-mkdir -p ~/.codex .build/install/trial
-touch ~/.codex/config.toml
-{ cat ~/.codex/config.toml; echo; cat .build/install/codex-mcp.toml; } > .build/install/trial/config.toml
-CODEX_HOME="$PWD/.build/install/trial" codex mcp list && { echo; cat .build/install/codex-mcp.toml; } >> ~/.codex/config.toml
-rm -rf .build/install/trial
+mkdir -p ~/.codex && touch ~/.codex/config.toml
+trial=$(mktemp -d "$PWD/.build/install/trial.XXXXXX") &&
+  cat ~/.codex/config.toml > "$trial/config.toml" &&
+  { echo; cat .build/install/codex-mcp.toml; } >> "$trial/config.toml" &&
+  CODEX_HOME="$trial" codex mcp list &&
+  { echo; cat .build/install/codex-mcp.toml; } >> ~/.codex/config.toml
+[ -z "$trial" ] || rm -rf "$trial"
 ```
 
 Codex should list `agent-link` as enabled. If it prints an error instead, your configuration was not changed. `duplicate key`
@@ -154,7 +156,7 @@ After updating or rebuilding, stop the running daemon. This ends the process tha
 none does. The next launch starts the new one:
 
 ```sh
-lsof -t ~/.local/state/agent-link/tools.sock | xargs kill
+lsof -t "${AGENT_LINK_SOCKET:-${AGENT_LINK_STATE:-$HOME/.local/state/agent-link}/tools.sock}" | xargs kill
 ```
 
 To undo the setup: stop the daemon that way, remove the `[mcp_servers.agent-link]` and `[mcp_servers.agent-link.env]` tables from

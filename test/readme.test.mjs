@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Store } from '../dist/store.js';
@@ -24,10 +24,11 @@ const python = execFileSync('python3', ['-c', 'import sys; print(sys.executable)
 function stranger(t) {
   mkdirSync('.build', { recursive: true });
   // A one-letter folder: this is the longest socket path of the suite, and it has to stay inside the checkout.
-  const home = [...'abcdefghijklmnopqrstuvwxyz'].map(name => join(realpathSync('.build'), name)).find(dir => {
+  const base = realpathSync('.build');
+  assert.ok(Buffer.byteLength(join(base, 'a/.local/state/agent-link/codex.sock')) < 104, `the checkout path is too long for macOS sockets (WORKFLOW.md, section 1): ${base}`);
+  const home = [...'abcdefghijklmnopqrstuvwxyz'].map(name => join(base, name)).find(dir => {
     try { mkdirSync(dir, { mode: 0o700 }); return true; } catch (error) { if (error.code === 'EEXIST') return false; throw error; } });
   assert.ok(home, 'a free one-letter folder in .build (remove leftovers of killed runs)');
-  assert.ok(Buffer.byteLength(join(home, '.local/state/agent-link/codex.sock')) < 104, `the checkout path is too long for macOS sockets (WORKFLOW.md, section 1): ${home}`);
   // Characters that a pattern or an unquoted path would trip over.
   const checkout = join(home, "my code (1)", "agent's link"), bin = join(home, 'bin'), calls = join(home, 'calls.jsonl');
   for (const dir of [checkout, bin, join(home, 'Projects', 'my-app')]) mkdirSync(dir, { recursive: true });
@@ -53,8 +54,8 @@ exec node -e 'require("fs").appendFileSync(process.env.CALLS, JSON.stringify({ n
   });
   return { home, checkout, state, env, daemon,
     /** Pastes text into a new Terminal shell in the checkout; -i keeps zsh's interactive rules (no trailing comments). */
-    paste(text, shell = ['/bin/zsh', '-f', '-i', '-s']) {
-      const r = spawnSync(shell[0], shell.slice(1), { cwd: checkout, env, input: text, encoding: 'utf8', timeout: 60_000 });
+    paste(text, shell = ['/bin/zsh', '-f', '-i', '-s'], extra = {}) {
+      const r = spawnSync(shell[0], shell.slice(1), { cwd: checkout, env: { ...env, ...extra }, input: text, encoding: 'utf8', timeout: 60_000 });
       return { out: r.stdout, err: r.stderr };
     },
     calls: () => existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : [] };
@@ -84,8 +85,12 @@ test('README first setup: the pasted steps open Codex through a daemon on the de
   assert.deepEqual(status.readiness, { codex: true, peers: true, grok: false }, 'Claude and Codex on, Grok off');
   s.paste(claude);
   assert.deepEqual(s.calls().at(-1).argv, ['--name', 'reviewer']);
-  // The documented way to stop it, and nothing else, ends it cleanly.
-  s.paste(blocks(section('README.md', '### Later sessions, updates and undoing it'))[0]);
+  // The documented way to stop it ends it cleanly, and only it: a shell on another state or socket leaves this one running.
+  const [stop] = blocks(section('README.md', '### Later sessions, updates and undoing it')), running = s.daemon();
+  for (const other of [{ AGENT_LINK_STATE: join(s.home, 'other') }, { AGENT_LINK_SOCKET: join(s.home, 'other', 'tools.sock') }]) s.paste(stop, undefined, other);
+  await sleep(300);
+  assert.equal(s.daemon(), running); process.kill(running, 0);
+  s.paste(stop);
   for (let i = 0; i < 100 && s.daemon(); i++) await sleep(50);
   assert.equal(s.daemon(), undefined);
   assert.ok(existsSync(join(s.state, 'mail.sqlite')), 'stopping keeps the messages');
@@ -95,6 +100,7 @@ test('README first setup: existing settings and Codex configuration are kept, an
   const s = stranger(t), config = join(s.home, '.codex', 'config.toml'), own = join(s.state, 'config.json');
   mkdirSync(join(s.home, '.codex')); writeFileSync(config, 'model = "mine"\n[mcp_servers.other]\ncommand = "other"'); // no final newline
   mkdirSync(s.state, { recursive: true, mode: 0o700 }); writeFileSync(own, '{"grok":{"binary":"grok"}}');
+  const theirs = join(s.checkout, '.build', 'install', 'trial'); mkdirSync(theirs, { recursive: true }); writeFileSync(join(theirs, 'config.toml'), 'keep\n');
   s.paste(settings + connect);
   const once = readFileSync(config, 'utf8'), parsed = toml(config);
   assert.equal(parsed.model, 'mine');
@@ -107,7 +113,11 @@ test('README first setup: existing settings and Codex configuration are kept, an
     writeFileSync(config, text); s.paste(connect);
     assert.equal(readFileSync(config, 'utf8'), text);
   }
-  assert.ok(!existsSync(join(s.checkout, '.build', 'install', 'trial')), 'no copy of the configuration is left behind');
+  // One that cannot be read is not judged by what is missing from it.
+  writeFileSync(config, '[mcp_servers."agent-link"]\ncommand = "old"\n'); chmodSync(config, 0o200); s.paste(connect); chmodSync(config, 0o600);
+  assert.equal(readFileSync(config, 'utf8'), '[mcp_servers."agent-link"]\ncommand = "old"\n');
+  assert.deepEqual(readdirSync(join(s.checkout, '.build', 'install')).filter(name => name.startsWith('trial')), ['trial'], 'its own copies are gone, and nothing else');
+  assert.equal(readFileSync(join(theirs, 'config.toml'), 'utf8'), 'keep\n');
 });
 
 test('README launcher: codex is redefined in the shell that loaded the file, and only there', t => {
@@ -131,8 +141,7 @@ test('README settings: every example keeps Claude and Codex on, and the state ov
     assert.notEqual(example.peers, false, 'peers carries Claude as well as Pi'); assert.notEqual(example.codex, false);
     assert.equal(example.grok, false); assert.doesNotMatch(JSON.stringify(example), /absolute|path\/to|\.sock/);
   }
-  assert.doesNotMatch(setup, /AGENT_LINK_STATE/);
-  for (const text of blocks(readme)) assert.doesNotMatch(text, /AGENT_LINK_STATE|Projects\/agent-link/);
+  for (const text of blocks(readme)) assert.doesNotMatch(text, /AGENT_LINK_(STATE|SOCKET)=|Projects\/agent-link/);
   assert.match(section('README.md', '## Optional daemon configuration and environment'), /\*\*Another state directory \(advanced\)\.\*\*/);
 });
 
