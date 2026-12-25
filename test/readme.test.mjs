@@ -184,9 +184,10 @@ test('README: shell blocks can be pasted into zsh, and links within the page res
   // An interactive zsh does not treat a trailing `# note` as a comment: the words become arguments.
   for (const text of blocks(readme)) assert.doesNotMatch(text, /(^|\s)#\s/m, text);
   const slug = h => h.replace(/^#+ /, '').toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replace(/ /g, '-');
-  const anchors = new Set(readme.replace(/^```[\s\S]*?^```$/gm, '').split('\n').filter(l => /^#+ /.test(l)).map(slug));
-  const pages = [readme, readFileSync('WORKFLOW.md', 'utf8').replace(/\]\(README\.md#/g, '](#')];
-  const used = pages.flatMap(text => [...text.matchAll(/\]\(#([^)]+)\)/g)].map(m => m[1]));
+  const anchors = text => new Set(text.replace(/^```[\s\S]*?^```$/gm, '').split('\n').filter(l => /^#+ /.test(l)).map(slug));
+  const workflow = readFileSync('WORKFLOW.md', 'utf8'), links = (text, to) => [...text.matchAll(to)].map(m => m[1]);
+  const used = links(readme, /\]\(#([^)]+)\)/g);
   assert.ok(used.length > 5);
-  for (const anchor of used) assert.ok(anchors.has(anchor), `no heading for #${anchor}`);
+  for (const anchor of [...used, ...links(workflow, /\]\(README\.md#([^)]+)\)/g)]) assert.ok(anchors(readme).has(anchor), `no heading for #${anchor}`);
+  for (const anchor of links(workflow, /\]\(#([^)]+)\)/g)) assert.ok(anchors(workflow).has(anchor), `no heading for WORKFLOW.md#${anchor}`);
 });
