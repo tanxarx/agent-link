@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { Store, type Endpoint, type Message, type Candidate } from './store.js';
 import { Router, type Adapter, type Delivery } from './router.js';
 import { RPC, NativeError } from './rpc.js';
+import { version as packageVersion } from './version.js';
 
 /** Grok builds whose leader protocol was observed live (docs/findings-2026-10-15-grok.md). */
 export const VALIDATED_GROK = /^1\.0\.52$/;
@@ -249,7 +250,7 @@ export class Grok implements Adapter {
       try {
         const init = await rpc.call('initialize', { protocolVersion: 1,
           clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-          clientInfo: { name: 'agent-link', version: '0.3.0' } });
+          clientInfo: { name: 'agent-link', version: packageVersion } });
         const version = String(init?._meta?.agentVersion ?? 'unknown');
         if (!VALIDATED_GROK.test(version)) {
           if (!this.versions.has(version)) this.diagnostic(`Grok ${version} not validated; native joining refused`);
