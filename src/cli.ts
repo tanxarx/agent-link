@@ -8,12 +8,17 @@ import { join, resolve } from 'node:path';
 import { templates } from './install.js';
 import { fileURLToPath } from 'node:url';
 import { ensureDaemon } from './ensure.js';
+import { stopDaemon } from './stop.js';
 import { workerCommand } from './spawn.js';
 const [command = 'help', id, action, ...flags] = process.argv.slice(2);
 async function ensure() { console.log(await ensureDaemon()); }
 try {
-  if (command === 'help' || command === '--help') console.log(`agent-link\n  status | list | pause | resume | trace [message_id] | ensure | templates [output-dir]\n  hello | candidates | endpoints [--include-left] | messages ['{"after_seq":0,"limit":100}']\n  subscribe [after_seq] | resolve <message_id> <done|drop|resend> [--confirm-duplicate]\n  spawn codex --name <name> --cwd <dir> [--scope <owner scope>] [--worktree <path>] [--env K=V]... [--model M] [--effort E]\n    [--request-id <id>] [--timeout 90s] [--orchestrator <endpoint>] [--hang-minutes 20] [--codex-bin <path>] --json\n  kill <worker> [--remove-worktree] --json | workers [--all] [--name <worker>] --json | escalations --json\nState directory: AGENT_LINK_STATE (default ~/.local/state/agent-link).\nStart: node dist/daemon.js\nOffline demo: npm run demo\nCodex TUIs must use the native proxy printed by ensure, not the upstream daemon.\nConfiguration: <state>/config.json; set codex, peers or grok to false to disable discovery.`);
+  if (command === 'help' || command === '--help') console.log(`agent-link\n  status | list | pause | resume | trace [message_id] | ensure | stop | templates [output-dir]\n  hello | candidates | endpoints [--include-left] | messages ['{"after_seq":0,"limit":100}']\n  subscribe [after_seq] | resolve <message_id> <done|drop|resend> [--confirm-duplicate]\n  spawn codex --name <name> --cwd <dir> [--scope <owner scope>] [--worktree <path>] [--env K=V]... [--model M] [--effort E]\n    [--request-id <id>] [--timeout 90s] [--orchestrator <endpoint>] [--hang-minutes 20] [--codex-bin <path>] --json\n  kill <worker> [--remove-worktree] --json | workers [--all] [--name <worker>] --json | escalations --json\nState directory: AGENT_LINK_STATE (default ~/.local/state/agent-link).\nStart: node dist/daemon.js\nOffline demo: npm run demo\nCodex TUIs must use the native proxy printed by ensure, not the upstream daemon.\nConfiguration: <state>/config.json; set codex, peers or grok to false to disable discovery.`);
   else if (command === 'ensure') await ensure();
+  else if (command === 'stop') {
+    const pid = await stopDaemon(stateDir());
+    console.log(pid ? `Stopped the agent-link daemon (process ${pid}). Messages are kept in ${stateDir()}.` : `No agent-link daemon is running for ${stateDir()}.`);
+  }
   else if (['spawn', 'kill', 'workers', 'escalations'].includes(command)) process.exitCode = await workerCommand(command, process.argv.slice(3));
   else if (command === 'templates') {
     const directory = resolve(id ?? '.build/install');

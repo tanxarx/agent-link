@@ -130,6 +130,9 @@ duplicate Start is possible) and reports the session's end when Codex exits.
   agent-linkd if it isn't running (or confirm the launchd one is) and its Codex native proxy is
   listening; print **only** the proxy's absolute socket path and a newline on stdout; on any failure
   print the reason on stderr and exit non-zero. The launcher passes the exit status through.
+- `agent-link stop`: stop the daemon recorded in the state directory's `daemon.json`, only if that pid is still the process
+  that wrote the record. Prints what it did; exits 0 when none is running, non-zero when it cannot tell. It ignores
+  `AGENT_LINK_SOCKET`. A launchd service with `KeepAlive` starts again: use `launchctl` for that one.
 - The proxy socket path must not contain a newline. The TUI connects to `unix://<proxy>`, never to
   the backend daemon socket.
 - `node <root>/dist/cli.js templates [output-directory]` writes the generated files into the
