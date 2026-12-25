@@ -333,17 +333,18 @@ test('plan: a worker is found by name through workers_name, by request id throug
   assert.deepEqual(store.workerById('wk_7'), store.workers().find(w => w.id === 'wk_7')); assert.equal(store.workerById('old7'), undefined);
   assert.equal(store.workerByRequest('req_live').id, 'wk_live', 'also when that worker has ended');
   assert.deepEqual(store.workerByRequest('req_7'), store.workerById('wk_7')); assert.equal(store.workerByRequest('wk_7'), undefined);
-  const byName = plan(store, 'workerByName', 'w', 'w'), byRequest = plan(store, 'workerByRequest', 'x'), byId = plan(store, 'workerById', 'x');
+  const byName = plan(store, 'workerByName', 'w', 'w', 'w', 'w', 'w'), byRequest = plan(store, 'workerByRequest', 'x', 'x'), byId = plan(store, 'workerById', 'x');
   // SQLite's own indexes: the first is the TEXT primary key, the second UNIQUE(request_id).
-  assert.match(byName, /USING (COVERING )?INDEX workers_name \(name=\?\)/, byName); assert.match(byName, /INDEX sqlite_autoindex_workers_1 \(id=\?\)/, byName);
-  assert.match(byRequest, /SEARCH workers USING INDEX sqlite_autoindex_workers_2 \(request_id=\?\)/, byRequest);
+  assert.match(byName, /USING (COVERING )?INDEX workers_name \(name=\?\)/, byName); assert.match(byName, /INDEX sqlite_autoindex_workers_1 \(id>\? AND id<\?\)/, byName);
+  assert.match(byName, /USING (COVERING )?INDEX workers_name \(name>\? AND name<\?\)/, byName);
+  assert.match(byRequest, /SEARCH workers USING INDEX sqlite_autoindex_workers_2 \(request_id>\? AND request_id<\?\)/, byRequest);
   assert.match(byId, /SEARCH workers USING INDEX sqlite_autoindex_workers_1 \(id=\?\)/, byId);
   for (const p of [byName, byRequest, byId]) assert.doesNotMatch(p, /SCAN workers/, p);
 });
 
 test('plan: joined aliases read only joined endpoints', t => {
   const store = endpointHistory(t);
-  const aliases = value => read(files.get(store), READS.joinedAliases, value, value).map(e => e.id);
+  const aliases = value => read(files.get(store), READS.joinedAliases, value, value, value, value).map(e => e.id);
   const old = value => ids(store.endpoints().filter(e => e.joined && (e.name === value || e.native === value)));
   const joined = store.joinedEndpoints(), left = store.endpoints().find(e => !e.joined);
   const [first, second, third] = joined;
@@ -353,7 +354,7 @@ test('plan: joined aliases read only joined endpoints', t => {
   store.rename(third.id, first.native); store.rename(left.id, first.native);
   assert.deepEqual(aliases(first.native), [first.id, third.id]);
   for (const value of [first.name, first.native, second.native, third.native, left.name, left.native, 'missing']) assert.deepEqual(aliases(value), old(value), value);
-  const p = plan(store, 'joinedAliases', 'x', 'x');
+  const p = plan(store, 'joinedAliases', 'x', 'x', 'x', 'x');
   assert.match(p, /SEARCH endpoints USING INDEX endpoints_joined \(joined=\?\)/, p);
   assert.doesNotMatch(p, /SCAN endpoints/, p); assert.doesNotMatch(p, /TEMP B-TREE/, p);
   // resolve() over those rows: the results and the error texts of the filter over every joined endpoint.
@@ -362,11 +363,12 @@ test('plan: joined aliases read only joined endpoints', t => {
   refused(first.native, `ambiguous target: ${first.name} (${first.id}), ${first.native} (${third.id})`);
   store.rename(second.id, first.id); assert.equal(store.resolve(first.id).id, first.id, 'an exact id wins over a name');
   for (const value of [left.id, left.native, 'missing', `${left.id}@${left.generation}`, 'ep_missing@1', 7, undefined, null]) refused(value, `no joined target: ${value}`);
-  refused([`${first.id}@1`], `no joined target: ${first.id}@1`);
+  assert.deepEqual(store.resolve([`${first.id}@1`]), first, 'the token is recognised in any value whose text is one');
   assert.deepEqual(store.resolve(`${first.id}@1`), first);
   const again = store.join({ ...first, binding: 'restarted' });
   assert.equal(again.generation, 2); assert.equal(store.resolve(`${first.id}@2`).id, first.id);
   refused(`${first.id}@1`, `target ${first.id} restarted (now generation 2, not 1); it may not know this conversation`);
+  refused([`${first.id}@1`], `target ${first.id} restarted (now generation 2, not 1); it may not know this conversation`);
 });
 
 test('plan: queue heads walk recipients through queue_target', t => {
@@ -413,4 +415,95 @@ test('plan: the per-recipient inbox read uses queue_target', t => {
   }
   // Expiry's narrower rows: the six columns of exactly the rows of live(), in its order.
   assert.deepEqual(store.expiryRows().map(m => ({ ...m })), store.live().map(({ id, to_id, to_gen, expires_at, state, request_state }) => ({ id, to_id, to_gen, expires_at, state, request_state })));
+});
+
+// The lookups before the narrow reads: strict comparison of the values read back from the whole table. SQLite's own
+// comparison differs for text with a NUL (read back only up to it) and for a lone surrogate (bound as U+FFFD).
+const before = {
+  resolve(store, value) {
+    const peers = store.endpoints().filter(e => e.joined);
+    const at = /^(ep_[^@\s]+)@(\d+)$/.exec(value);
+    if (at) {
+      const e = peers.find(e => e.id === at[1]);
+      if (!e) throw new Error(`no joined target: ${value}`);
+      if (e.generation !== Number(at[2])) throw new Error(`target ${at[1]} restarted (now generation ${e.generation}, not ${at[2]}); it may not know this conversation`);
+      return e;
+    }
+    let hits = peers.filter(e => e.id === value);
+    if (!hits.length) hits = peers.filter(e => e.name === value || e.native === value);
+    if (hits.length !== 1) throw new Error(hits.length ? `ambiguous target: ${hits.map(e => `${e.name} (${e.id})`).join(', ')}` : `no joined target: ${value}`);
+    return hits[0];
+  },
+  findWorker(store, value) {
+    const rows = store.workers().filter(w => w.name === value || w.id === value);
+    return rows.findLast(w => LIVE_WORKER.includes(w.state)) ?? rows.at(-1);
+  },
+  workerByRequest: (store, value) => store.workers().find(w => w.request_id === value),
+};
+const outcome = run => { try { return { value: run() }; } catch (error) { return { error: error.message }; } };
+/** The Store's answer, checked against the lookup it replaced. */
+const same = (store, lookup, value) => {
+  const got = outcome(() => store[lookup](value));
+  assert.deepEqual(got, outcome(() => before[lookup](store, value)), `${lookup} ${JSON.stringify(value)}`);
+  return got;
+};
+const TEXTS = ['', 'rex', 'rex\0', 'rex\0y', 'rex\0z', 'rex\u0001', 'rexy', 're', 'Rex', 'a\uFFFD', 'a\uD800', 'a\uDC00', 'a\uFFFD\0y', 'a\u{1F600}', '\0', '\0y', '\uFEFFrex'];
+
+test('lookups: resolve() matches the strict comparison for NUL suffixes, lone surrogates and array-wrapped tokens', t => {
+  const store = opened(t, join(runtime(t), 'mail.sqlite'));
+  const add = (name, native, harness = 'codex') => store.join({ native, harness, name, cwd: '/', binding: 'b', seen: NOW });
+  const rex = add('rex', 'n1');
+  assert.equal(same(store, 'resolve', 'rex').value.id, rex.id);
+  const suffixed = add('rex\0y', 'n2');
+  assert.equal(same(store, 'resolve', 'rex').error, `ambiguous target: rex (${rex.id}), rex (${suffixed.id})`);
+  store.leave(rex.id); assert.equal(same(store, 'resolve', 'rex').value.id, suffixed.id, 'the suffixed name alone is found by what it reads back as');
+  same(store, 'resolve', 'rex\0y');
+  // A name and a native id that differ only by a NUL suffix, either way round.
+  const named = add('tom', 'n3'), native = add('other', 'tom\0x');
+  assert.equal(same(store, 'resolve', 'tom').error, `ambiguous target: tom (${named.id}), other (${native.id})`);
+  const named2 = add('ann\0x', 'n4'), native2 = add('other', 'ann');
+  assert.equal(same(store, 'resolve', 'ann').error, `ambiguous target: ann (${named2.id}), other (${native2.id})`);
+  // A lone surrogate is not the replacement character that SQLite would compare it as.
+  const replaced = add('a\uFFFD', 'n\uFFFD');
+  assert.equal(same(store, 'resolve', 'a\uFFFD').value.id, replaced.id); assert.equal(same(store, 'resolve', 'n\uFFFD').value.id, replaced.id);
+  assert.match(same(store, 'resolve', 'a\uD800').error, /^no joined target/); assert.match(same(store, 'resolve', 'n\uDC00').error, /^no joined target/);
+  // The token is matched on the raw value: an array holding one is read as that token, current or stale.
+  assert.equal(same(store, 'resolve', [`${named.id}@1`]).value.id, named.id);
+  store.join({ ...named, binding: 'restarted' });
+  assert.match(same(store, 'resolve', [`${named.id}@1`]).error, /restarted \(now generation 2, not 1\)/);
+  assert.equal(same(store, 'resolve', [`${named.id}@2`]).value.id, named.id);
+  for (const value of [[named.id], ['tom'], [`${rex.id}@1`], `${named.id}\0@2`, `${named.id}\uD800@2`, `${named.id}\0`, `${named.id}\uD800`, 7, null, undefined, {}, []]) same(store, 'resolve', value);
+  // Every pair of a stored name and a looked-up value, then the same texts as native ids.
+  TEXTS.forEach((text, i) => { add(text, `t${i}`); if (i % 3 === 0) add(text, `u${i}`, 'claude'); });
+  for (const value of TEXTS) same(store, 'resolve', value);
+  for (const e of store.joinedEndpoints()) store.leave(e.id);
+  for (const text of ['rex\0y', 'a\uFFFD', '\uFEFFrex', '', 'rex\u0001']) add('x', text);
+  for (const value of TEXTS) same(store, 'resolve', value);
+});
+
+test('lookups: workers by name, id and request id match the strict comparison for NUL suffixes and lone surrogates', t => {
+  const { store, add } = workerHistory(t);
+  add('wk_job', 'w', 'exited', NOW, 'job\0x');
+  assert.equal(same(store, 'workerByRequest', 'job').value.id, 'wk_job', 'a request id is what it reads back as');
+  assert.equal(same(store, 'workerByRequest', 'job\0x').value, undefined);
+  add('wk_job2', 'w', 'exited', NOW - 1, 'job'); assert.equal(same(store, 'workerByRequest', 'job').value.id, 'wk_job2', 'the first by created');
+  add('wk_rep', 'w', 'exited', NOW, 'r\uFFFD');
+  assert.equal(same(store, 'workerByRequest', 'r\uFFFD').value.id, 'wk_rep'); assert.equal(same(store, 'workerByRequest', 'r\uD800').value, undefined);
+  // Names and ids, ended: the newest of the plain and the suffixed ones, whichever that is.
+  add('wk_r1', 'rex', 'exited', NOW); assert.equal(same(store, 'findWorker', 'rex').value.id, 'wk_r1');
+  add('wk_r2', 'rex\0y', 'exited', NOW); assert.equal(same(store, 'findWorker', 'rex').value.id, 'wk_r2', 'equal created: the later row');
+  add('wk_r3', 'rex', 'failed', NOW + 1); assert.equal(same(store, 'findWorker', 'rex').value.id, 'wk_r3');
+  add('rex\0first', 'other', 'exited', NOW + 2); assert.equal(same(store, 'findWorker', 'rex').value.name, 'other');
+  add('wk_r4', 'rex\0z', 'starting', NOW - 9); assert.equal(same(store, 'findWorker', 'rex').value.id, 'wk_r4', 'a live one wins');
+  add('wk_r5', 'a\uFFFD', 'exited', NOW);
+  assert.equal(same(store, 'findWorker', 'a\uFFFD').value.id, 'wk_r5'); assert.equal(same(store, 'findWorker', 'a\uD800').value, undefined);
+  // Each stored text against each looked-up value, with ended and then live rows, in mixed `created` order. Texts that
+  // SQLite stores as the same bytes (lone surrogates) cannot both be a unique request id.
+  const unique = TEXTS.filter(text => text.isWellFormed());
+  TEXTS.forEach((text, i) => { add(`wk_t${i}`, text, 'exited', NOW + i * 7 % 5); add(`wk_u${i}`, text, 'failed', NOW + i * 3 % 5); });
+  unique.forEach((text, i) => add(`${text}id`, `n${i}`, 'exited', NOW + i % 3, text));
+  unique.forEach((text, i) => { if (text) add(text, `m${i}`, 'killed', NOW + i % 4); });
+  const lookups = () => { for (const value of [...TEXTS, 7, null, undefined, ['rex']]) same(store, 'findWorker', value); };
+  lookups(); for (const value of TEXTS) same(store, 'workerByRequest', value);
+  add('wk_l1', 'rex\0y', 'ready', NOW); add('wk_l2', 'a\uFFFD\0y', 'spawning', NOW); lookups();
 });

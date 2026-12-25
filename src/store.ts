@@ -78,16 +78,22 @@ export const READS = Object.freeze({
   endpointById: 'SELECT * FROM endpoints WHERE id=?',
   endpointByNative: 'SELECT * FROM endpoints WHERE harness=? AND native=?',
   joinedEndpoints: 'SELECT * FROM endpoints WHERE joined=1 ORDER BY rowid',
-  joinedAliases: 'SELECT * FROM endpoints WHERE joined=1 AND (name=? OR native=?) ORDER BY rowid',
+  // Lookups by a caller's text select candidates only; the Store then compares the values it read back with ===. The two
+  // differ: node:sqlite reads a stored text up to its first NUL, and binds a lone surrogate as U+FFFD. So the candidates
+  // for X are X and X followed by a NUL and anything: the range from X up to X with a character 1 added.
+  joinedAliases: `SELECT * FROM endpoints WHERE joined=1 AND
+    ((name>=? AND name<?||char(1)) OR (native>=? AND native<?||char(1))) ORDER BY rowid`,
   // Worker reads for the monitor, lookups and reservations: ended workers are never deleted. The states are LIVE_WORKER,
   // written as in the workers_live index, which SQLite uses only for the same condition.
   liveWorkers: "SELECT * FROM workers WHERE state IN ('spawning','starting','ready') ORDER BY created,rowid",
   workerById: 'SELECT * FROM workers WHERE id=?',
-  workerByRequest: 'SELECT * FROM workers WHERE request_id=?',
-  // The most recent row whose name or id is the value: the newer of the newest one with that name and the one with that id.
+  workerByRequest: 'SELECT * FROM workers WHERE request_id>=? AND request_id<?||char(1) ORDER BY created,rowid',
+  // The most recent candidate by name or id. The name is split in two so that a long history of one name is not sorted.
+  // One row is enough: every candidate's name (or id) reads back as the same text, so all of them match or none does.
   workerByName: `SELECT * FROM workers WHERE rowid IN (
       (SELECT rowid FROM workers WHERE name=? ORDER BY created DESC,rowid DESC LIMIT 1),
-      (SELECT rowid FROM workers WHERE id=?))
+      (SELECT rowid FROM workers WHERE name>? AND name<?||char(1) ORDER BY created DESC,rowid DESC LIMIT 1),
+      (SELECT rowid FROM workers WHERE id>=? AND id<?||char(1) ORDER BY created DESC,rowid DESC LIMIT 1))
     ORDER BY created DESC,rowid DESC LIMIT 1`,
   noticesFor: 'SELECT reason,sent FROM notices WHERE message_id=?',
   traceAttempts: 'SELECT * FROM attempts WHERE message_id=?',
@@ -270,18 +276,19 @@ export class Store {
     this.#db.prepare('UPDATE endpoints SET activity=? WHERE id=? AND joined=1').run(activity ?? 'unknown', id);
   }
   resolve(value: string): Endpoint {
-    if (typeof value !== 'string') throw new Error(`no joined target: ${value}`);
     // The message frame names a sender as `<id>@<generation>`; a model answering it often copies that whole token.
     const at = /^(ep_[^@\s]+)@(\d+)$/.exec(value);
     if (at) {
       const e = this.findEndpoint(at[1]);
-      if (!e?.joined) throw new Error(`no joined target: ${value}`);
+      if (!e?.joined || e.id !== at[1]) throw new Error(`no joined target: ${value}`);
       if (e.generation !== Number(at[2])) throw new Error(`target ${at[1]} restarted (now generation ${e.generation}, not ${at[2]}); it may not know this conversation`);
       return e;
     }
+    if (typeof value !== 'string') throw new Error(`no joined target: ${value}`);
     const exact = this.findEndpoint(value);
-    if (exact?.joined) return exact;
-    const hits = (this.#db.prepare(READS.joinedAliases).all(value, value) as any[]).map(endpointRow);
+    if (exact?.joined && exact.id === value) return exact;
+    const hits = (this.#db.prepare(READS.joinedAliases).all(value, value, value, value) as any[]).map(endpointRow)
+      .filter(e => e.name === value || e.native === value);
     if (hits.length !== 1) throw new Error(hits.length ?
       `ambiguous target: ${hits.map(e => `${e.name} (${e.id})`).join(', ')}` : `no joined target: ${value}`);
     return hits[0];
@@ -492,12 +499,17 @@ export class Store {
   /** The worker a name or id means: the last live one with it in workers() order, else the last one. */
   findWorker(value: unknown): Worker | undefined {
     if (typeof value !== 'string') return undefined;
-    return this.liveWorkers().findLast(w => w.name === value || w.id === value)
-      ?? this.#db.prepare(READS.workerByName).get(value, value) as Worker | undefined;
+    const matches = (w: Worker) => w.name === value || w.id === value;
+    const live = this.liveWorkers().findLast(matches);
+    if (live) return live;
+    const last = this.#db.prepare(READS.workerByName).get(value, value, value, value, value) as Worker | undefined;
+    return last && matches(last) ? last : undefined;
   }
   workerById(id: string): Worker | undefined { return this.#db.prepare(READS.workerById).get(id) as Worker | undefined; }
   /** The worker a spawn request reserved, whatever its state: request_id is unique. */
-  workerByRequest(id: string): Worker | undefined { return this.#db.prepare(READS.workerByRequest).get(id) as Worker | undefined; }
+  workerByRequest(id: string): Worker | undefined {
+    return (this.#db.prepare(READS.workerByRequest).all(id, id) as Worker[]).find(w => w.request_id === id);
+  }
   insertWorker(w: Worker) {
     const keys = Object.keys(w) as (keyof Worker)[];
     this.#db.prepare(`INSERT INTO workers(${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).run(...keys.map(k => w[k] as any));
