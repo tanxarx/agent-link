@@ -78,9 +78,10 @@ export const READS = Object.freeze({
   endpointById: 'SELECT * FROM endpoints WHERE id=?',
   endpointByNative: 'SELECT * FROM endpoints WHERE harness=? AND native=?',
   joinedEndpoints: 'SELECT * FROM endpoints WHERE joined=1 ORDER BY rowid',
-  // Lookups by a caller's text select candidates only; the Store then compares the values it read back with ===. The two
-  // differ: node:sqlite reads a stored text up to its first NUL, and binds a lone surrogate as U+FFFD. So the candidates
-  // for X are X and X followed by a NUL and anything: the range from X up to X with a character 1 added.
+  // Lookups by a caller's text select candidates only; the Store then compares each value it read back with ===. The two
+  // differ: node:sqlite binds a lone surrogate as U+FFFD, and some Node versions (22) read a stored text only up to its
+  // first NUL, others (26) all of it. So the candidates for X are X and X followed by a NUL and anything: the range from X
+  // up to X with a character 1 added. Different stored texts may or may not read back alike: check every candidate.
   joinedAliases: `SELECT * FROM endpoints WHERE joined=1 AND
     ((name>=? AND name<?||char(1)) OR (native>=? AND native<?||char(1))) ORDER BY rowid`,
   // Worker reads for the monitor, lookups and reservations: ended workers are never deleted. The states are LIVE_WORKER,
@@ -88,13 +89,13 @@ export const READS = Object.freeze({
   liveWorkers: "SELECT * FROM workers WHERE state IN ('spawning','starting','ready') ORDER BY created,rowid",
   workerById: 'SELECT * FROM workers WHERE id=?',
   workerByRequest: 'SELECT * FROM workers WHERE request_id>=? AND request_id<?||char(1) ORDER BY created,rowid',
-  // The most recent candidate by name or id. The name is split in two so that a long history of one name is not sorted.
-  // One row is enough: every candidate's name (or id) reads back as the same text, so all of them match or none does.
+  // Candidates by name or id, the most recent first. Of the rows with exactly this name only the newest: the same stored
+  // text always reads back the same, so the rest of a long history of one name could not match if that one does not.
   workerByName: `SELECT * FROM workers WHERE rowid IN (
-      (SELECT rowid FROM workers WHERE name=? ORDER BY created DESC,rowid DESC LIMIT 1),
-      (SELECT rowid FROM workers WHERE name>? AND name<?||char(1) ORDER BY created DESC,rowid DESC LIMIT 1),
-      (SELECT rowid FROM workers WHERE id>=? AND id<?||char(1) ORDER BY created DESC,rowid DESC LIMIT 1))
-    ORDER BY created DESC,rowid DESC LIMIT 1`,
+      SELECT * FROM (SELECT rowid FROM workers WHERE name=? ORDER BY created DESC,rowid DESC LIMIT 1)
+      UNION ALL SELECT rowid FROM workers WHERE name>? AND name<?||char(1)
+      UNION ALL SELECT rowid FROM workers WHERE id>=? AND id<?||char(1))
+    ORDER BY created DESC,rowid DESC`,
   noticesFor: 'SELECT reason,sent FROM notices WHERE message_id=?',
   traceAttempts: 'SELECT * FROM attempts WHERE message_id=?',
   traceNotices: 'SELECT * FROM notices WHERE message_id=?',
@@ -500,10 +501,8 @@ export class Store {
   findWorker(value: unknown): Worker | undefined {
     if (typeof value !== 'string') return undefined;
     const matches = (w: Worker) => w.name === value || w.id === value;
-    const live = this.liveWorkers().findLast(matches);
-    if (live) return live;
-    const last = this.#db.prepare(READS.workerByName).get(value, value, value, value, value) as Worker | undefined;
-    return last && matches(last) ? last : undefined;
+    return this.liveWorkers().findLast(matches)
+      ?? (this.#db.prepare(READS.workerByName).all(value, value, value, value, value) as Worker[]).find(matches);
   }
   workerById(id: string): Worker | undefined { return this.#db.prepare(READS.workerById).get(id) as Worker | undefined; }
   /** The worker a spawn request reserved, whatever its state: request_id is unique. */

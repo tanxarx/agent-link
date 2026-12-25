@@ -418,7 +418,9 @@ test('plan: the per-recipient inbox read uses queue_target', t => {
 });
 
 // The lookups before the narrow reads: strict comparison of the values read back from the whole table. SQLite's own
-// comparison differs for text with a NUL (read back only up to it) and for a lone surrogate (bound as U+FFFD).
+// comparison differs for a lone surrogate (bound as U+FFFD) and for text with a NUL, which Node 22 reads back only up to
+// it and Node 26 whole. Nothing below expects one or the other: the reference runs in the same process, and what a
+// fixture is meant to show is asserted for the behaviour CUT found.
 const before = {
   resolve(store, value) {
     const peers = store.endpoints().filter(e => e.joined);
@@ -441,11 +443,13 @@ const before = {
   workerByRequest: (store, value) => store.workers().find(w => w.request_id === value),
 };
 const outcome = run => { try { return { value: run() }; } catch (error) { return { error: error.message }; } };
-/** The Store's answer, checked against the lookup it replaced. */
+/** Whether this Node reads a stored text only up to its first NUL. */
+const CUT = (() => { const db = new DatabaseSync(':memory:'); try { return db.prepare('SELECT ? AS v').get('rex\0y').v === 'rex'; } finally { db.close(); } })();
+/** Check the Store's answer against the lookup it replaced; returns the reference's own answer. */
 const same = (store, lookup, value) => {
-  const got = outcome(() => store[lookup](value));
-  assert.deepEqual(got, outcome(() => before[lookup](store, value)), `${lookup} ${JSON.stringify(value)}`);
-  return got;
+  const want = outcome(() => before[lookup](store, value));
+  assert.deepEqual(outcome(() => store[lookup](value)), want, `${lookup} ${JSON.stringify(value)}`);
+  return want;
 };
 const TEXTS = ['', 'rex', 'rex\0', 'rex\0y', 'rex\0z', 'rex\u0001', 'rexy', 're', 'Rex', 'a\uFFFD', 'a\uD800', 'a\uDC00', 'a\uFFFD\0y', 'a\u{1F600}', '\0', '\0y', '\uFEFFrex'];
 
@@ -455,14 +459,15 @@ test('lookups: resolve() matches the strict comparison for NUL suffixes, lone su
   const rex = add('rex', 'n1');
   assert.equal(same(store, 'resolve', 'rex').value.id, rex.id);
   const suffixed = add('rex\0y', 'n2');
-  assert.equal(same(store, 'resolve', 'rex').error, `ambiguous target: rex (${rex.id}), rex (${suffixed.id})`);
-  store.leave(rex.id); assert.equal(same(store, 'resolve', 'rex').value.id, suffixed.id, 'the suffixed name alone is found by what it reads back as');
+  assert.deepEqual(same(store, 'resolve', 'rex'), CUT ? { error: `ambiguous target: rex (${rex.id}), rex (${suffixed.id})` } : { value: rex });
   same(store, 'resolve', 'rex\0y');
+  store.leave(rex.id); same(store, 'resolve', 'rex'); same(store, 'resolve', 'rex\0y');
   // A name and a native id that differ only by a NUL suffix, either way round.
   const named = add('tom', 'n3'), native = add('other', 'tom\0x');
-  assert.equal(same(store, 'resolve', 'tom').error, `ambiguous target: tom (${named.id}), other (${native.id})`);
+  assert.deepEqual(same(store, 'resolve', 'tom'), CUT ? { error: `ambiguous target: tom (${named.id}), other (${native.id})` } : { value: named });
   const named2 = add('ann\0x', 'n4'), native2 = add('other', 'ann');
-  assert.equal(same(store, 'resolve', 'ann').error, `ambiguous target: ann (${named2.id}), other (${native2.id})`);
+  assert.deepEqual(same(store, 'resolve', 'ann'), CUT ? { error: `ambiguous target: ann (${named2.id}), other (${native2.id})` } : { value: native2 });
+  same(store, 'resolve', 'tom\0x'); same(store, 'resolve', 'ann\0x');
   // A lone surrogate is not the replacement character that SQLite would compare it as.
   const replaced = add('a\uFFFD', 'n\uFFFD');
   assert.equal(same(store, 'resolve', 'a\uFFFD').value.id, replaced.id); assert.equal(same(store, 'resolve', 'n\uFFFD').value.id, replaced.id);
@@ -484,17 +489,20 @@ test('lookups: resolve() matches the strict comparison for NUL suffixes, lone su
 test('lookups: workers by name, id and request id match the strict comparison for NUL suffixes and lone surrogates', t => {
   const { store, add } = workerHistory(t);
   add('wk_job', 'w', 'exited', NOW, 'job\0x');
-  assert.equal(same(store, 'workerByRequest', 'job').value.id, 'wk_job', 'a request id is what it reads back as');
-  assert.equal(same(store, 'workerByRequest', 'job\0x').value, undefined);
-  add('wk_job2', 'w', 'exited', NOW - 1, 'job'); assert.equal(same(store, 'workerByRequest', 'job').value.id, 'wk_job2', 'the first by created');
+  assert.equal(same(store, 'workerByRequest', 'job').value?.id, CUT ? 'wk_job' : undefined);
+  assert.equal(same(store, 'workerByRequest', 'job\0x').value?.id, CUT ? undefined : 'wk_job');
+  // The plain request id after a suffixed one that is older: the first candidate is not the match on every runtime.
+  add('wk_job2', 'w', 'exited', NOW + 1, 'job'); assert.equal(same(store, 'workerByRequest', 'job').value.id, CUT ? 'wk_job' : 'wk_job2');
   add('wk_rep', 'w', 'exited', NOW, 'r\uFFFD');
   assert.equal(same(store, 'workerByRequest', 'r\uFFFD').value.id, 'wk_rep'); assert.equal(same(store, 'workerByRequest', 'r\uD800').value, undefined);
-  // Names and ids, ended: the newest of the plain and the suffixed ones, whichever that is.
-  add('wk_r1', 'rex', 'exited', NOW); assert.equal(same(store, 'findWorker', 'rex').value.id, 'wk_r1');
-  add('wk_r2', 'rex\0y', 'exited', NOW); assert.equal(same(store, 'findWorker', 'rex').value.id, 'wk_r2', 'equal created: the later row');
-  add('wk_r3', 'rex', 'failed', NOW + 1); assert.equal(same(store, 'findWorker', 'rex').value.id, 'wk_r3');
-  add('rex\0first', 'other', 'exited', NOW + 2); assert.equal(same(store, 'findWorker', 'rex').value.name, 'other');
-  add('wk_r4', 'rex\0z', 'starting', NOW - 9); assert.equal(same(store, 'findWorker', 'rex').value.id, 'wk_r4', 'a live one wins');
+  // Names and ids, ended: the most recent match, also when a more recent candidate reads back as another name.
+  const rex = (cut, whole) => { assert.equal(same(store, 'findWorker', 'rex').value.id, CUT ? cut : whole); same(store, 'findWorker', 'rex\0y'); };
+  add('wk_r1', 'rex', 'exited', NOW); rex('wk_r1', 'wk_r1');
+  add('wk_r2', 'rex\0y', 'exited', NOW); rex('wk_r2', 'wk_r1'); // equal `created`: the suffixed row is the later one
+  add('wk_r3', 'rex', 'failed', NOW + 1); rex('wk_r3', 'wk_r3');
+  add('rex\0first', 'other', 'exited', NOW + 2); assert.equal(same(store, 'findWorker', 'rex').value.name, CUT ? 'other' : 'rex');
+  add('wk_r6', 'rex\0y', 'killed', NOW + 3); add('wk_r7', 'rex\0z', 'killed', NOW + 4); rex('wk_r7', 'wk_r3');
+  add('wk_r4', 'rex\0z', 'starting', NOW - 9); rex('wk_r4', 'wk_r3'); // a live one wins where it matches
   add('wk_r5', 'a\uFFFD', 'exited', NOW);
   assert.equal(same(store, 'findWorker', 'a\uFFFD').value.id, 'wk_r5'); assert.equal(same(store, 'findWorker', 'a\uD800').value, undefined);
   // Each stored text against each looked-up value, with ended and then live rows, in mixed `created` order. Texts that
