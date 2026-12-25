@@ -5,7 +5,7 @@
 // The daemon, CLI, templates and launcher are real; `codex` only records how it was called (no TUI, no model).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -18,23 +18,32 @@ const setup = section('README.md', '## First setup on macOS');
 const steps = blocks(setup.slice(0, setup.indexOf('### First messages')));
 const [build, settings, connect, launch, claude] = steps;
 
+const python = execFileSync('python3', ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' }).trim(); // one with tomllib, not /usr/bin's
+
 /** An empty home with a built checkout somewhere in it. The default state path has to fit macOS's 104-byte socket limit. */
 function stranger(t) {
-  mkdirSync('.build/t', { recursive: true, mode: 0o700 });
-  const near = resolve('.build/t/h'), fits = Buffer.byteLength(near + 'XXXXXX/.local/state/agent-link/codex.sock') < 104;
-  const home = realpathSync(mkdtempSync(fits ? near : '/tmp/al-home-'));
-  const checkout = join(home, 'my code', 'agent link'), bin = join(home, 'bin'), calls = join(home, 'calls.jsonl');
+  mkdirSync('.build', { recursive: true });
+  // A one-letter folder: this is the longest socket path of the suite, and it has to stay inside the checkout.
+  const home = [...'abcdefghijklmnopqrstuvwxyz'].map(name => join(realpathSync('.build'), name)).find(dir => {
+    try { mkdirSync(dir, { mode: 0o700 }); return true; } catch (error) { if (error.code === 'EEXIST') return false; throw error; } });
+  assert.ok(home, 'a free one-letter folder in .build (remove leftovers of killed runs)');
+  assert.ok(Buffer.byteLength(join(home, '.local/state/agent-link/codex.sock')) < 104, `the checkout path is too long for macOS sockets (WORKFLOW.md, section 1): ${home}`);
+  // Characters that a pattern or an unquoted path would trip over.
+  const checkout = join(home, "my code (1)", "agent's link"), bin = join(home, 'bin'), calls = join(home, 'calls.jsonl');
   for (const dir of [checkout, bin, join(home, 'Projects', 'my-app')]) mkdirSync(dir, { recursive: true });
   // Claude's sockets live under TMPDIR; without a private one the daemon would use the real /tmp/cc-socks.
   mkdirSync(join(home, 't', 'cc-socks'), { recursive: true, mode: 0o700 });
   for (const item of ['dist', 'skills', 'package.json']) cpSync(item, join(checkout, item), { recursive: true });
   symlinkSync(realpathSync('node_modules'), join(checkout, 'node_modules'));
   symlinkSync(process.execPath, join(bin, 'node'));
+  // `codex mcp list` reads the configuration it is given, as the real one does; every call is recorded.
   for (const name of ['codex', 'claude']) {
-    writeFileSync(join(bin, name), `#!/bin/sh\nexec "${process.execPath}" -e 'require("fs").appendFileSync(process.argv[1], JSON.stringify({ name: process.argv[2], cwd: process.cwd(), argv: process.argv.slice(3) }) + "\\n")' '${calls}' ${name} -- "$@"\n`);
+    writeFileSync(join(bin, name), `#!/bin/sh
+if [ "$*" = "mcp list" ]; then exec "$PYTHON" -c 'import os,tomllib; print(*tomllib.load(open(os.environ["CODEX_HOME"]+"/config.toml","rb"))["mcp_servers"])'; fi
+exec node -e 'require("fs").appendFileSync(process.env.CALLS, JSON.stringify({ name: process.argv[1], cwd: process.cwd(), argv: process.argv.slice(2) }) + "\\n")' -- ${name} "$@"\n`);
     chmodSync(join(bin, name), 0o755);
   }
-  const env = { HOME: home, PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, TMPDIR: join(home, 't'), TERM: 'dumb', PS1: '' };
+  const env = { CALLS: calls, PYTHON: python, HOME: home, PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, TMPDIR: join(home, 't'), TERM: 'dumb', PS1: '' };
   const state = join(home, '.local', 'state', 'agent-link');
   const daemon = () => { try { return JSON.parse(readFileSync(join(state, 'daemon.json'), 'utf8')).pid; } catch { return undefined; } };
   t.after(async () => {
@@ -48,9 +57,9 @@ function stranger(t) {
       const r = spawnSync(shell[0], shell.slice(1), { cwd: checkout, env, input: text, encoding: 'utf8', timeout: 60_000 });
       return { out: r.stdout, err: r.stderr };
     },
-    calls: () => existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').map(l => JSON.parse(l)).map(c => ({ ...c, argv: c.argv.filter((a, i) => i || a !== '--') })) : [] };
+    calls: () => existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : [] };
 }
-const toml = file => JSON.parse(spawnSync('python3', ['-c', 'import json,sys,tomllib; print(json.dumps(tomllib.load(open(sys.argv[1],"rb"))))', file], { encoding: 'utf8' }).stdout);
+const toml = file => JSON.parse(spawnSync(python, ['-c', 'import json,sys,tomllib; print(json.dumps(tomllib.load(open(sys.argv[1],"rb"))))', file], { encoding: 'utf8' }).stdout);
 
 test('README first setup: the pasted steps open Codex through a daemon on the default state, with nothing else installed', async t => {
   const s = stranger(t);
@@ -93,6 +102,12 @@ test('README first setup: existing settings and Codex configuration are kept, an
   assert.equal(readFileSync(own, 'utf8'), '{"grok":{"binary":"grok"}}');
   s.paste(settings + connect);
   assert.equal(readFileSync(config, 'utf8'), once);
+  // Entries written another way, which the added tables would make invalid.
+  for (const text of ['[mcp_servers."agent-link"]\ncommand = "old"\n', 'mcp_servers = { other = { command = "other" } }\n']) {
+    writeFileSync(config, text); s.paste(connect);
+    assert.equal(readFileSync(config, 'utf8'), text);
+  }
+  assert.ok(!existsSync(join(s.checkout, '.build', 'install', 'trial')), 'no copy of the configuration is left behind');
 });
 
 test('README launcher: codex is redefined in the shell that loaded the file, and only there', t => {

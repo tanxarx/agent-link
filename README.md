@@ -70,16 +70,21 @@ mkdir -p -m 700 ~/.local/state/agent-link
 
 **3. Tell Codex about agent-link.** The first command only writes files into this checkout. Read what the second one prints: it
 runs `dist/mcp.js` and pre-approves agent-link's own five tools (`send`, `reply`, `list_agents`, `message_status`, `inbox`) and
-nothing else. The last one adds it to `~/.codex/config.toml`, unless an agent-link entry is already there.
+nothing else. The rest let Codex read a trial copy of your configuration with that entry, and add the entry to
+`~/.codex/config.toml` only if Codex accepts the copy.
 
 ```sh
 node dist/cli.js templates .build/install
 cat .build/install/codex-mcp.toml
-mkdir -p ~/.codex
-grep -qs '^\[mcp_servers\.agent-link\]' ~/.codex/config.toml || { echo; cat .build/install/codex-mcp.toml; } >> ~/.codex/config.toml
+mkdir -p ~/.codex .build/install/trial
+touch ~/.codex/config.toml
+{ cat ~/.codex/config.toml; echo; cat .build/install/codex-mcp.toml; } > .build/install/trial/config.toml
+CODEX_HOME="$PWD/.build/install/trial" codex mcp list && { echo; cat .build/install/codex-mcp.toml; } >> ~/.codex/config.toml
+rm -rf .build/install/trial
 ```
 
-If an entry was already there, for example from another checkout, replace it with the one in `codex-mcp.toml` yourself.
+Codex should list `agent-link` as enabled. If it prints an error instead, your configuration was not changed. `duplicate key`
+means that it already has an agent-link entry, for example from another checkout: replace that one with `codex-mcp.toml` yourself.
 
 **4. Open Codex through the launcher.** Still in the checkout, load the launcher, go to your own project (here
 `~/Projects/my-app`) and start Codex:
@@ -145,10 +150,11 @@ running, run [`agent_link_codex_restart`](docs/launcher.md#restart-the-shared-co
 For a new terminal or after a reboot, load the launcher again by its full path, or add that `source` line to your `~/.zshrc`.
 In `~/.zshrc` it redefines `codex` in **every** interactive zsh.
 
-After updating or rebuilding, stop the running daemon from the checkout. The next launch starts the new one:
+After updating or rebuilding, stop the running daemon. This ends the process that serves your state directory, and nothing if
+none does. The next launch starts the new one:
 
 ```sh
-pkill -f "$(pwd -P)/dist/daemon.js"
+lsof -t ~/.local/state/agent-link/tools.sock | xargs kill
 ```
 
 To undo the setup: stop the daemon that way, remove the `[mcp_servers.agent-link]` and `[mcp_servers.agent-link.env]` tables from
@@ -172,7 +178,7 @@ before installing; merge existing TOML sections rather than duplicating them.
 | `local.agent-link.codex-watch.plist` | Optional | Install/load the Codex watcher ([`docs/codex-watch.md`](docs/codex-watch.md)): when Codex updates, and every 3 hours, it compares the new release with an admitted one and runs live checks in Superset. It admits the release if both pass, and notifies you otherwise. |
 
 For example, after review, the optional launchd installation is an owner-run operation. Stop a daemon that the launcher
-started first (`pkill`, above):
+started first ([as above](#later-sessions-updates-and-undoing-it)):
 
 ```sh
 mkdir -p -m 700 ~/.local/state/agent-link ~/Library/LaunchAgents
