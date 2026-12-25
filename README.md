@@ -192,7 +192,8 @@ prevent Grok itself from always-approving. See the [Grok findings](docs/findings
 
 Start normal visible sessions with their native messaging prerequisites enabled. The daemon scans
 the native peer registry (default `~/.claude/sessions`) and verifies process/socket bindings.
-Codex/Grok endpoints appear as native peer stubs anchored on dedicated real PIDs. Use Claude's
+Codex/Grok endpoints appear as native peer stubs anchored on dedicated real PIDs. On macOS each
+anchor is `/bin/cat`, shown as `agent-link-anchor` in `ps`; elsewhere it is a Node helper. Use Claude's
 `ListAgents`/`SendMessage` or Pi's `claude-link` tool; no agent-link MCP configuration is required
 for these two harnesses. Claude/Pi direct peer routes remain native, outside the mailbox.
 

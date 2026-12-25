@@ -11,6 +11,12 @@ import type { Endpoint } from './store.js';
 import { removeOwnedSocket, privateDirectory } from './ipc.js';
 
 type Stub = { endpoint: Endpoint; socket: string; inode: number; server: Server; anchor: ChildProcess; registry: string; owner: string };
+// The real PID a stub's registry entry names. It only blocks on our pipe, so it exits when the daemon ends the pipe or dies.
+// macOS: cat does that in about 1 MB instead of a Node process; argv0 keeps it recognisable in ps and pgrep -f.
+export function spawnAnchor(platform: NodeJS.Platform = process.platform): ChildProcess {
+  if (platform === 'darwin') return spawn('/bin/cat', [], { argv0: 'agent-link-anchor', stdio: ['pipe', 'ignore', 'ignore'] });
+  return spawn(process.execPath, [fileURLToPath(new URL('./anchor.js', import.meta.url))], { stdio: ['pipe', 'ignore', 'ignore'] });
+}
 export class Stubs {
   readonly rows = new Map<string, Stub>();
   constructor(readonly router: Router, readonly peers: Peers, readonly registry: string, readonly socketDir: string) {}
@@ -26,7 +32,7 @@ export class Stubs {
     await mkdir(this.registry, { recursive: true, mode: 0o700 });
     const rs = await lstat(this.registry);
     if (!rs.isDirectory() || rs.isSymbolicLink() || rs.uid !== process.getuid?.() || (rs.mode & 0o022)) throw new Error('unsafe Claude registry directory');
-    const anchor = spawn(process.execPath, [fileURLToPath(new URL('./anchor.js', import.meta.url))], { stdio: ['pipe', 'ignore', 'ignore'] });
+    const anchor = spawnAnchor();
     await new Promise<void>((resolve, reject) => { anchor.once('spawn', resolve); anchor.once('error', reject); });
     const socket = join(this.socketDir, `${anchor.pid}.sock`);
     const registry = join(this.registry, `${anchor.pid}.json`);
