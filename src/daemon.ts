@@ -95,7 +95,7 @@ export async function startDaemon(settings: DaemonSettings = {}) {
         }
         socketDir ??= `/tmp/cc-socks-${process.getuid?.()}`;
       }
-      peers = new Peers(store, registry, [...dirs, socketDir], id => stubs?.socket(id));
+      peers = new Peers(store, registry, [...dirs, socketDir], id => stubs?.socket(id), () => projection);
       stubs = new Stubs(router, peers, registry, socketDir);
       router.adapters.set('claude', peers); router.adapters.set('pi', peers);
     }

@@ -28,8 +28,12 @@ export async function socketAlive(socket: string): Promise<boolean> {
   });
 }
 export async function scanPeers(registry: string, allowedDirs: string[], rejected?: (row: Omit<Candidate, 'since'>) => void): Promise<Peer[]> {
+  return readPeers(registry, allowedDirs, await readdir(registry).catch(() => []), rejected);
+}
+/** Reads and validates the named registry files only; the registry is not listed. */
+async function readPeers(registry: string, allowedDirs: string[], files: string[], rejected?: (row: Omit<Candidate, 'since'>) => void): Promise<Peer[]> {
   const rows: Peer[] = [];
-  for (const file of await readdir(registry).catch(() => [])) {
+  for (const file of files) {
     if (!/^\d+\.json$/.test(file)) continue;
     let input: any;
     const refuse = (code: string, reason: string) => rejected?.({ harness: input?.entrypoint === 'pi' ? 'pi' : 'claude',
@@ -74,7 +78,9 @@ export function writeFrame(socket: string, frame: unknown): Promise<void> {
 export class Peers implements Adapter {
   rows: Peer[] = [];
   private misses = new Map<string, number>();
-  constructor(readonly store: Store, readonly registry: string, readonly dirs: string[], readonly senderSocket: (id: string) => string | undefined) {}
+  constructor(readonly store: Store, readonly registry: string, readonly dirs: string[], readonly senderSocket: (id: string) => string | undefined,
+    /** The stub projection in progress, if any: a sender that has just joined gets its socket from it. */
+    private readonly projection?: () => Promise<void> | undefined) {}
   async refresh() {
     const diagnostics: Omit<Candidate, 'since'>[] = [];
     const fresh = await scanPeers(this.registry, this.dirs, row => diagnostics.push(row));
@@ -98,8 +104,14 @@ export class Peers implements Adapter {
     for (const e of this.store.joinedEndpoints()) if ((e.harness === 'claude' || e.harness === 'pi') && !joined.has(e.id)) this.store.leave(e.id);
   }
   async deliver(e: Endpoint, m: Message, text: string): Promise<Delivery> {
-    // Discovery is repeated before using the stored address; names are not re-resolved.
-    const rows = await scanPeers(this.registry, this.dirs);
+    // Wait for a new sender's socket before validating the recipient, never between validation and submission.
+    // A failed projection leaves the sender without a socket, which is refused below.
+    const pending = this.projection?.();
+    if (pending && !this.senderSocket(m.from_id)) await pending.catch(() => {});
+    // The recipient is validated again before using the stored address; names are not re-resolved. An entry is accepted
+    // only under its own pid, so the one file that can produce this binding is the one the binding's pid names.
+    const pid = /^(\d+):/.exec(e.binding)?.[1];
+    const rows = pid ? await readPeers(this.registry, this.dirs, [`${pid}.json`]) : await scanPeers(this.registry, this.dirs);
     const p = rows.find(p => p.sessionId === e.native && `${p.pid}:${p.procStart}:${p.sock}` === e.binding);
     if (!p) {
       const known = this.rows.find(p => p.sessionId === e.native && `${p.pid}:${p.procStart}:${p.sock}` === e.binding);
