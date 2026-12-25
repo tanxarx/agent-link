@@ -69,7 +69,11 @@ function screens(prefix) {
 class Final extends Error {} // an observation that waiting cannot change
 async function until(what, fn, timeout = 180_000) {
   const end = Date.now() + timeout; let last;
-  while (Date.now() < end) { try { const value = await fn(); if (value) return value; } catch (e) { if (e instanceof Final) throw e; last = e; } await sleep(500); }
+  while (Date.now() < end) {
+    try { const value = await fn(); if (value) return value; } catch (e) { if (e instanceof Final) throw e; last = e; }
+    if (!concluding && serverState().lost) throw new Final(`the app-server (process group ${group}) exited while waiting for ${what}`);
+    await sleep(500);
+  }
   throw new Error(`timed out waiting for ${what}${last ? `: ${last}` : ''}`);
 }
 const ps = (pid, field) => { try { return execFileSync('ps', ['-o', `${field}=`, '-p', String(pid)], { encoding: 'utf8' }).trim(); } catch { return ''; } };
@@ -79,9 +83,28 @@ const endpoints = () => call(tools, { method: 'list' });
 // The registry is the owner's: this script only reads it. An entry is this run's only if it was read while this daemon
 // was alive and its filePid (from the file's name; `pid` is what the file says) was that daemon's child.
 const running = child => child.exitCode === null && child.signalCode === null;
-/** The app-server's whole group; only ESRCH says that nothing of it is left. */
-const serverRunning = () => { try { process.kill(-server.pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
-const stopServer = signal => { try { process.kill(-server.pid, signal); } catch { /* serverRunning() decides */ } };
+// The app-server's process group. The id alone proves nothing: once the whole group is gone, it can become another's.
+const group = server.pid;
+const members = new Set(); // "<pid> <start>" of every process seen in the group while it was shown to be ours
+let listened = false, disarmed = false;
+/** owner: 'ours' (a member is the child we spawned, not yet reaped; or a codex app-server on this run's socket; or was
+ * seen beside one, and an id is not reused while a member lives), 'gone' (no members), else 'uncertain'.
+ * lost: the app-server itself, not the wrapper or its helpers, has ended. */
+function serverState() {
+  let rows;
+  try { rows = execFileSync('ps', ['-axww', '-o', 'pid=,pgid=,lstart=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } }); }
+  catch { return { owner: 'uncertain', lost: false }; }
+  const found = rows.split('\n').map(row => /^\s*(\d+)\s+(\d+)\s+((?:\S+\s+){4}\S+)\s+(.*)$/.exec(row)).filter(m => m && Number(m[2]) === group)
+    .map(([, pid, , start, command]) => ({ pid: Number(pid), id: `${pid} ${start}`, serves: command.includes(` app-server --listen unix://${backend} `), shell: /^\S*sh\s/.test(command) }));
+  const ours = !disarmed && found.some(m => m.serves || members.has(m.id) || (m.pid === server.pid && running(server)));
+  if (ours) for (const m of found) members.add(m.id);
+  else if (!running(server)) disarmed = true; // from here on this id is never signalled again
+  const listening = ours && found.some(m => m.serves && !m.shell);
+  listened ||= listening;
+  return { owner: ours ? 'ours' : found.length || running(server) ? 'uncertain' : 'gone', lost: !listening && (listened || !running(server)) };
+}
+/** Signals the whole group (a wrapper's helpers too), only if it is shown to be ours right now. */
+const stopServer = signal => { if (serverState().owner === 'ours') try { process.kill(-group, signal); } catch { /* just ended; the next look decides */ } };
 const own = new Map(); const ownIds = new Set();
 function stubEntries() {
   const rows = [];
@@ -141,9 +164,9 @@ const conclude = () => concluding ??= (async () => {
   let unrecorded; try { await rememberOwn(); } catch (e) { unrecorded = String(e); }
   const unclosed = await closePanes();
   daemon.kill('SIGTERM'); stopServer('SIGTERM');
-  for (let i = 0; i < 50 && (running(daemon) || serverRunning()); i++) await sleep(200);
+  for (let i = 0; i < 50 && (running(daemon) || serverState().owner !== 'gone'); i++) await sleep(200);
   if (running(daemon)) daemon.kill('SIGKILL');
-  if (serverRunning()) stopServer('SIGKILL');
+  stopServer('SIGKILL');
   await sleep(500); closeSync(fd);
   // (g) Nothing this daemon wrote is left in the owner's registry.
   const problems = cleanupProblems();
@@ -151,10 +174,12 @@ const conclude = () => concluding ??= (async () => {
   if (problems.length) failures.push(new Error(`cleanup unproven: ${problems.join('; ')}`));
   if (unclosed) failures.push(new Error(`panes not confirmed closed: ${unclosed.open.join(', ')} (${unclosed.errors.join('; ') || 'still listed'})`));
   if (running(daemon)) failures.push(new Error(`the daemon (${daemon.pid}) is still running`));
-  const serverStopped = !serverRunning();
-  if (!serverStopped) failures.push(new Error(`the app-server (process group ${server.pid}) is still running`));
-  record('g-cleanup', { written: [...own.values()], problems, panes: { opened: panes, unclosed: unclosed ?? null }, daemon: { code: daemon.exitCode, signal: daemon.signalCode }, serverStopped,
+  const { owner } = serverState();
+  if (owner === 'ours') failures.push(new Error(`the app-server (process group ${group}) is still running`));
+  if (owner === 'uncertain') failures.push(new Error(`app-server ownership uncertain, not signalled: no member of process group ${group} is shown to be this run's`));
+  record('g-cleanup', { written: [...own.values()], problems, panes: { opened: panes, unclosed: unclosed ?? null }, daemon: { code: daemon.exitCode, signal: daemon.signalCode }, server: { group, owner, stopped: owner === 'gone' },
     anchorsStillRunning: [...own.values()].filter(e => ps(e.filePid, 'args') === 'agent-link-anchor').map(e => e.filePid) });
+  daemon.unref(); server.unref(); // one that could not be stopped must not keep this script from ending
   console.log(`Evidence: ${state}`);
   if (failures.length) { record('FAILED', failures.map(String)); for (const failure of failures) console.error(failure); process.exitCode = 1; }
   else record('PASS', { contract: 'real Claude Code TUI listed a cat-anchored Codex stub -> native SendMessage -> that Codex TUI -> correlated answer received in the same Claude session; its panes closed and no registry entry left behind' });
