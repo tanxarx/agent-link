@@ -96,7 +96,16 @@ async function scripted(t) {
     if (m.method === 'thread/start') result = { thread: f.replies.shift() };
     if (m.method === 'thread/read') result = { thread: { id: m.params.threadId, status: { type: 'idle' } } };
     if (m.method === 'turn/start') { f.submitted = m; result = { turn: { id: 'native-turn-1' } }; }
-    if (m.method === 'plugin/list') result = { data: 'p'.repeat(m.params.bytes) };
+    if (m.method === 'plugin/list') {
+      // Build the fixture directly in a text frame. Avoid a second 40 MiB string and a
+      // full serialization pass. Both proxy hops and the receiving JSON parser stay real.
+      const prefix = `{"id":${JSON.stringify(m.id)},"result":{"data":"`;
+      const frame = Buffer.alloc(prefix.length + m.params.bytes + 3, 'p');
+      frame.write(prefix);
+      frame.write('"}}', frame.length - 3);
+      ws.send(frame, { binary: false });
+      return;
+    }
     if (m.method === 'size/echo') result = { bytes: data.length };
     ws.send(JSON.stringify({ id: m.id, result }));
   }));
@@ -107,10 +116,20 @@ async function scripted(t) {
   const clients = [];
   f.tui = async () => {
     const client = new WebSocket(`ws+unix://${join(dir, 'proxy.sock')}:/`); clients.push(client);
-    const received = []; client.on('message', data => received.push(JSON.parse(data.toString())));
+    // Resolve on receipt. Do not retain the earlier large reply during the next transfer.
+    const pending = new Map();
+    client.on('message', data => {
+      const message = JSON.parse(data.toString());
+      pending.get(message.id)?.(message);
+    });
     await new Promise((r, j) => { client.once('open', r); client.once('error', j); });
     let id = 0;
-    const rpc = async (method, params = {}) => { const n = ++id; client.send(JSON.stringify({ id: n, method, params })); return until(() => received.find(m => m.id === n)); };
+    const rpc = (method, params = {}) => new Promise((resolve, reject) => {
+      const n = ++id, request = JSON.stringify({ id: n, method, params });
+      const timer = setTimeout(() => { pending.delete(n); reject(new Error(`${method} timed out`)); }, 10_000);
+      pending.set(n, reply => { clearTimeout(timer); pending.delete(n); resolve(reply); });
+      client.send(request);
+    });
     return { rpc };
   };
   f.thread = (id, version, fields) => ({ id, cwd: dir, cliVersion: version, ...fields });

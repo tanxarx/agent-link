@@ -146,12 +146,17 @@ test('subscription: ordered replay, native changes, idle lifetime, resync and bo
   const cursor = (await f.api('hello')).seq;
   // Real socket backpressure: the client deliberately stops reading. No fake Socket seam.
   const slow = connect(f.socket); slow.on('error', () => {}); slow.pause();
-  const received = []; let buf = '';
-  slow.setEncoding('utf8'); slow.on('data', chunk => { buf += chunk; while (buf.includes('\n')) { const n = buf.indexOf('\n'); received.push(JSON.parse(buf.slice(0, n))); buf = buf.slice(n + 1); } });
+  // Drain the real socket at full speed once the server gives up. Parsing on the data
+  // callback competes with the server's one-second close deadline on a busy Mac.
+  const chunks = [];
+  slow.on('data', chunk => chunks.push(chunk));
   t.after(() => slow.destroy());
   await new Promise(resolve => slow.once('connect', resolve));
   // The daemon closes such a client one second after giving up on it, so the client reads again right then, not after a guess.
-  const { resync } = Subscriptions.prototype; const gaveUp = new Promise(resolve => { Subscriptions.prototype.resync = function (...args) { resync.apply(this, args); resolve(); }; });
+  const { resync } = Subscriptions.prototype;
+  const gaveUp = new Promise(resolve => {
+    Subscriptions.prototype.resync = function (...args) { resync.apply(this, args); slow.resume(); resolve(); };
+  });
   t.after(() => { Subscriptions.prototype.resync = resync; });
   slow.write(JSON.stringify({ method: 'subscribe', after_seq: cursor }) + '\n');
   f.daemon.store.transaction(() => {
@@ -159,10 +164,10 @@ test('subscription: ordered replay, native changes, idle lifetime, resync and bo
   });
   // The live socket keeps the test running. Its watchdog must not hold the worker open after success.
   assert.ok(await Promise.race([gaveUp.then(() => true), sleep(20_000, false, { ref: false })]), 'the daemon never gave up on the slow client');
-  Subscriptions.prototype.resync = resync; slow.resume();
-  await until(() => received.some(e => e.type === 'resync'), 'slow client resync');
-  assert.equal(received.filter(e => e.type === 'resync').length, 1);
+  Subscriptions.prototype.resync = resync;
   await until(() => slow.destroyed, 'slow client disconnected');
+  const received = Buffer.concat(chunks).toString('utf8').trimEnd().split('\n').filter(Boolean).map(line => JSON.parse(line));
+  assert.equal(received.filter(e => e.type === 'resync').length, 1, 'slow client received exactly one resync before disconnect');
   f.daemon.store.transaction(() => { for (let i = 0; i < 10_010; i++) f.daemon.store.pause(Boolean(i % 2)); });
   f.daemon.store.pruneEvents();
   const gap = stream(f.socket, baseline); t.after(() => gap.conn.destroy());

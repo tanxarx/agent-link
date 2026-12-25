@@ -29,8 +29,10 @@ Reduce time to the last green job, cold and warm. Measure the entire run and the
 
 - Run 51689702397 took 158 seconds. Cold tmux preparation fell from 105 to 83 seconds. Move proxy tests back to avoid competing with repair and keep the idle owner API check parallel. All jobs succeeded, but one hosted log ended before the TAP totals. Validate the totals inside the job and remove duplicate log lines.
 
+- Run 51690229914 exposed two socket test failures under load and a long artifact download. Keep the same deadlines. Release each large reply immediately, drain the slow client before parsing and reduce process contention. Bound the initial artifact transfer and retry only the transfer with the same digest requirement.
+
 ## Finish
-**Candidate**: 026a2297d3dd
+**Candidate**: 53e33713c362
 **Run**: Check every job on the PR head. The PR description records the final warm timings.
 
 ### Evidence
@@ -42,6 +44,7 @@ Reduce time to the last green job, cold and warm. Measure the entire run and the
 - `lint`: actionlint, ShellCheck for the tmux build, and git whitespace checks.
 - `sources`: Both invalid source downloads were rejected before extraction.
 - `tap`: A real failure, a skip, a todo, missing counts, empty input and a nonzero subprocess exit all fail the reporting pipeline.
+- `frames`: The new fixture produces byte-identical WebSocket text payloads at both 17 and 40 MiB.
 - `node-step`: Check a valid cached Node and fallback for missing, incomplete, ambiguous or broken installations.
 
 ### Limitations

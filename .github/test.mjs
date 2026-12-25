@@ -16,7 +16,8 @@ try {
     writeFileSync(entry, `import ${JSON.stringify(pathToFileURL(path).href + '?part=' + lane)};\n`);
     return entry;
   });
-  const result = spawnSync(process.execPath, ['--test', '--test-reporter=tap', '--test-concurrency=5', ...paths], { stdio: 'inherit' });
+  const concurrency = process.argv[2] === 'other' ? 4 : 5;
+  const result = spawnSync(process.execPath, ['--test', '--test-reporter=tap', '--test-concurrency=' + concurrency, ...paths], { stdio: 'inherit' });
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
 } finally {

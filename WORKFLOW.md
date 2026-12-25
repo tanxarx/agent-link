@@ -89,7 +89,8 @@ binary. Only the two spawn jobs wait for it. They receive it alongside the JavaS
 Each of `spawn` and `codex-repair` spans two machines with four isolated Node processes apiece. Cases are
 assigned by registration order, including new table rows and duplicate names. The launcher tests run in two
 processes on `other`. The spawn machines also run store reads and the Codex comparator, one file apiece.
-The second repair machine also runs the owner API tests. Each Mac uses its preinstalled Node 22 if
+The second repair machine also runs the CLI tests. The two large socket suites start early on `other`
+with a four-process limit. Each Mac uses its preinstalled Node 22 if
 there is a single complete installation meeting the engine requirement, with `setup-node` as a fallback.
 `other` picks up every test file without an explicit assignment in [the plan](.github/plan.mjs).
 CI has no secrets, and its logs are public. It does not
