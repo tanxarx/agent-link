@@ -68,6 +68,10 @@ test('version: a build names its commit unless it is exactly the tagged release'
   git('tag', `v${pkg.version}`); assert.equal(says(), pkg.version);
   writeFileSync(join(root, 'added.ts'), ''); assert.equal(says(), `${pkg.version} (development, ${short}, modified)`, 'a file git does not know');
   rmSync(join(root, 'added.ts')); assert.equal(says(), pkg.version);
+  // More added files than one answer from git may hold (1 MiB): still this commit, and not the release.
+  for (let i = 0; i < 5200; i++) writeFileSync(join(root, `${'x'.repeat(220)}-${i}`), '');
+  assert.equal(says(), `${pkg.version} (development, ${short}, modified)`);
+  git('clean', '-qfd'); assert.equal(says(), pkg.version);
   writeFileSync(join(root, 'package.json'), readFileSync('package.json', 'utf8') + '\n');
   assert.equal(says(), `${pkg.version} (development, ${short}, modified)`);
   // Installed: no .git, and the record that packing left.
