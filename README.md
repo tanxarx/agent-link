@@ -335,8 +335,8 @@ checkout. A skill you already have under that name is left alone:
 
 ```sh
 mkdir -p ~/.claude/skills ~/.agents/skills
-[ -e ~/.claude/skills/agent-link ] || ln -s "$(pwd -P)/skills/agent-link" ~/.claude/skills/agent-link
-[ -e ~/.agents/skills/agent-link ] || ln -s "$(pwd -P)/skills/agent-link" ~/.agents/skills/agent-link
+[ -e ~/.claude/skills/agent-link ] || [ -L ~/.claude/skills/agent-link ] || ln -s "$(pwd -P)/skills/agent-link" ~/.claude/skills/agent-link
+[ -e ~/.agents/skills/agent-link ] || [ -L ~/.agents/skills/agent-link ] || ln -s "$(pwd -P)/skills/agent-link" ~/.agents/skills/agent-link
 ```
 
 ## MCP tools, identity and delivery meaning

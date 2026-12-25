@@ -56,7 +56,7 @@ exec node -e 'require("fs").appendFileSync(process.env.CALLS, JSON.stringify({ n
     /** Pastes text into a new Terminal shell in the checkout; -i keeps zsh's interactive rules (no trailing comments). */
     paste(text, shell = ['/bin/zsh', '-f', '-i', '-s'], extra = {}) {
       const r = spawnSync(shell[0], shell.slice(1), { cwd: checkout, env: { ...env, ...extra }, input: text, encoding: 'utf8', timeout: 60_000 });
-      return { out: r.stdout, err: r.stderr };
+      return { status: r.status, out: r.stdout, err: r.stderr };
     },
     /** Step 3 by hand: what the commands printed goes at the end of Codex's configuration. They change nothing themselves. */
     addEntry() {
@@ -162,7 +162,7 @@ test('README skill install: links the skill for both agents, and leaves a skill 
   for (const shell of [undefined, ['/bin/bash', '--norc', '-s']]) {
     const s = stranger(t), at = agent => join(s.home, agent, 'skills', 'agent-link');
     for (let i = 0; i < 2; i++) { // neither folder exists; then again over its own links
-      s.paste(install, shell);
+      assert.equal(s.paste(install, shell).status, 0);
       for (const agent of ['.claude', '.agents']) {
         assert.equal(readlinkSync(at(agent)), join(s.checkout, 'skills', 'agent-link'));
         assert.match(readFileSync(join(at(agent), 'SKILL.md'), 'utf8'), /^name: agent-link$/m);
@@ -172,7 +172,8 @@ test('README skill install: links the skill for both agents, and leaves a skill 
     const own = stranger(t), mine = agent => join(own.home, agent, 'skills', 'agent-link');
     mkdirSync(mine('.claude'), { recursive: true }); writeFileSync(join(mine('.claude'), 'SKILL.md'), 'my own skill\n');
     mkdirSync(join(own.home, '.agents', 'skills'), { recursive: true }); symlinkSync('/nowhere', mine('.agents')); // even a broken link is theirs
-    own.paste(install, shell);
+    const kept = own.paste(install, shell);
+    assert.equal(kept.status, 0, kept.err); assert.doesNotMatch(kept.err, /File exists/);
     assert.equal(readFileSync(join(mine('.claude'), 'SKILL.md'), 'utf8'), 'my own skill\n');
     assert.ok(!existsSync(join(mine('.claude'), 'agent-link')));
     assert.equal(readlinkSync(mine('.agents')), '/nowhere');
