@@ -2,10 +2,11 @@
 // with a bare origin), real npm build and test runs on the fresh checkout; stand-ins for Claude, Codex, gh and the daemon.
 // Catches: anything merged or deployed without every gate, a gate the worker can change or run code past, a deploy of anything
 // but the proven merge, over a working session or from an unclean checkout, a bad deploy left in place.
-import { test } from 'node:test';
+import { after, before } from 'node:test';
+import { cases } from '../.github/partition.mjs';
 import assert from 'node:assert/strict';
 import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
@@ -13,29 +14,45 @@ import { basename, resolve, join } from 'node:path';
 import { createServer } from 'node:net';
 import { repair, deploy, mayChange, exec, lost, testChanges, unfitToPublish, liveDaemon } from '../dist/codex-repair.js';
 
+const test = cases(import.meta.url);
 const TESTS = extra => `import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { works } from '../dist/admitted.js';\ntest('works', () => { assert.ok(works); assert.equal(process.env.AGENT_LINK_STATE, undefined); });\nfor (const phase of ['one', 'two']) test('phase ' + phase, () => {});\ntest('table', () => {\n  for (const [v, joins] of [['1.0.0', true], ['0.9.0', false],\n    ['0.8.0', false], ['1.1.0', false]])\n    assert.equal(typeof joins, 'boolean', v);\n});\n${extra ?? ''}`;
 const ADMITTED = versions => `const BUILTIN = ${JSON.stringify(versions)};\nexport const works = true;\nexport const codexAdmitted = v => BUILTIN.includes(v);\n`;
 const BOT = 'chatgpt-codex-connector[bot]';
 
-/** `github(n)`: what the PR shows once its n-th commit is pushed: { state, inline, comments, reviews, reactions, pr }. It runs
- * inside the stand-in gh, whose lists come in two pages. */
-async function fixture(t, { worker, review = { verdict: 'PASS', findings: [] }, reviewExit = 0, mainHook, github = () => ({ state: { has_any_findings: false } }) } = {}) {
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const paths = dir => ({ root: join(dir, 'primary'), origin: join(dir, 'origin.git'), bin: join(dir, 'bin'),
+  runDir: join(dir, 'run'), evidence: join(dir, 'evidence') });
+
+// Build the starting history once. Every case gets a physical copy of both repos. The relative
+// remote always points at that copy's sibling, so concurrent merges, hooks and failures stay local.
+let seed, base;
+before(async () => {
   await mkdir(resolve('.build/runtime'), { recursive: true });
-  const dir = await mkdtemp(resolve('.build/runtime/rp-')); t.after(() => rm(dir, { recursive: true, force: true }));
-  const root = join(dir, 'primary'), origin = join(dir, 'origin.git'), bin = join(dir, 'bin'), runDir = join(dir, 'run'), evidence = join(dir, 'evidence');
+  seed = await mkdtemp(resolve('.build/runtime/seed-'));
+  const { root, origin, bin, evidence } = paths(seed);
   for (const d of [bin, evidence, join(root, 'src'), join(root, 'test'), join(root, 'scripts'), join(root, 'node_modules')]) await mkdir(d, { recursive: true });
-  const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   await writeFile(join(evidence, 'compare.log'), 'FAIL Thread changed\n');
   await writeFile(join(root, 'package.json'), JSON.stringify({ type: 'module', scripts: { build: 'node build.mjs', test: 'node --test test/*.test.mjs' } }));
   await writeFile(join(root, 'build.mjs'), "import { cpSync, rmSync } from 'node:fs'; const out = process.argv[2] ?? 'dist'; rmSync(out, { recursive: true, force: true }); cpSync('src', out, { recursive: true });\n");
   await writeFile(join(root, '.gitignore'), 'dist/\nnode_modules/\n.build/\n');
   await writeFile(join(root, 'src/admitted.js'), ADMITTED(['1.0.0'])); await writeFile(join(root, 'src/daemon.js'), ''); await writeFile(join(root, 'scripts/live.mjs'), 'main');
   await writeFile(join(root, 'test/a.test.mjs'), TESTS());
-  git(dir, 'init', '-q', '--bare', '-b', 'main', origin); git(root, 'init', '-q', '-b', 'main');
+  git(seed, 'init', '-q', '--template=', '--bare', '-b', 'main', origin); git(root, 'init', '-q', '--template=', '-b', 'main');
   git(root, 'config', 'user.name', 'T'); git(root, 'config', 'user.email', 't@example.com');
-  git(root, 'add', '.'); git(root, 'commit', '-qm', 'base'); git(root, 'remote', 'add', 'origin', origin); git(root, 'push', '-q', '-u', 'origin', 'main');
+  git(root, 'add', '.'); git(root, 'commit', '-qm', 'base'); git(root, 'remote', 'add', 'origin', '../origin.git'); git(root, 'push', '-q', '-u', 'origin', 'main');
+  base = git(origin, 'rev-parse', 'main');
+  await mkdir(join(origin, 'hooks'), { recursive: true });
   execFileSync(process.execPath, ['build.mjs'], { cwd: root });
   await writeFile(join(bin, 'package.json'), '{"type":"commonjs"}'); // the stand-ins, not this module package
+});
+after(async () => { if (seed) await rm(seed, { recursive: true, force: true }); });
+
+/** `github(n)`: what the PR shows once its n-th commit is pushed: { state, inline, comments, reviews, reactions, pr }. It runs
+ * inside the stand-in gh, whose lists come in two pages. */
+async function fixture(t, { worker, review = { verdict: 'PASS', findings: [] }, reviewExit = 0, mainHook, github = () => ({ state: { has_any_findings: false } }) } = {}) {
+  const dir = await mkdtemp(resolve('.build/runtime/rp-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  cpSync(seed, dir, { recursive: true });
+  const { root, origin, bin, runDir, evidence } = paths(dir);
   const script = async (name, body) => { const p = join(bin, name); await writeFile(p, `#!${process.execPath}\n${body}`); await chmod(p, 0o755); return p; };
   const count = `const count = (log, line) => { fs.appendFileSync(log, JSON.stringify(line) + '\\n'); return fs.readFileSync(log, 'utf8').trim().split('\\n').length; };`;
   // The worker, run in its worktree. `fix(result)` is a correct repair.
@@ -50,7 +67,9 @@ async function fixture(t, { worker, review = { verdict: 'PASS', findings: [] }, 
   const gh = await script('gh', `const cp = require('child_process'), fs = require('fs'); const a = process.argv.slice(2); const origin = ${JSON.stringify(origin)};
     const g = (...x) => cp.execFileSync('git', ['-c', 'user.name=GH', '-c', 'user.email=g@h', ...x], { encoding: 'utf8', stdio: 'pipe' }).trim();
     process.stderr.write('hint: something for people, not part of the answer\\n');
-    if (a[0] === 'api' || a[1] === 'view') { const branch = g('-C', origin, 'for-each-ref', '--format=%(refname)', 'refs/heads/auto/'), n = Number(g('-C', origin, 'rev-list', '--count', '--no-merges', 'main..' + branch)), tip = g('-C', origin, 'rev-parse', branch), merged = n === 0;
+    if (a[0] === 'api' || a[1] === 'view') {
+      const [branch, tip] = g('-C', origin, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads/auto/').split(' ');
+      const n = Number(g('-C', origin, 'rev-list', '--count', '--no-merges', 'main..' + branch)), merged = n === 0;
       const bot = ${JSON.stringify(BOT)}; const s = (${github.toString()})(n);
       if (a[1] === 'view') { console.log(JSON.stringify({ state: merged ? 'MERGED' : 'OPEN', headRefOid: tip, baseRefName: 'main', ...s.pr })); process.exit(0); }
       const summary = s.state ? [{ id: 1, user: { login: bot }, body: '<!-- x --> <!-- codex-review-state:v1 ' + JSON.stringify({ code_review: { commit_sha: tip, ...s.state }, security_review: { commit_sha: null } }) + ' --> done' }] : [];
@@ -72,9 +91,11 @@ async function fixture(t, { worker, review = { verdict: 'PASS', findings: [] }, 
   f.deploy = (pin, tools) => deploy(root, runDir, { ...f.tools, ...tools }, { commit: f.main(), version: '1.1.0', ...pin });
   f.main = () => git(origin, 'rev-parse', 'main'); f.dist = () => readFileSync(join(root, 'dist/admitted.js'), 'utf8'); f.old = f.dist();
   /** Someone else's commit on top of main, adding `file`, pushed to `to`. */
-  f.other = (file, text = '', to = 'main') => { const w = join(dir, `other-${file.replaceAll('/', '_')}`); git(dir, 'clone', '-q', origin, w); execFileSync('mkdir', ['-p', resolve(w, file, '..')]); execFileSync(process.execPath, ['-e', 'require("fs").writeFileSync(process.argv[1], process.argv[2])', join(w, file), text]);
+  f.other = (file, text = '', to = 'main') => {
+    const w = join(dir, `other-${file.replaceAll('/', '_')}`); git(dir, 'clone', '-q', origin, w);
+    mkdirSync(resolve(w, file, '..'), { recursive: true }); writeFileSync(join(w, file), text);
     git(w, 'add', '.'); git(w, '-c', 'user.name=O', '-c', 'user.email=o@h', 'commit', '-qm', `add ${file}`); git(w, 'push', '-q', 'origin', `HEAD:refs/heads/${to}`); return git(w, 'rev-parse', 'HEAD'); };
-  f.base = f.main(); f.lines = async name => (await readFile(join(dir, name), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
+  f.base = base; f.lines = async name => (await readFile(join(dir, name), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
   return f;
 }
 
