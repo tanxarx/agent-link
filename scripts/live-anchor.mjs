@@ -2,7 +2,7 @@
 // One real Codex TUI (recipient) and one real Claude Code TUI (sender) on an isolated app-server and daemon. The daemon
 // scans Claude's own registry, so its stubs are visible to the owner's other sessions until it stops.
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync, openSync, closeSync, existsSync, readdirSync, readFileSync, unlinkSync } from 'node:fs';
+import { mkdirSync, writeFileSync, openSync, closeSync, existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { homedir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -26,12 +26,14 @@ const cli = (...args) => JSON.parse(execFileSync('superset', [...args, '--json']
 const workspaces = cli('workspaces', 'list', '--local');
 const workspace = (workspaces.find(w => w.worktreePath === root) ?? workspaces.find(w => root.startsWith(`${w.worktreePath}/`)))?.id;
 assert.ok(workspace);
-const env = { ...process.env, AGENT_LINK_STATE: state };
+// The socket is set too: an inherited AGENT_LINK_SOCKET would take precedence over the state directory (src/paths.ts).
+const env = { ...process.env, AGENT_LINK_STATE: state, AGENT_LINK_SOCKET: tools };
 const fd = openSync(join(state, 'runtime.log'), 'a');
 const server = spawn('codex', ['app-server', '--listen', `unix://${backend}`,
   '-c', `mcp_servers.agent-link.command=${JSON.stringify(process.execPath)}`,
   '-c', `mcp_servers.agent-link.args=${JSON.stringify([resolve('dist/mcp.js')])}`,
   '-c', `mcp_servers.agent-link.env.AGENT_LINK_STATE=${JSON.stringify(state)}`,
+  '-c', `mcp_servers.agent-link.env.AGENT_LINK_SOCKET=${JSON.stringify(tools)}`,
   '-c', 'mcp_servers.agent-link.default_tools_approval_mode="approve"',
   // The owner's own Codex hooks (memac, Superset notify) are not under test and must not run for test sessions.
   '-c', 'features.hooks=false'], { cwd: nativeCwd, env, stdio: ['ignore', fd, fd] });
@@ -41,6 +43,22 @@ const panes = [];
 function pane(command) {
   const result = cli('terminals', 'create', '--local', '--workspace', workspace, '--cwd', nativeCwd, '--command', command);
   const id = result.terminalId ?? result.id; assert.ok(id); panes.push(id); return id;
+}
+/** Closes every pane and returns what is unresolved. `close` reports "disposed" even for an unknown id, so only the
+ * workspace's own list of live terminals says that a pane is gone. Never throws: the processes are stopped after it. */
+async function closePanes() {
+  let open = [...panes], errors = [];
+  for (let attempt = 0; attempt < 3 && open.length; attempt++) {
+    if (attempt) await sleep(1000);
+    errors = [];
+    for (const id of open) { try { cli('terminals', 'close', '--local', '--workspace', workspace, '--terminal', id); } catch (e) { errors.push(`close ${id}: ${e}`); } }
+    try {
+      const live = cli('terminals', 'list', '--local', '--workspace', workspace).sessions;
+      if (!Array.isArray(live)) throw new Error('no sessions in the terminals list');
+      open = open.filter(id => live.some(t => t.terminalId === id && !t.exited));
+    } catch (e) { errors.push(`list: ${e}`); }
+  }
+  return open.length ? { open, errors } : undefined;
 }
 function screens(prefix) {
   for (const [i, id] of panes.entries()) { try { writeFileSync(join(state, `${prefix}-${i}.json`), JSON.stringify(cli('terminals', 'read', '--local', '--workspace', workspace, '--terminal', id, '--max-lines', '180'), null, 2)); } catch { /* pane gone */ } }
@@ -55,21 +73,40 @@ const ps = (pid, field) => { try { return execFileSync('ps', ['-o', `${field}=`,
 const messages = () => call(tools, { method: 'trace' });
 const endpoints = () => call(tools, { method: 'list' });
 
-// Registry entries written by this run's daemon, remembered by file: their anchors are its children.
+// The registry is the owner's: this script only reads it. An entry is this run's only if it was read while this daemon
+// was alive and its PID (the file's name, never what the file says) was that daemon's child.
+const running = child => child.exitCode === null && child.signalCode === null;
 const own = new Map(); const ownIds = new Set();
 function stubEntries() {
   const rows = [];
   for (const file of readdirSync(registry).filter(f => /^\d+\.json$/.test(f))) {
-    try { const e = JSON.parse(readFileSync(join(registry, file), 'utf8')); if (e.entrypoint === 'agent-link') rows.push({ file, ...e }); } catch { /* replaced while reading */ }
+    try { const e = JSON.parse(readFileSync(join(registry, file), 'utf8')); if (e.entrypoint === 'agent-link') rows.push({ ...e, file, pid: Number(file.slice(0, -5)) }); } catch { /* replaced while reading */ }
   }
   return rows;
 }
+/** Records this daemon's entries. Throws unless each endpoint it projects has a recorded one. */
 async function rememberOwn() {
-  for (const e of await endpoints().catch(() => [])) if (e.harness === 'codex' || e.harness === 'service') ownIds.add(e.id);
-  for (const e of stubEntries()) if (ownIds.has(e.sessionId) || ps(e.pid, 'ppid') === String(daemon.pid))
-    own.set(e.agentLinkOwner, { file: e.file, pid: e.pid, sessionId: e.sessionId, name: e.name, owner: e.agentLinkOwner, socket: e.messagingSocketPath });
+  const projected = (await endpoints()).filter(e => e.harness === 'codex' || e.harness === 'service').map(e => e.id);
+  for (const id of projected) ownIds.add(id);
+  for (const e of stubEntries()) if (!own.has(e.file) && running(daemon) && ps(e.pid, 'ppid') === String(daemon.pid))
+    own.set(e.file, { file: e.file, pid: e.pid, sessionId: e.sessionId, name: e.name, owner: e.agentLinkOwner, socket: e.messagingSocketPath });
+  const missing = projected.filter(id => ![...own.values()].some(e => e.sessionId === id));
+  if (!projected.length || missing.length) throw new Error(`no registry entry recorded for ${missing.join(', ') || 'any endpoint'}`);
+  return true;
 }
-const leftovers = () => stubEntries().filter(e => own.has(e.agentLinkOwner) || ownIds.has(e.sessionId));
+/** What stands against "nothing is left behind": a recorded file is gone only if the system says it does not exist. */
+function cleanupProblems() {
+  const problems = [];
+  if (!own.size) problems.push('no registry entry of this daemon was recorded');
+  for (const { file } of own.values()) {
+    try { lstatSync(join(registry, file)); problems.push(`left behind: ${join(registry, file)}`); }
+    catch (e) { if (e.code !== 'ENOENT') problems.push(`cannot tell whether ${join(registry, file)} is gone: ${e}`); }
+  }
+  // Also one written after the last look, known only by its endpoint. This read proves the directory was readable too.
+  try { for (const e of stubEntries()) if (!own.has(e.file) && ownIds.has(e.sessionId)) problems.push(`left behind: ${join(registry, e.file)}`); }
+  catch (e) { problems.push(`cannot read ${registry}: ${e}`); }
+  return problems;
+}
 
 // The Claude session's own transcript: what its tools returned and what it received, never what the model said about it.
 function transcript(file) {
@@ -91,7 +128,7 @@ function transcript(file) {
 /** The agents a ListAgents result lists: "  <name> [<ref>]  ·  interactive  ·  idle  ·  started 9h ago". */
 const listed = text => [...text.matchAll(/^\s+(\S.*?) \[([0-9a-f]+)\]\s+·.*$/gm)].map(m => ({ name: m[1], ref: m[2], line: m[0].trim() }));
 
-let claudeLog, failure;
+let claudeLog; const failures = [];
 try {
   await until('the isolated app-server and daemon', async () => existsSync(backend) && (await call(tools, { method: 'status' })).proxy, 20_000);
   // The update check is off per run: a pending Codex update holds the TUI on its update prompt before it connects.
@@ -102,7 +139,7 @@ try {
 
   // (a) Claude's registry names a live cat, a child of this daemon, for that endpoint.
   const entry = await until('the Codex stub in Claude\'s registry', () => stubEntries().find(e => e.sessionId === cx.id), 20_000);
-  await rememberOwn();
+  await until('a recorded registry entry for each stub', rememberOwn, 20_000);
   const anchor = { ucomm: ps(entry.pid, 'ucomm'), args: ps(entry.pid, 'args'), ppid: Number(ps(entry.pid, 'ppid')), daemon: daemon.pid };
   record('a-stub-anchor', { entry, anchor });
   assert.equal(anchor.ppid, daemon.pid);
@@ -148,27 +185,27 @@ try {
   record('f-received', receipt);
   screens('screen');
 } catch (error) {
-  failure = error;
+  failures.push(error);
   screens('screen-fail'); // the open panes' screens say why a step never happened (a prompt, a picker, an error)
   if (claudeLog) { const t = transcript(claudeLog); record('claude-transcript', { file: claudeLog, uses: t.uses, results: [...t.results], received: t.received }); }
   record('FAIL', String(error));
 } finally {
-  await rememberOwn();
-  for (const id of panes) { try { cli('terminals', 'close', '--local', '--workspace', workspace, '--terminal', id); } catch { /* already closed */ } }
-  const running = child => child.exitCode === null && child.signalCode === null;
+  // Nothing that inspects the registry or writes evidence may keep the panes and processes from being stopped.
+  let unrecorded; try { await rememberOwn(); } catch (e) { unrecorded = String(e); }
+  const unclosed = await closePanes();
   for (const child of [daemon, server]) child.kill('SIGTERM');
   for (let i = 0; i < 50 && [daemon, server].some(running); i++) await sleep(200);
   for (const child of [daemon, server]) if (running(child)) child.kill('SIGKILL');
-  closeSync(fd); await sleep(500);
-  // (g) Nothing this daemon wrote is left in the owner's registry. A leftover fails the run, and is then removed only if
-  // it is still exactly the entry recorded above (owner token and socket), as src/stubs.ts does.
-  const left = leftovers();
-  record('g-cleanup', { written: [...own.values()], leftover: left.map(e => join(registry, e.file)), daemon: { code: daemon.exitCode, signal: daemon.signalCode },
+  await sleep(500); closeSync(fd);
+  // (g) Nothing this daemon wrote is left in the owner's registry.
+  const problems = cleanupProblems();
+  if (unrecorded) problems.push(`the last look before shutdown failed: ${unrecorded}`);
+  if (problems.length) failures.push(new Error(`cleanup unproven: ${problems.join('; ')}`));
+  if (unclosed) failures.push(new Error(`panes not confirmed closed: ${unclosed.open.join(', ')} (${unclosed.errors.join('; ') || 'still listed'})`));
+  for (const [name, child] of Object.entries({ daemon, server })) if (running(child)) failures.push(new Error(`the ${name} (${child.pid}) is still running`));
+  record('g-cleanup', { written: [...own.values()], problems, panes: { opened: panes, unclosed: unclosed ?? null }, daemon: { code: daemon.exitCode, signal: daemon.signalCode },
     anchorsStillRunning: [...own.values()].filter(e => ps(e.pid, 'args') === 'agent-link-anchor').map(e => e.pid) });
-  for (const e of left) if (own.get(e.agentLinkOwner)?.socket === e.messagingSocketPath) unlinkSync(join(registry, e.file));
-  if (left.length) failure ??= new Error(`registry entries left behind: ${left.map(e => join(registry, e.file)).join(', ')}`);
-  if (!own.size) failure ??= new Error('no registry entry of this daemon was recorded, so its cleanup is unproven');
   console.log(`Evidence: ${state}`);
 }
-if (failure) { console.error(failure); process.exitCode = 1; }
-else record('PASS', { contract: 'real Claude Code TUI listed a cat-anchored Codex stub -> native SendMessage -> that Codex TUI -> correlated answer received in the same Claude session; no registry entry left behind' });
+if (failures.length) { record('FAILED', failures.map(String)); for (const failure of failures) console.error(failure); process.exitCode = 1; }
+else record('PASS', { contract: 'real Claude Code TUI listed a cat-anchored Codex stub -> native SendMessage -> that Codex TUI -> correlated answer received in the same Claude session; its panes closed and no registry entry left behind' });
