@@ -54,12 +54,14 @@ different checkout location, no Superset and no other agent installed, and both 
   leaves an updater process that outlives `daemon stop` (matters for step 3's cleanup).
 - `ln -s` onto an existing skill folder nests a link inside it, so the skill install must test for one first.
 - An interactive zsh does not accept trailing `# comments`, so pasteable README blocks must not contain them.
-- State: examples 1-6 pass; the repair budget is spent with F2, F6 and F7 open. Nothing is pushed and no PR is open.
-- Next, on the go-ahead: replace the two shell snippets that keep drawing findings with commands that expand no caller
-  variables. Stop: let the CLI's own `dist/paths.js` name the socket and pass it to `lsof` after `--`. Codex entry: run the
-  trial in its own `sh` process, so no variable of the caller's shell is involved. Then checks, `build-review --verify`, PR.
+- Resumed 2026-12-26 with a fresh repair budget on the direction of the orchestrating session, acting on the owner's original
+  instruction. The owner has not replied since that instruction. If this budget is also spent with blockers open: stop and report.
+- F2, F6 and F7 all come from shell that the reader pastes into their own shell. Direction: replace a snippet with a plain
+  sentence where one will do; where a command is needed, let the CLI resolve the paths. So: the Codex entry is pasted by hand,
+  `agent-link stop` ends the daemon that the state directory's own record names (same pid and start time, or nothing), and
+  the skill links are two plain lines. The intent is unchanged.
 
-## Finish
+## Earlier finish: incomplete (2026-12-26)
 **Outcome**: incomplete
 **Candidate**: 34fc80a490ea
 **Intent**: 0a009fdc2b04 (revision 1)
