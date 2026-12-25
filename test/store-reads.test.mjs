@@ -112,7 +112,7 @@ test('reads: expiry, counts, pair window, sentBetween, kill targets and notices 
   p = plan(store, 'sentSince', 'ep_a', 'ep_b', NOW); assert.match(p, /USING COVERING INDEX pair/, p);
   p = plan(store, 'sentBetween', 'ep_a', 'ep_b', NOW, NOW); assert.match(p, /USING COVERING INDEX pair/, p);
   for (const state of ['queued', 'unknown']) { p = plan(store, 'count', state); assert.match(p, /USING COVERING INDEX queue/, p); }
-  p = plan(store, 'queuedCount', 'ep_b'); assert.match(p, /USING INDEX queue/, p);
+  p = plan(store, 'queuedCount', 'ep_b'); assert.match(p, /USING (COVERING )?INDEX queue_target \(to_id=\?\)/, p);
   // sentBetween: [since, until), and an infinite upper bound.
   for (const [since, until] of [[NOW - 50, NOW - 40], [NOW - 49, NOW - 40], [NOW - 60, NOW - 50], [NOW - 20, Infinity], [NOW, Infinity]]) {
     const old = all.some(m => m.from_id === 'ep_a' && m.to_id === 'ep_b' && m.created >= since && m.created < until);
@@ -282,4 +282,135 @@ test('reads: endpoint lookups by id, by native session and joined-only use an in
     assert.doesNotMatch(p, /SCAN endpoints/, `${name}: ${p}`); assert.doesNotMatch(p, /TEMP B-TREE/, `${name}: ${p}`);
   }
   assert.match(endpointPlan(store, 'joinedEndpoints'), /USING (COVERING )?INDEX endpoints_joined \(joined=\?\)/);
+});
+
+import { LIVE_WORKER } from '../dist/store.js';
+
+/** The full listing's order for rows held in memory: `created`, then insertion order (sort is stable). */
+const arrival = rows => rows.toSorted((a, b) => a.created - b.created);
+
+/** 3,000 ended workers under 30 reused names; every live one is added by its test. */
+function workerHistory(t) {
+  const store = opened(t, join(runtime(t), 'mail.sqlite'));
+  const add = (id, name, state, created, request_id = null) => store.insertWorker({ id, name, request_id, state, cwd: '/', created, updated: created, hang_minutes: 20 });
+  store.transaction(() => { for (let i = 0; i < 3_000; i++) add(`wk_${i}`, `old${i % 30}`, ['exited', 'failed', 'killed'][i % 3], NOW - 10_000 + i, `req_${i}`); });
+  return { store, add };
+}
+
+test('plan: live workers are read through workers_live', t => {
+  const { store, add } = workerHistory(t);
+  assert.deepEqual(store.liveWorkers(), []);
+  // Out of `created` order, with a tie, and one that is older than the whole history.
+  add('wk_c', 'c', 'ready', NOW); add('wk_a', 'a', 'spawning', NOW - 5); add('wk_b', 'b', 'starting', NOW); add('wk_z', 'z', 'ready', NOW - 20_000);
+  assert.deepEqual(ids(store.liveWorkers()), ['wk_z', 'wk_a', 'wk_c', 'wk_b'], 'created, then rowid');
+  assert.deepEqual(store.liveWorkers(), store.workers().filter(w => LIVE_WORKER.includes(w.state)), 'same rows, order and columns as the old filter');
+  store.updateWorker('wk_c', { state: 'exited' });
+  assert.deepEqual(ids(store.liveWorkers()), ['wk_z', 'wk_a', 'wk_b'], 'an ended worker leaves the index');
+  const p = plan(store, 'liveWorkers');
+  assert.match(p, /USING INDEX workers_live/, p); assert.doesNotMatch(p, /SCAN workers(?! USING INDEX workers_live)/, p);
+  assert.doesNotMatch(p, /TEMP B-TREE/, p);
+});
+
+test('plan: a worker is found by name through workers_name, by request id through its unique index and by id through the primary key', t => {
+  const { store, add } = workerHistory(t);
+  // Today's lookup over the whole table: the last live row with that name or id, else the last row.
+  const old = value => { const rows = store.workers().filter(w => w.name === value || w.id === value); return rows.findLast(w => LIVE_WORKER.includes(w.state)) ?? rows.at(-1); };
+  const found = (value, id) => { assert.equal(store.findWorker(value)?.id, id, value); assert.deepEqual(store.findWorker(value), old(value), value); };
+  found('old7', 'wk_2977'); found('wk_7', 'wk_7'); found('missing', undefined);
+  assert.equal(store.findWorker(undefined), undefined); assert.equal(store.findWorker(7), undefined);
+  // One name in several states: the live one, not the most recent; then, none live, the most recent.
+  add('wk_exited', 'w', 'exited', NOW); add('wk_live', 'w', 'starting', NOW + 1, 'req_live'); add('wk_failed', 'w', 'failed', NOW + 2);
+  found('w', 'wk_live');
+  add('wk_live2', 'w', 'ready', NOW + 1); found('w', 'wk_live2'); // two live with equal `created`: the later row
+  store.updateWorker('wk_live2', { state: 'killed' }); found('w', 'wk_live');
+  store.updateWorker('wk_live', { state: 'exited' }); found('w', 'wk_failed');
+  add('wk_tie', 'w', 'exited', NOW + 2); found('w', 'wk_tie');
+  add('wk_early', 'w', 'exited', NOW - 1); found('w', 'wk_tie'); // the last row inserted is not the most recent
+  // A value that is one worker's id and another's name: the same order decides, whichever way they match.
+  add('both', 'x1', 'exited', NOW + 10); add('wk_n1', 'both', 'exited', NOW + 9); found('both', 'both');
+  add('wk_n2', 'both', 'exited', NOW + 10); found('both', 'wk_n2');
+  store.updateWorker('both', { state: 'ready' }); found('both', 'both');
+  assert.deepEqual(store.workerById('wk_7'), store.workers().find(w => w.id === 'wk_7')); assert.equal(store.workerById('old7'), undefined);
+  assert.equal(store.workerByRequest('req_live').id, 'wk_live', 'also when that worker has ended');
+  assert.deepEqual(store.workerByRequest('req_7'), store.workerById('wk_7')); assert.equal(store.workerByRequest('wk_7'), undefined);
+  const byName = plan(store, 'workerByName', 'w', 'w'), byRequest = plan(store, 'workerByRequest', 'x'), byId = plan(store, 'workerById', 'x');
+  // SQLite's own indexes: the first is the TEXT primary key, the second UNIQUE(request_id).
+  assert.match(byName, /USING (COVERING )?INDEX workers_name \(name=\?\)/, byName); assert.match(byName, /INDEX sqlite_autoindex_workers_1 \(id=\?\)/, byName);
+  assert.match(byRequest, /SEARCH workers USING INDEX sqlite_autoindex_workers_2 \(request_id=\?\)/, byRequest);
+  assert.match(byId, /SEARCH workers USING INDEX sqlite_autoindex_workers_1 \(id=\?\)/, byId);
+  for (const p of [byName, byRequest, byId]) assert.doesNotMatch(p, /SCAN workers/, p);
+});
+
+test('plan: joined aliases read only joined endpoints', t => {
+  const store = endpointHistory(t);
+  const aliases = value => read(files.get(store), READS.joinedAliases, value, value).map(e => e.id);
+  const old = value => ids(store.endpoints().filter(e => e.joined && (e.name === value || e.native === value)));
+  const joined = store.joinedEndpoints(), left = store.endpoints().find(e => !e.joined);
+  const [first, second, third] = joined;
+  assert.deepEqual(aliases(first.name), [first.id], 'by name'); assert.deepEqual(aliases(first.native), [first.id], 'by native id');
+  assert.deepEqual(aliases(left.name), []); assert.deepEqual(aliases(left.native), [], 'a departed endpoint is no candidate either way');
+  // One value that is a joined name, another's native id and a departed name: the joined two, in rowid order.
+  store.rename(third.id, first.native); store.rename(left.id, first.native);
+  assert.deepEqual(aliases(first.native), [first.id, third.id]);
+  for (const value of [first.name, first.native, second.native, third.native, left.name, left.native, 'missing']) assert.deepEqual(aliases(value), old(value), value);
+  const p = plan(store, 'joinedAliases', 'x', 'x');
+  assert.match(p, /SEARCH endpoints USING INDEX endpoints_joined \(joined=\?\)/, p);
+  assert.doesNotMatch(p, /SCAN endpoints/, p); assert.doesNotMatch(p, /TEMP B-TREE/, p);
+  // resolve() over those rows: the results and the error texts of the filter over every joined endpoint.
+  const refused = (value, message) => assert.throws(() => store.resolve(value), e => { assert.equal(e.message, message); return true; });
+  assert.deepEqual(store.resolve(first.id), first); assert.deepEqual(store.resolve(first.name), first); assert.deepEqual(store.resolve(second.native), second);
+  refused(first.native, `ambiguous target: ${first.name} (${first.id}), ${first.native} (${third.id})`);
+  store.rename(second.id, first.id); assert.equal(store.resolve(first.id).id, first.id, 'an exact id wins over a name');
+  for (const value of [left.id, left.native, 'missing', `${left.id}@${left.generation}`, 'ep_missing@1', 7, undefined, null]) refused(value, `no joined target: ${value}`);
+  refused([`${first.id}@1`], `no joined target: ${first.id}@1`);
+  assert.deepEqual(store.resolve(`${first.id}@1`), first);
+  const again = store.join({ ...first, binding: 'restarted' });
+  assert.equal(again.generation, 2); assert.equal(store.resolve(`${first.id}@2`).id, first.id);
+  refused(`${first.id}@1`, `target ${first.id} restarted (now generation 2, not 1); it may not know this conversation`);
+});
+
+test('plan: queue heads walk recipients through queue_target', t => {
+  const store = large(t);
+  // On top of the delivered history: 40 recipients with 25 queued each, inserted out of `created` order, many ties
+  // (within a recipient and between recipients), and other generations.
+  store.transaction(() => { for (let i = 0; i < 1_000; i++) store.insert(msg({ to_id: `ep_q${String(i * 7 % 40).padStart(2, '0')}`, to_gen: 1 + i % 2, created: NOW - 100 + i * 13 % 9 })); });
+  const heads = () => { const seen = new Set(); return store.queued().filter(m => !seen.has(m.to_id) && seen.add(m.to_id)); };
+  const got = store.queueHeads();
+  assert.equal(got.length, 42, 'ep_b, ep_d and the 40'); assert.equal(new Set(got.map(m => m.to_id)).size, 42);
+  assert.ok(new Set(got.map(m => m.created)).size < got.length, 'heads with equal `created` are ordered by rowid');
+  assert.deepEqual(got, heads(), 'the oldest of each recipient, whole rows, in global (created, rowid) order');
+  for (const m of got) assert.deepEqual(m, store.queueHead(m.to_id));
+  // Two messages of one recipient with equal `created`: the first inserted, then the other.
+  const tie = [msg({ to_id: 'ep_tie', created: NOW - 200 }), msg({ to_id: 'ep_tie', created: NOW - 200 })];
+  for (const m of tie) store.insert(m);
+  assert.equal(store.queueHeads()[0].id, tie[0].id);
+  store.patch(tie[0].id, { state: 'delivered' }); assert.equal(store.queueHeads()[0].id, tie[1].id);
+  store.patch(tie[1].id, { state: 'failed' }); assert.deepEqual(store.queueHeads(), got, 'a recipient with no queued mail has no head');
+  const p = plan(store, 'queueHeads');
+  assert.match(p, /SEARCH messages USING (COVERING )?INDEX queue_target \(to_id>\?\)/, `the next recipient is a search: ${p}`);
+  assert.match(p, /SEARCH messages USING (COVERING )?INDEX queue_target \(to_id=\?/, `each first row is a search: ${p}`);
+  assert.match(p, /SEARCH m USING INTEGER PRIMARY KEY \(rowid=\?\)/, p);
+  assert.doesNotMatch(p, /SCAN (messages|m)\b/, p);
+  const empty = opened(t, join(runtime(t), 'empty.sqlite')); assert.deepEqual(empty.queueHeads(), []);
+});
+
+test('plan: the per-recipient inbox read uses queue_target', t => {
+  const store = large(t);
+  // A long queue for others, and one recipient's mail inserted out of `created` order, with two equal.
+  store.transaction(() => { for (let i = 0; i < 2_000; i++) store.insert(msg({ to_id: `ep_o${i % 10}`, created: NOW - 500 + i % 7 })); });
+  const mail = [30, 20, 20, 10].map(age => msg({ to_id: 'ep_in', created: NOW - age })).reverse();
+  for (const m of [...mail, msg({ to_id: 'ep_in', to_gen: 2, created: NOW - 40 }), msg({ to_id: 'ep_in', created: NOW - 40, expires_at: NOW }),
+    msg({ to_id: 'ep_in', created: NOW - 40, state: 'delivered' })]) store.insert(m);
+  const want = ids(arrival(mail));
+  for (const limit of [1, 2, 3, 4, 5, 50]) // more than the limit, exactly the limit, and fewer
+    assert.deepEqual((({ rows, remaining }) => ({ rows: ids(rows), remaining }))(store.inboxBatch('ep_in', 1, NOW, limit)),
+      { rows: want.slice(0, limit), remaining: Math.max(0, 4 - limit) }, `limit ${limit}`);
+  assert.deepEqual(store.inboxBatch('ep_none', 1, NOW, 5), { rows: [], remaining: 0 });
+  for (const [name, args] of [['inbox', ['ep_in', 1, NOW, 5]], ['inboxCount', ['ep_in', 1, NOW]]]) {
+    const p = plan(store, name, ...args);
+    assert.match(p, /SEARCH m USING (COVERING )?INDEX queue_target \(to_id=\?\)/, `${name}: ${p}`);
+    assert.doesNotMatch(p, /SCAN (messages|m|a)\b/, `${name}: ${p}`); assert.doesNotMatch(p, /TEMP B-TREE/, `${name}: ${p}`);
+  }
+  // Expiry's narrower rows: the six columns of exactly the rows of live(), in its order.
+  assert.deepEqual(store.expiryRows().map(m => ({ ...m })), store.live().map(({ id, to_id, to_gen, expires_at, state, request_state }) => ({ id, to_id, to_gen, expires_at, state, request_state })));
 });

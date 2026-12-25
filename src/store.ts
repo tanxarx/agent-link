@@ -49,11 +49,22 @@ const endpointRow = (e: any): Endpoint => ({ ...e, joined: Boolean(e.joined), su
 export const READS = Object.freeze({
   queued: "SELECT * FROM messages WHERE state='queued' ORDER BY created,rowid",
   queueHead: "SELECT * FROM messages WHERE state='queued' AND to_id=? ORDER BY created,rowid LIMIT 1",
+  // Steps from one recipient to the next through queue_target, then finds each one's first row by a search on that index:
+  // the cost grows with the recipients that have queued mail, not with the queue.
+  queueHeads: `WITH RECURSIVE recipients(id) AS (
+      SELECT min(to_id) FROM messages INDEXED BY queue_target WHERE state='queued'
+      UNION ALL
+      SELECT (SELECT min(to_id) FROM messages INDEXED BY queue_target WHERE state='queued' AND to_id>r.id)
+        FROM recipients r WHERE r.id IS NOT NULL)
+    SELECT m.* FROM recipients r CROSS JOIN messages m ON m.rowid=(
+      SELECT rowid FROM messages INDEXED BY queue_target WHERE state='queued' AND to_id=r.id ORDER BY created,rowid LIMIT 1)
+    WHERE r.id IS NOT NULL ORDER BY m.created,m.rowid`,
   inbox: `SELECT m.* FROM messages m WHERE m.state='queued' AND m.to_id=? AND m.to_gen=? AND m.expires_at>?
     AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.message_id=m.id AND a.outcome='pending') ORDER BY m.created,m.rowid LIMIT ?`,
   inboxCount: `SELECT COUNT(*) AS n FROM messages m WHERE m.state='queued' AND m.to_id=? AND m.to_gen=? AND m.expires_at>?
     AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.message_id=m.id AND a.outcome='pending')`,
   live: "SELECT * FROM messages WHERE (state='queued' OR request_state='open') ORDER BY created,rowid",
+  expiryRows: "SELECT id,to_id,to_gen,expires_at,state,request_state FROM messages WHERE (state='queued' OR request_state='open') ORDER BY created,rowid",
   count: 'SELECT COUNT(*) AS n FROM messages WHERE state=?',
   pair: 'SELECT COUNT(*) AS n FROM messages WHERE from_id=? AND to_id=? AND created>?',
   sentSince: 'SELECT 1 FROM messages WHERE from_id=? AND to_id=? AND created>=? LIMIT 1',
@@ -67,6 +78,17 @@ export const READS = Object.freeze({
   endpointById: 'SELECT * FROM endpoints WHERE id=?',
   endpointByNative: 'SELECT * FROM endpoints WHERE harness=? AND native=?',
   joinedEndpoints: 'SELECT * FROM endpoints WHERE joined=1 ORDER BY rowid',
+  joinedAliases: 'SELECT * FROM endpoints WHERE joined=1 AND (name=? OR native=?) ORDER BY rowid',
+  // Worker reads for the monitor, lookups and reservations: ended workers are never deleted. The states are LIVE_WORKER,
+  // written as in the workers_live index, which SQLite uses only for the same condition.
+  liveWorkers: "SELECT * FROM workers WHERE state IN ('spawning','starting','ready') ORDER BY created,rowid",
+  workerById: 'SELECT * FROM workers WHERE id=?',
+  workerByRequest: 'SELECT * FROM workers WHERE request_id=?',
+  // The most recent row whose name or id is the value: the newer of the newest one with that name and the one with that id.
+  workerByName: `SELECT * FROM workers WHERE rowid IN (
+      (SELECT rowid FROM workers WHERE name=? ORDER BY created DESC,rowid DESC LIMIT 1),
+      (SELECT rowid FROM workers WHERE id=?))
+    ORDER BY created DESC,rowid DESC LIMIT 1`,
   noticesFor: 'SELECT reason,sent FROM notices WHERE message_id=?',
   traceAttempts: 'SELECT * FROM attempts WHERE message_id=?',
   traceNotices: 'SELECT * FROM notices WHERE message_id=?',
@@ -137,6 +159,10 @@ export class Store {
       CREATE INDEX IF NOT EXISTS owner_action_message ON owner_actions(message_id);
       CREATE INDEX IF NOT EXISTS owner_action_resend ON owner_actions(new_message_id);
       CREATE INDEX IF NOT EXISTS due ON messages(expires_at) WHERE state='queued' OR request_state='open';
+      -- One recipient's queued mail in arrival order; the live workers; the workers that have had a name.
+      CREATE INDEX IF NOT EXISTS queue_target ON messages(to_id, created) WHERE state='queued';
+      CREATE INDEX IF NOT EXISTS workers_live ON workers(created) WHERE state IN ('spawning','starting','ready');
+      CREATE INDEX IF NOT EXISTS workers_name ON workers(name, created);
       -- Keyed on the constant sent column, so its entries are in rowid order: the unsent notices in the order they were raised.
       CREATE INDEX IF NOT EXISTS unsent ON notices(sent) WHERE sent=0;`);
     // SQL triggers cover all mutation paths, including recovery and adapter-owned writes.
@@ -244,17 +270,18 @@ export class Store {
     this.#db.prepare('UPDATE endpoints SET activity=? WHERE id=? AND joined=1').run(activity ?? 'unknown', id);
   }
   resolve(value: string): Endpoint {
-    const peers = this.joinedEndpoints();
+    if (typeof value !== 'string') throw new Error(`no joined target: ${value}`);
     // The message frame names a sender as `<id>@<generation>`; a model answering it often copies that whole token.
     const at = /^(ep_[^@\s]+)@(\d+)$/.exec(value);
     if (at) {
-      const e = peers.find(e => e.id === at[1]);
-      if (!e) throw new Error(`no joined target: ${value}`);
+      const e = this.findEndpoint(at[1]);
+      if (!e?.joined) throw new Error(`no joined target: ${value}`);
       if (e.generation !== Number(at[2])) throw new Error(`target ${at[1]} restarted (now generation ${e.generation}, not ${at[2]}); it may not know this conversation`);
       return e;
     }
-    let hits = peers.filter(e => e.id === value);
-    if (!hits.length) hits = peers.filter(e => e.name === value || e.native === value);
+    const exact = this.findEndpoint(value);
+    if (exact?.joined) return exact;
+    const hits = (this.#db.prepare(READS.joinedAliases).all(value, value) as any[]).map(endpointRow);
     if (hits.length !== 1) throw new Error(hits.length ?
       `ambiguous target: ${hits.map(e => `${e.name} (${e.id})`).join(', ')}` : `no joined target: ${value}`);
     return hits[0];
@@ -270,16 +297,23 @@ export class Store {
   queued(): Message[] { return this.#db.prepare(READS.queued).all() as Message[]; }
   /** The first queued message to an endpoint in arrival order, whatever its generation or deadline. */
   queueHead(to: string): Message | undefined { return this.#db.prepare(READS.queueHead).get(to) as Message | undefined; }
+  /** Each recipient's first queued message (its queueHead), all in arrival order. */
+  queueHeads(): Message[] { return this.#db.prepare(READS.queueHeads).all() as Message[]; }
   /** A caller's live inbox: queued for this endpoint at this generation, not expired, with no native submission in flight;
    * the first `limit` in arrival order, and how many more are waiting. */
   inboxBatch(endpoint: string, generation: number, now: number, limit: number): { rows: Message[]; remaining: number } {
     const rows = this.#db.prepare(READS.inbox).all(endpoint, generation, now, limit) as Message[];
+    if (rows.length < limit) return { rows, remaining: 0 }; // the count has the same condition: these are all of them
     const total = Number(this.#db.prepare(READS.inboxCount).get(endpoint, generation, now)!.n);
     return { rows, remaining: total - rows.length };
   }
   /** The live mailbox in arrival order: every message expiry can still act on (queued, or a request still open). The
    * deadline is checked by the caller row by row, so a deadline that passes during its pass is seen as before. */
   live(): Message[] { return this.#db.prepare(READS.live).all() as Message[]; }
+  /** The rows of live(), in the same order, with only the columns expiry uses (no bodies). */
+  expiryRows(): Pick<Message, 'id' | 'to_id' | 'to_gen' | 'expires_at' | 'state' | 'request_state'>[] {
+    return this.#db.prepare(READS.expiryRows).all() as any[];
+  }
   counts(): { queued: number; unknown: number } {
     const n = (state: string) => Number(this.#db.prepare(READS.count).get(state)!.n);
     return { queued: n('queued'), unknown: n('unknown') };
@@ -451,7 +485,19 @@ export class Store {
     if (!rows.length) { this.diagnostics.delete(source); return; }
     this.diagnostics.set(source, rows.slice(0, 1000).map(row => ({ ...row, since: prior.find(p => p.harness === row.harness && p.pid === row.pid && p.native === row.native && p.code === row.code)?.since ?? Date.now() })));
   }
+  /** Every worker, live and ended: grows with history. For the full listing only; other callers use the narrow reads below. */
   workers(): Worker[] { return this.#db.prepare('SELECT * FROM workers ORDER BY created,rowid').all() as Worker[]; }
+  /** Workers in a LIVE_WORKER state, in the same order as workers(). */
+  liveWorkers(): Worker[] { return this.#db.prepare(READS.liveWorkers).all() as Worker[]; }
+  /** The worker a name or id means: the last live one with it in workers() order, else the last one. */
+  findWorker(value: unknown): Worker | undefined {
+    if (typeof value !== 'string') return undefined;
+    return this.liveWorkers().findLast(w => w.name === value || w.id === value)
+      ?? this.#db.prepare(READS.workerByName).get(value, value) as Worker | undefined;
+  }
+  workerById(id: string): Worker | undefined { return this.#db.prepare(READS.workerById).get(id) as Worker | undefined; }
+  /** The worker a spawn request reserved, whatever its state: request_id is unique. */
+  workerByRequest(id: string): Worker | undefined { return this.#db.prepare(READS.workerByRequest).get(id) as Worker | undefined; }
   insertWorker(w: Worker) {
     const keys = Object.keys(w) as (keyof Worker)[];
     this.#db.prepare(`INSERT INTO workers(${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).run(...keys.map(k => w[k] as any));
