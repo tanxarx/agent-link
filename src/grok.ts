@@ -408,6 +408,13 @@ export class Grok implements Adapter {
     const leader = this.leaders.get(live.socket)!;
     const rpc = leader.rpc;
     if (!rpc) return { state: 'gone', reason: 'Grok leader connection is not available' };
+    const replaced = this.turns.get(endpoint.native);
+    if (replaced?.complete) {
+      // Its deferred flush may not have run yet, and the entry is replaced below: forward its answer now. A failure
+      // here is about the old answer, so it must not become this delivery's outcome.
+      try { this.flushTurn(endpoint.native, replaced); }
+      catch (error) { console.error(`Grok answer to ${replaced.message} not forwarded before the next delivery: ${String(error)}`); }
+    }
     const t = new Turn(message.id, endpoint.native, text, leader);
     this.turns.set(endpoint.native, t);
     const timer = setTimeout(() => t.refuse(new Error('Grok did not acknowledge the prompt; submission unknown')), this.submitMs);
@@ -430,21 +437,21 @@ export class Grok implements Adapter {
   }
 
   /** Forward an automatic answer only for the exact, clean, completed turn whose submission is committed. */
-  flush() {
-    for (const [session, t] of this.turns) {
-      if (!t.complete) {
-        if (!t.stalled && t.prompt && Date.now() - t.last > this.stallMs) {
-          t.stalled = true; t.clean = false;
-          this.notice(t, 'native turn stalled for five minutes; awaiting confirmed idle');
-        }
-        continue;
+  flush() { for (const [session, t] of this.turns) this.flushTurn(session, t); }
+  /** One session's turn: its stall notice while it runs, or its answer once it is complete. */
+  private flushTurn(session: string, t: Turn) {
+    if (!t.complete) {
+      if (!t.stalled && t.prompt && Date.now() - t.last > this.stallMs) {
+        t.stalled = true; t.clean = false;
+        this.notice(t, 'native turn stalled for five minutes; awaiting confirmed idle');
       }
-      let m: Message;
-      try { m = this.store.message(t.message); } catch { this.turns.delete(session); continue; }
-      if (this.store.inFlight(m.id)) continue; // the router's submission result is not committed yet
-      if (m.state === 'delivered' && t.prompt && m.turn_id === t.prompt) this.router.completed(m.id, t.prompt, t.answer.trim(), t.clean);
-      this.turns.delete(session);
+      return;
     }
+    let m: Message;
+    try { m = this.store.message(t.message); } catch { this.turns.delete(session); return; }
+    if (this.store.inFlight(m.id)) return; // the router's submission result is not committed yet
+    if (m.state === 'delivered' && t.prompt && m.turn_id === t.prompt) this.router.completed(m.id, t.prompt, t.answer.trim(), t.clean);
+    this.turns.delete(session);
   }
 
   async close() {
