@@ -6,7 +6,6 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { Store } from '../dist/store.js';
 import { Router } from '../dist/router.js';
 
@@ -22,6 +21,29 @@ function setup(t, limits) {
   } };
 }
 const send = (r, a, b, key, kind = 'notification', body = 'identical') => r.send(a.id, key, { to: b.id, kind, body });
+
+// Deadlines are part of the scenario. A slow SQLite write must not advance them.
+function clock(t) {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  return ms => { now += ms; };
+}
+
+// Observe a real router tick while the adapter is blocked. A tick that finishes without
+// reaching the expected call must fail the test instead of leaving it waiting forever.
+function barrier() {
+  const entered = Promise.withResolvers(), resume = Promise.withResolvers();
+  return {
+    pause(id) { entered.resolve(id); return resume.promise; },
+    async duringTick(router, expected, check) {
+      const tick = router.tick();
+      try {
+        assert.equal(await Promise.race([entered.promise, tick]), expected, 'expected adapter call during tick');
+        check();
+      } finally { resume.resolve(); await tick; }
+    },
+  };
+}
 
 test('identity: concurrent same-folder attribution, ambiguity, retries and sender admission', t => {
   const f = setup(t); const { store, router: r, a, b } = f;
@@ -132,6 +154,7 @@ test('delivery: native busy requeues, pause persists, other endpoints progress, 
 });
 
 test('busy wait: a joined busy target keeps queued messages past their deadline; requests get a fresh answer deadline', async t => {
+  const advance = clock(t);
   const f = setup(t, { pair: 20, window: 600000, hop: 6, ttl: 200 }); const { router: r, store, a, b } = f;
   const idle = f.peer('idle'), unknown = f.peer('unknown'), left = f.peer('left');
   store.activity(b.id, 'busy'); store.activity(idle.id, 'idle');
@@ -143,7 +166,7 @@ test('busy wait: a joined busy target keeps queued messages past their deadline;
   const note = send(r, a, b, 'note'), request = send(r, a, b, 'request', 'request', 'review');
   const toIdle = send(r, a, idle, 'idle'), toUnknown = send(r, a, unknown, 'unknown'), toLeft = send(r, a, left, 'left');
   store.leave(left.id);
-  await sleep(250); r.expire(); await r.tick(); await sleep(250); r.expire(); await r.tick();
+  advance(250); r.expire(); await r.tick(); advance(250); r.expire(); await r.tick();
   const notices = id => store.noticesFor(id).map(n => n.reason);
   for (const id of [note.id, request.id]) {
     assert.equal(store.message(id).state, 'queued', 'busy target: still waiting after two deadlines');
@@ -155,6 +178,7 @@ test('busy wait: a joined busy target keeps queued messages past their deadline;
   assert.equal(store.message(toUnknown.id).state, 'failed'); assert.equal(store.message(toUnknown.id).reason, 'expired');
   assert.equal(store.message(toLeft.id).state, 'failed', 'a target that left is never waited for');
   busy = false; store.activity(b.id, 'idle');
+  advance(25); // Delivery must set a later answer deadline than the last busy renewal.
   const before = Date.now(); await r.tick(); await r.tick();
   assert.deepEqual(delivered.sort(), [note.id, request.id].sort());
   assert.equal(store.message(note.id).state, 'delivered');
@@ -167,13 +191,14 @@ test('busy wait: a joined busy target keeps queued messages past their deadline;
 });
 
 test('busy wait: a request whose deadline passes during native submission stays open for its answer', async t => {
+  const advance = clock(t), submission = barrier();
   const f = setup(t, { pair: 20, window: 600000, hop: 6, ttl: 100 }); const { router: r, store, a, b } = f;
-  r.adapters.set('codex', { async deliver() { await sleep(200); return { state: 'delivered', turn: 'slow-turn' }; } });
+  r.adapters.set('codex', { async deliver(e, m) { await submission.pause(m.id); return { state: 'delivered', turn: 'slow-turn' }; } });
   const request = send(r, a, b, 'slow', 'request');
-  const tick = r.tick();
-  await sleep(150); r.expire();
-  assert.equal(store.message(request.id).request_state, 'open', 'not closed while in flight');
-  await tick;
+  await submission.duringTick(r, request.id, () => {
+    advance(150); r.expire();
+    assert.equal(store.message(request.id).request_state, 'open', 'not closed while in flight');
+  });
   const m = store.message(request.id);
   assert.equal(m.state, 'delivered'); assert.equal(m.request_state, 'open'); assert.ok(m.expires_at > Date.now());
   r.reply(b.id, 'slow-answer', request.id, 'done');
@@ -183,27 +208,29 @@ test('busy wait: a request whose deadline passes during native submission stays 
 // Pull delivery: a credible failure is handing the reader someone else's mail, a message already being
 // submitted natively (it would arrive twice), an expired one, or one for an earlier session generation.
 test('inbox: returns only the caller\'s live queued messages, marks them delivered, bounds batches and replays retries', async t => {
+  const advance = clock(t);
   const f = setup(t, { pair: 20, window: 600000, hop: 6, ttl: 150 }); const { router: r, store, a, b } = f;
   const c = f.peer('c');
   const stale = send(r, a, b, 'stale'); // addressed to b's first generation
   const b2 = f.peer('b', 'b', 'b-rebound'); assert.equal(b2.generation, 2);
+  assert.deepEqual(r.inbox(b2.id, 'rebound').messages, [], 'the old generation is excluded even before expiry');
   const expired = send(r, a, b2, 'expired');
-  await sleep(200); // past its deadline; no expire() pass has run yet
+  advance(200); // past its deadline; no expire() pass has run yet
   const early = r.inbox(b2.id, 'early');
   assert.deepEqual(early.messages, [], 'neither an earlier generation\'s message nor an expired one is read');
   assert.equal(store.message(stale.id).state, 'queued'); assert.equal(store.message(expired.id).state, 'queued');
   const pushing = send(r, a, c, 'pushing'), waiting = send(r, a, c, 'waiting');
   const [one, two, three] = ['one', 'two', 'three'].map(k => send(r, a, b2, k, 'notification', k));
-  let release; const gate = new Promise(res => { release = res; });
+  const submission = barrier();
   r.adapters.set('codex', {
     async probe(e) { return e.id === c.id ? 'idle' : 'busy'; },
-    async deliver() { await gate; return { state: 'delivered', turn: 'pushed' }; },
+    async deliver(e, m) { await submission.pause(m.id); return { state: 'delivered', turn: 'pushed' }; },
   });
-  const tick = r.tick(); await sleep(20); // c's oldest message is mid native submission
-  assert.equal(store.message(pushing.id).state, 'unknown');
-  const cRead = r.inbox(c.id, 'c-read');
-  assert.deepEqual(cRead.messages.map(m => m.id), [waiting.id], 'a message being submitted natively is never also read');
-  release(); await tick;
+  await submission.duringTick(r, pushing.id, () => {
+    assert.equal(store.message(pushing.id).state, 'unknown');
+    const cRead = r.inbox(c.id, 'c-read');
+    assert.deepEqual(cRead.messages.map(m => m.id), [waiting.id], 'a message being submitted natively is never also read');
+  });
   assert.equal(store.message(pushing.id).state, 'delivered'); assert.equal(store.message(pushing.id).turn_id, 'pushed');
 
   assert.throws(() => r.inbox(b2.id, 'bad-0', 0), /limit/); assert.throws(() => r.inbox(b2.id, 'bad-51', 51), /limit/);
@@ -240,13 +267,13 @@ test('identity: a target given as the frame\'s id@generation resolves only at it
 test('inbox: a read during a pending delivery probe stands, whether the probe then says busy or gone', async t => {
   const f = setup(t); const { router: r, store, a, b } = f;
   for (const outcome of ['busy', 'gone']) {
-    let release; const gate = new Promise(res => { release = res; });
+    const probe = barrier();
     const delivered = [];
-    r.adapters.set('codex', { async probe() { await gate; return outcome; }, async deliver(e, m) { delivered.push(m.id); return { state: 'delivered' }; } });
+    r.adapters.set('codex', { async probe(e) { await probe.pause(e.id); return outcome; }, async deliver(e, m) { delivered.push(m.id); return { state: 'delivered' }; } });
     const m = send(r, a, b, `probe-${outcome}`);
-    const tick = r.tick(); await sleep(10); // the probe is pending
-    assert.deepEqual(r.inbox(b.id, `read-${outcome}`).messages.map(x => x.id), [m.id]);
-    release(); await tick;
+    await probe.duringTick(r, b.id, () => {
+      assert.deepEqual(r.inbox(b.id, `read-${outcome}`).messages.map(x => x.id), [m.id]);
+    });
     const after = store.message(m.id);
     assert.equal(after.state, 'delivered', `${outcome}: still delivered`); assert.equal(after.reason, 'read via inbox', `${outcome}: receipt kept`);
     assert.equal(store.noticesFor(m.id).length, 0, `${outcome}: no false failure notice`);
