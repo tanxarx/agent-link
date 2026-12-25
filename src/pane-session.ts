@@ -12,8 +12,7 @@
  * Usage: pane-session.js <notify.sh> <shell pid> [pid of an earlier job of that shell, whose Codex is not this one]... */
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { connect, type Socket } from 'node:net';
-import { pathToFileURL } from 'node:url';
-import { realpathSync } from 'node:fs';
+import { isEntry } from './entry.js';
 import { call } from './ipc.js';
 import { toolSocket } from './paths.js';
 
@@ -158,7 +157,7 @@ function alive(pid: number) {
   try { process.kill(pid, 0); return true; } catch (error: any) { return error?.code === 'EPERM'; }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+if (isEntry(import.meta.url)) {
   const [notify, shell, ...jobs] = process.argv.slice(2);
   const numbers = [shell, ...jobs].map(Number);
   if (!notify || numbers.some(n => !Number.isInteger(n) || n <= 1)) {
