@@ -570,7 +570,7 @@ test('queue head: the first queued message of one recipient, read through the qu
   f.store.patch(first, { state: 'delivered' });
   assert.equal(f.store.queueHead(f.to.id).id, second);
   const plan = read(f.file, `EXPLAIN QUERY PLAN ${READS.queueHead}`, f.to.id).map(r => r.detail).join(' | ');
-  assert.match(plan, /USING INDEX queue \(state=\?\)/, plan);
+  assert.match(plan, /USING (COVERING )?INDEX queue_target \(to_id=\?\)/, plan);
   assert.doesNotMatch(plan, /SCAN messages/, plan);
   assert.doesNotMatch(plan, /TEMP B-TREE/, plan);
 });

@@ -5,7 +5,9 @@ const INBOX_DEFAULT = 20, INBOX_MAX = 50;
 
 export type Delivery = { state: 'delivered'; turn?: string } | { state: 'busy' | 'gone' | 'unknown' | 'refused'; reason?: string };
 export interface Adapter {
-  /** Must check the native binding again immediately before submission. */
+  /** Must check the native binding again immediately before submission. Before its first await a probe must not throw or
+   * change the store (for example make any endpoint leave or change generation): Router.tick() looks at only one queued
+   * message per recipient on the strength of it. An adapter that cannot guarantee this should not have a probe. */
   probe?(endpoint: Endpoint): Promise<'idle' | 'busy' | 'gone'>;
   deliver(endpoint: Endpoint, message: Message, text: string): Promise<Delivery>;
   /** Owner opt-in: whether a busy endpoint's running turn can take a message now. */
@@ -213,8 +215,9 @@ export class Router {
     catch (error) { this.store.notice(m, `automatic answer not forwarded: ${String(error)}`); }
   }
   expire() {
-    // The rows this walk can act on, in the same order and with the same per-row clock check as the whole history had.
-    for (const m of this.store.live()) {
+    // The rows this walk can act on, without their bodies, in the same order and with the same per-row clock check as the
+    // whole history had.
+    for (const m of this.store.expiryRows()) {
       if (m.expires_at > Date.now()) continue;
       if (m.state === 'queued' && this.busyWait(m)) {
         // A joined target mid-turn has not missed the message; keep waiting while it stays busy.
@@ -226,7 +229,7 @@ export class Router {
     }
   }
   private inFlight(id: string) { return this.store.inFlight(id); }
-  private busyWait(m: Message) {
+  private busyWait(m: Pick<Message, 'to_id' | 'to_gen'>) {
     try {
       const e = this.store.endpoint(m.to_id);
       return e.joined && e.generation === m.to_gen && e.activity === 'busy';
@@ -252,7 +255,18 @@ export class Router {
     if (expire) this.expire();
     if (this.store.paused()) return;
     this.accepted.clear(); // a full sweep supersedes a pending wake
-    await this.deliverBatch(this.store.queued());
+    // Each recipient's first message is enough, unless the walk could look past it to that recipient's next one in this same
+    // pass: it fails the first (the endpoint left or changed generation), passes over it (no adapter), or starts a job that
+    // may end at once (no readiness probe to wait for, so an expired message frees the recipient again). Then it walks the
+    // whole queue. A recipient being delivered to or fenced is skipped whatever it holds.
+    const heads = this.store.queueHeads();
+    const full = heads.some(m => {
+      if (this.delivering.has(m.to_id) || this.fenced.has(m.to_id)) return false;
+      const e = this.store.findEndpoint(m.to_id);
+      const past = !e?.joined || e.generation !== m.to_gen || !this.adapters.get(e.harness)?.probe;
+      return past && this.store.queuedCount(m.to_id) > 1;
+    });
+    await this.deliverBatch(full ? this.store.queued() : heads);
   }
   /** The deliveries of a tick or a wake: at most one job per recipient. Only a wake passes options: when `still` is false
    * once the probe has returned, the job changes nothing; with `steer: false` a busy recipient is never steered;

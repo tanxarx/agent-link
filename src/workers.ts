@@ -84,13 +84,12 @@ export class Workers {
     } finally { await file.close(); }
   }
   worker(name: unknown): Worker {
-    const rows = this.store.workers().filter(w => w.name === name || w.id === name);
-    const w = rows.findLast(w => LIVE_WORKER.includes(w.state)) ?? rows.at(-1);
+    const w = this.store.findWorker(name);
     if (!w) throw new APIError('UNKNOWN_WORKER', `no worker named ${String(name)}`);
     return w;
   }
   private taken(name: string, except?: string) {
-    return this.store.workers().some(w => w.name === name && LIVE_WORKER.includes(w.state) && w.id !== except) ||
+    return this.store.liveWorkers().some(w => w.name === name && LIVE_WORKER.includes(w.state) && w.id !== except) ||
       this.store.joinedEndpoints().some(e => e.name === name && e.id !== except);
   }
   async reserve(r: any) {
@@ -99,7 +98,7 @@ export class Workers {
     const hang = r.hang_minutes ?? 20;
     if (typeof hang !== 'number' || !(hang > 0)) throw new APIError('INVALID_ARGUMENT', 'hang_minutes must be a positive number');
     const requestId = typeof r.request_id === 'string' && r.request_id ? r.request_id : null;
-    const prior = () => requestId ? this.store.workers().find(w => w.request_id === requestId) : undefined;
+    const prior = () => requestId ? this.store.workerByRequest(requestId) : undefined;
     if (prior()) return { existing: true, worker: this.view(prior()!) };
     // The only await; every check below runs again after it, synchronously up to the insert, so concurrent
     // reservations can't both pass (same request id → the existing worker; same name → NAME_TAKEN).
@@ -107,7 +106,7 @@ export class Workers {
     const existing = prior();
     if (existing) return { existing: true, worker: this.view(existing) };
     const max = this.options.max ?? 8;
-    if (this.store.workers().filter(w => LIVE_WORKER.includes(w.state)).length >= max)
+    if (this.store.liveWorkers().filter(w => LIVE_WORKER.includes(w.state)).length >= max)
       throw new APIError('MAX_WORKERS', `${max} workers are already running (workers.max in config.json)`);
     if (this.taken(r.name)) throw new APIError('NAME_TAKEN', `the name ${r.name} is already used by a live worker or joined session`);
     let orchestrator: Endpoint | undefined;
@@ -149,7 +148,7 @@ export class Workers {
     }
     const e = this.store.endpoint(r.endpoint_id);
     if (!e.joined || e.harness !== 'codex') throw new APIError('INVALID_STATE', 'endpoint is not a joined Codex session');
-    if (this.store.workers().some(o => o.id !== w.id && o.endpoint_id === e.id && LIVE_WORKER.includes(o.state)))
+    if (this.store.liveWorkers().some(o => o.id !== w.id && o.endpoint_id === e.id && LIVE_WORKER.includes(o.state)))
       throw new APIError('INVALID_STATE', 'endpoint already belongs to another worker');
     if (this.store.joinedEndpoints().some(o => o.name === w.name && o.id !== e.id))
       throw new APIError('NAME_TAKEN', `the name ${w.name} was taken while spawning`);
@@ -323,7 +322,7 @@ export class Workers {
   list(r: any = {}) {
     // One name can have ended records from earlier spawns; a named lookup means the current (or latest) one.
     if (typeof r.name === 'string') { try { return [this.view(this.worker(r.name))]; } catch { return []; } }
-    return this.store.workers().filter(w => r.all === true || LIVE_WORKER.includes(w.state)).map(w => this.view(w));
+    return (r.all === true ? this.store.workers() : this.store.liveWorkers()).map(w => this.view(w));
   }
   escalations() {
     return this.list().flatMap(w => w.waiting_on_human.what.map(x => ({ worker: w.name, endpoint_id: w.endpoint_id, ...x,
@@ -370,7 +369,7 @@ export class Workers {
     }
     // A spawn whose CLI died (or whose pid now belongs to another process) is cleaned up here; nothing else would.
     const leases = now - this.leases >= 2000; if (leases) this.leases = now;
-    for (const w of this.store.workers().filter(w => w.state === 'spawning' || w.state === 'starting')) {
+    for (const w of this.store.liveWorkers().filter(w => w.state === 'spawning' || w.state === 'starting')) {
       if (!leases || !w.spawner_pid || this.killing.has(w.id)) continue;
       // Only positive evidence reaps: the spawner's pid is free or belongs to another process. A row from before
       // spawner_start was recorded can still be found absent; a live pid with no baseline stays unknown.
@@ -385,13 +384,13 @@ export class Workers {
         continue;
       }
       // A fresh read: the same lease on a worker that is still spawning or starting, and no kill already running.
-      const fresh = this.store.workers().find(x => x.id === w.id);
+      const fresh = this.store.workerById(w.id);
       if (!fresh || !['spawning', 'starting'].includes(fresh.state) || fresh.spawner_pid !== w.spawner_pid || fresh.spawner_start !== w.spawner_start || this.killing.has(w.id)) continue;
       void this.kill({ id: w.id, state: 'failed', reason: `spawn_abandoned: the spawn command (pid ${w.spawner_pid}) exited before the worker was ready` })
         .catch(error => console.error(`abandoned spawn ${w.name}: ${String(error)}`));
     }
-    for (const id of this.undecided.keys()) if (!this.store.workers().some(w => w.id === id && (w.state === 'spawning' || w.state === 'starting'))) this.undecided.delete(id);
-    for (const w of this.store.workers().filter(w => w.state === 'starting' || w.state === 'ready')) {
+    for (const id of this.undecided.keys()) if (!this.store.liveWorkers().some(w => w.id === id && (w.state === 'spawning' || w.state === 'starting'))) this.undecided.delete(id);
+    for (const w of this.store.liveWorkers().filter(w => w.state === 'starting' || w.state === 'ready')) {
       if (this.killing.has(w.id)) continue;
       const track = w.thread_id ? this.codex?.status(w.thread_id) : undefined;
       const attach = w.tmux_session ? ` (attach: tmux ${w.tmux_socket ? `-S ${w.tmux_socket} ` : ''}attach -t ${w.tmux_session})` : '';
