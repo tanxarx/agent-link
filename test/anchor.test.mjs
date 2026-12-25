@@ -67,14 +67,18 @@ test('anchor: it is gone after the process that owns its pipe is killed with SIG
   const owner = spawn(process.execPath, ['--input-type=module', '-e',
     `import { spawnAnchor } from ${JSON.stringify(stubs)}; console.log(spawnAnchor().pid); setInterval(() => {}, 1000);`],
   { stdio: ['ignore', 'pipe', 'inherit'] });
-  let pid;
-  t.after(() => { stop(owner); if (pid && alive(pid)) process.kill(pid, 'SIGKILL'); });
+  let pid, started;
+  // The orphan is not our child, so its PID can be reused: signal it only while it is provably still the anchor.
+  const orphaned = () => pid && started && processStart(pid) === started && (process.platform !== 'darwin' || ps(pid, '-o', 'args=') === 'agent-link-anchor');
+  t.after(() => { stop(owner); try { if (orphaned()) process.kill(pid, 'SIGKILL'); } catch { /* it exited between the check and the signal */ } });
   const [line] = await once(owner.stdout.setEncoding('utf8'), 'data', { signal: AbortSignal.timeout(LIMIT) });
   pid = Number(line); assert.ok(Number.isInteger(pid) && pid > 0, `the helper printed ${line}`);
+  started = processStart(pid); assert.ok(started, 'the anchor is running before its owner is killed');
   assert.equal(alive(pid), true);
   const exit = exited(owner); owner.kill('SIGKILL');
   assert.deepEqual(await exit, [null, 'SIGKILL']);
   const deadline = Date.now() + LIMIT;
   while (alive(pid) && Date.now() < deadline) await sleep(20);
   assert.equal(alive(pid), false, `anchor ${pid} outlived its owner`);
+  pid = undefined; // seen gone: from here the number may belong to another process
 });
