@@ -2,11 +2,11 @@
 // home, a checkout in a folder with a space, and no Superset, tmux, launchd job, Grok or Pi.
 // Catches: a step that needs the maintainer's machine, a state path the daemon does not default to, settings that turn
 // Claude off, an install that touches what is already there, and a Claude-first example that nobody has to answer.
-// The daemon, CLI, templates and launcher are real; `codex` only records how it was called (no TUI, no model).
+// The daemon, CLI, templates and launcher are real, and what the text asks the reader to do by hand is done by the test; `codex` only records how it was called (no TUI, no model).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Store } from '../dist/store.js';
@@ -16,7 +16,7 @@ import { blocks, section } from './docs.mjs';
 const readme = readFileSync('README.md', 'utf8');
 const setup = section('README.md', '## First setup on macOS');
 const steps = blocks(setup.slice(0, setup.indexOf('### First messages')));
-const [build, settings, connect, launch, claude] = steps;
+const [build, settings, connect, check, launch, claude] = steps;
 
 const python = execFileSync('python3', ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' }).trim(); // one with tomllib, not /usr/bin's
 
@@ -37,10 +37,10 @@ function stranger(t) {
   for (const item of ['dist', 'skills', 'package.json']) cpSync(item, join(checkout, item), { recursive: true });
   symlinkSync(realpathSync('node_modules'), join(checkout, 'node_modules'));
   symlinkSync(process.execPath, join(bin, 'node'));
-  // `codex mcp list` reads the configuration it is given, as the real one does; every call is recorded.
+  // `codex mcp list` reads the configuration as TOML, as the real one does; every other call is recorded.
   for (const name of ['codex', 'claude']) {
     writeFileSync(join(bin, name), `#!/bin/sh
-if [ "$*" = "mcp list" ]; then exec "$PYTHON" -c 'import os,tomllib; print(*tomllib.load(open(os.environ["CODEX_HOME"]+"/config.toml","rb"))["mcp_servers"])'; fi
+if [ "$*" = "mcp list" ]; then exec "$PYTHON" -c 'import os,tomllib; print(*tomllib.load(open(os.environ["HOME"]+"/.codex/config.toml","rb"))["mcp_servers"])'; fi
 exec node -e 'require("fs").appendFileSync(process.env.CALLS, JSON.stringify({ name: process.argv[1], cwd: process.cwd(), argv: process.argv.slice(2) }) + "\\n")' -- ${name} "$@"\n`);
     chmodSync(join(bin, name), 0o755);
   }
@@ -58,15 +58,28 @@ exec node -e 'require("fs").appendFileSync(process.env.CALLS, JSON.stringify({ n
       const r = spawnSync(shell[0], shell.slice(1), { cwd: checkout, env: { ...env, ...extra }, input: text, encoding: 'utf8', timeout: 60_000 });
       return { out: r.stdout, err: r.stderr };
     },
+    /** Step 3 by hand: what the commands printed goes at the end of Codex's configuration. They change nothing themselves. */
+    addEntry() {
+      const config = join(home, '.codex', 'config.toml'), before = existsSync(config) ? readFileSync(config, 'utf8') : undefined;
+      const { out } = this.paste(connect), entry = out.slice(out.indexOf('# agent-link: add to'));
+      assert.equal(existsSync(config) ? readFileSync(config, 'utf8') : undefined, before);
+      mkdirSync(join(home, '.codex'), { recursive: true }); writeFileSync(config, (before ?? '') + entry);
+    },
     calls: () => existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : [] };
 }
 const toml = file => JSON.parse(spawnSync(python, ['-c', 'import json,sys,tomllib; print(json.dumps(tomllib.load(open(sys.argv[1],"rb"))))', file], { encoding: 'utf8' }).stdout);
 
 test('README first setup: the pasted steps open Codex through a daemon on the default state, with nothing else installed', async t => {
   const s = stranger(t);
-  assert.equal(steps.length, 5, 'build, settings, Codex entry, launcher, Claude');
+  assert.equal(steps.length, 6, 'build, settings, Codex entry, its check, launcher, Claude');
   assert.match(build, /^npm ci\nnpm run build$/m);
-  const run = s.paste(settings + connect + launch);
+  // Variables the shell may already hold, read-only: no step may depend on or act on one.
+  const kept = join(s.home, 'kept'); mkdirSync(kept);
+  const run = s.paste(`readonly trial='${kept}' skills='${kept}' state='${kept}'\n` + settings);
+  s.addEntry();
+  assert.match(s.paste(check).out, /^agent-link$/m);
+  Object.assign(run, s.paste(launch));
+  assert.ok(existsSync(kept));
   const project = join(s.home, 'Projects', 'my-app'), proxy = join(s.state, 'codex.sock');
   assert.deepEqual(s.calls().map(({ name, cwd, argv }) => ({ name, cwd, argv })), [
     { name: 'codex', cwd: project, argv: ['app-server', 'daemon', 'start'] },
@@ -85,39 +98,25 @@ test('README first setup: the pasted steps open Codex through a daemon on the de
   assert.deepEqual(status.readiness, { codex: true, peers: true, grok: false }, 'Claude and Codex on, Grok off');
   s.paste(claude);
   assert.deepEqual(s.calls().at(-1).argv, ['--name', 'reviewer']);
-  // The documented way to stop it ends it cleanly, and only it: a shell on another state or socket leaves this one running.
+  // The documented way to stop it ends it cleanly, and only it: another state directory leaves this one running.
   const [stop] = blocks(section('README.md', '### Later sessions, updates and undoing it')), running = s.daemon();
-  for (const other of [{ AGENT_LINK_STATE: join(s.home, 'other') }, { AGENT_LINK_SOCKET: join(s.home, 'other', 'tools.sock') }]) s.paste(stop, undefined, other);
-  await sleep(300);
+  assert.match(s.paste(stop, undefined, { AGENT_LINK_STATE: join(s.home, 'other') }).out, /^No agent-link daemon is running/);
   assert.equal(s.daemon(), running); process.kill(running, 0);
-  s.paste(stop);
-  for (let i = 0; i < 100 && s.daemon(); i++) await sleep(50);
+  // The same directory written another way, and a socket override that looks like an option, still mean this daemon.
+  const stopped = s.paste(stop, undefined, { AGENT_LINK_STATE: `${s.home}/missing/../.local/state/agent-link`, AGENT_LINK_SOCKET: '-U' });
+  assert.match(stopped.out, new RegExp(`^Stopped the agent-link daemon \\(process ${running}\\)`), stopped.err);
   assert.equal(s.daemon(), undefined);
   assert.ok(existsSync(join(s.state, 'mail.sqlite')), 'stopping keeps the messages');
 });
 
-test('README first setup: existing settings and Codex configuration are kept, and repeating it adds nothing', t => {
+test('README first setup: existing settings and Codex configuration are kept', t => {
   const s = stranger(t), config = join(s.home, '.codex', 'config.toml'), own = join(s.state, 'config.json');
-  mkdirSync(join(s.home, '.codex')); writeFileSync(config, 'model = "mine"\n[mcp_servers.other]\ncommand = "other"'); // no final newline
+  mkdirSync(join(s.home, '.codex')); writeFileSync(config, 'model = "mine"\n[mcp_servers.other]\ncommand = "other"\n');
   mkdirSync(s.state, { recursive: true, mode: 0o700 }); writeFileSync(own, '{"grok":{"binary":"grok"}}');
-  const theirs = join(s.checkout, '.build', 'install', 'trial'); mkdirSync(theirs, { recursive: true }); writeFileSync(join(theirs, 'config.toml'), 'keep\n');
-  s.paste(settings + connect);
-  const once = readFileSync(config, 'utf8'), parsed = toml(config);
-  assert.equal(parsed.model, 'mine');
-  assert.deepEqual(Object.keys(parsed.mcp_servers), ['other', 'agent-link']);
+  s.paste(settings); s.addEntry();
+  assert.equal(toml(config).model, 'mine');
+  assert.deepEqual(Object.keys(toml(config).mcp_servers), ['other', 'agent-link']);
   assert.equal(readFileSync(own, 'utf8'), '{"grok":{"binary":"grok"}}');
-  s.paste(settings + connect);
-  assert.equal(readFileSync(config, 'utf8'), once);
-  // Entries written another way, which the added tables would make invalid.
-  for (const text of ['[mcp_servers."agent-link"]\ncommand = "old"\n', 'mcp_servers = { other = { command = "other" } }\n']) {
-    writeFileSync(config, text); s.paste(connect);
-    assert.equal(readFileSync(config, 'utf8'), text);
-  }
-  // One that cannot be read is not judged by what is missing from it.
-  writeFileSync(config, '[mcp_servers."agent-link"]\ncommand = "old"\n'); chmodSync(config, 0o200); s.paste(connect); chmodSync(config, 0o600);
-  assert.equal(readFileSync(config, 'utf8'), '[mcp_servers."agent-link"]\ncommand = "old"\n');
-  assert.deepEqual(readdirSync(join(s.checkout, '.build', 'install')).filter(name => name.startsWith('trial')), ['trial'], 'its own copies are gone, and nothing else');
-  assert.equal(readFileSync(join(theirs, 'config.toml'), 'utf8'), 'keep\n');
 });
 
 test('README launcher: codex is redefined in the shell that loaded the file, and only there', t => {
@@ -173,8 +172,7 @@ test('README skill install: links the skill for both agents, and leaves a skill 
     const own = stranger(t), mine = agent => join(own.home, agent, 'skills', 'agent-link');
     mkdirSync(mine('.claude'), { recursive: true }); writeFileSync(join(mine('.claude'), 'SKILL.md'), 'my own skill\n');
     mkdirSync(join(own.home, '.agents', 'skills'), { recursive: true }); symlinkSync('/nowhere', mine('.agents')); // even a broken link is theirs
-    const { out } = own.paste(install, shell);
-    assert.equal(out.match(/^kept what was already at /gm)?.length, 2, out);
+    own.paste(install, shell);
     assert.equal(readFileSync(join(mine('.claude'), 'SKILL.md'), 'utf8'), 'my own skill\n');
     assert.ok(!existsSync(join(mine('.claude'), 'agent-link')));
     assert.equal(readlinkSync(mine('.agents')), '/nowhere');

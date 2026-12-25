@@ -68,25 +68,21 @@ mkdir -p -m 700 ~/.local/state/agent-link
 [ -e ~/.local/state/agent-link/config.json ] || echo '{ "grok": false }' > ~/.local/state/agent-link/config.json
 ```
 
-**3. Tell Codex about agent-link.** The first command only writes files into this checkout. Read what the second one prints: it
-runs `dist/mcp.js` and pre-approves agent-link's own five tools (`send`, `reply`, `list_agents`, `message_status`, `inbox`) and
-nothing else. The rest let Codex read a trial copy of your configuration with that entry, and add the entry to
-`~/.codex/config.toml` only if Codex accepts the copy.
+**3. Tell Codex about agent-link.** These commands write files into this checkout and print the entry that Codex needs:
 
 ```sh
 node dist/cli.js templates .build/install
 cat .build/install/codex-mcp.toml
-mkdir -p ~/.codex && touch ~/.codex/config.toml
-trial=$(mktemp -d "$PWD/.build/install/trial.XXXXXX") &&
-  cat ~/.codex/config.toml > "$trial/config.toml" &&
-  { echo; cat .build/install/codex-mcp.toml; } >> "$trial/config.toml" &&
-  CODEX_HOME="$trial" codex mcp list &&
-  { echo; cat .build/install/codex-mcp.toml; } >> ~/.codex/config.toml
-[ -z "$trial" ] || rm -rf "$trial"
 ```
 
-Codex should list `agent-link` as enabled. If it prints an error instead, your configuration was not changed. `duplicate key`
-means that it already has an agent-link entry, for example from another checkout: replace that one with `codex-mcp.toml` yourself.
+Paste what the second command printed at the end of `~/.codex/config.toml` (create the file if you have none). If the file already
+has an agent-link entry, replace that one instead. The entry runs `dist/mcp.js` and pre-approves agent-link's own five tools
+(`send`, `reply`, `list_agents`, `message_status`, `inbox`) and nothing else. Codex should now list `agent-link` as enabled. If it prints an error instead, take the pasted lines out again:
+something else in the file clashes with them.
+
+```sh
+codex mcp list
+```
 
 **4. Open Codex through the launcher.** Still in the checkout, load the launcher, go to your own project (here
 `~/Projects/my-app`) and start Codex:
@@ -126,8 +122,8 @@ Use SendMessage to send codex-1a2b3c4d exactly the next line, then finish your t
 [agent-link request] Reply once with exactly PONG-43. Do not read files or run commands.
 ```
 
-Keep `[agent-link request]` at the very start of the message. It is what makes agent-link expect an answer and match it to your question.
-Without it, the message is only a notification and nobody owes a reply.
+Keep `[agent-link request]` at the very start of the message. It is what makes agent-link expect an answer and match it to
+your question. Without it, the message is only a notification and nobody owes a reply.
 
 Each message starts a turn in the session that receives it, which uses that agent's account. A Claude session that
 [bypasses permission prompts](https://code.claude.com/docs/en/cross-session-messaging#control-inbound-messages) may hold an
@@ -143,20 +139,21 @@ node dist/cli.js candidates
 ```
 
 `list` shows who has joined, plus the internal `agent-link` service. `candidates` shows sessions that were found but refused,
-each with a `code` and a `reason`; `[]` means none were. A Codex session in neither list was most likely opened without the launcher. If
-Codex has joined but says it has no agent-link tools, its background server was started before step 3: when no Codex work is
-running, run [`agent_link_codex_restart`](docs/launcher.md#restart-the-shared-codex-daemon) in the shell from step 4.
+each with a `code` and a `reason`; `[]` means none were. A Codex session in neither list was most likely opened without the
+launcher. If Codex has joined but says it has no agent-link tools, its background server was started before step 3: when no
+Codex work is running, run [`agent_link_codex_restart`](docs/launcher.md#restart-the-shared-codex-daemon) in the shell from
+step 4.
 
 ### Later sessions, updates and undoing it
 
 For a new terminal or after a reboot, load the launcher again by its full path, or add that `source` line to your `~/.zshrc`.
 In `~/.zshrc` it redefines `codex` in **every** interactive zsh.
 
-After updating or rebuilding, stop the running daemon. This ends the process that serves your state directory, and nothing if
-none does. The next launch starts the new one:
+After updating or rebuilding, stop the daemon from the checkout while no joined session is working. The next launch starts the
+new one. A Codex session that was open may need to be reopened:
 
 ```sh
-lsof -t "${AGENT_LINK_SOCKET:-${AGENT_LINK_STATE:-$HOME/.local/state/agent-link}/tools.sock}" | xargs kill
+node dist/cli.js stop
 ```
 
 To undo the setup: stop the daemon that way, remove the `[mcp_servers.agent-link]` and `[mcp_servers.agent-link.env]` tables from
@@ -229,7 +226,8 @@ to load the new socket methods; compilation does not replace an already-running 
 These inspection/control commands need a running daemon. `node dist/cli.js ensure` is different:
 it starts a detached daemon if needed, logs to `<state>/daemon.log`, and prints only the absolute
 Codex proxy socket path when available. The Codex launcher uses it; it fails if Codex is disabled.
-Stop a foreground daemon with Ctrl-C (SIGINT), or manage the installed service via launchd.
+`node dist/cli.js stop` stops the daemon that the state directory's own record names, and nothing if none runs. Stop a
+foreground daemon with Ctrl-C (SIGINT), and manage an installed service via launchd, which restarts one that was stopped.
 
 State includes `mail.sqlite`, `daemon.json`, `tools.sock` and `codex.sock`. Restart can remove only
 exact recorded socket inodes belonging to a proven-dead daemon. Unknown/replaced sockets are not
@@ -333,17 +331,12 @@ finding peers, request and reply conventions per harness, what delivery states m
 received peer message, and how to report a session that has not joined. It is the one source for these
 rules for agents; this README stays the owner's reference. Messages work without it: each received message says how to
 answer. To install it for Claude Code and Codex, run this from the checkout. It links the folder, so the skill follows this
-checkout, and leaves any skill you already have under that name alone:
+checkout. A skill you already have under that name is left alone:
 
 ```sh
-for skills in ~/.claude/skills ~/.agents/skills; do
-  mkdir -p "$skills"
-  if [ -e "$skills/agent-link" ] || [ -L "$skills/agent-link" ]; then
-    echo "kept what was already at $skills/agent-link"
-  else
-    ln -s "$(pwd -P)/skills/agent-link" "$skills/agent-link"
-  fi
-done
+mkdir -p ~/.claude/skills ~/.agents/skills
+[ -e ~/.claude/skills/agent-link ] || ln -s "$(pwd -P)/skills/agent-link" ~/.claude/skills/agent-link
+[ -e ~/.agents/skills/agent-link ] || ln -s "$(pwd -P)/skills/agent-link" ~/.agents/skills/agent-link
 ```
 
 ## MCP tools, identity and delivery meaning
