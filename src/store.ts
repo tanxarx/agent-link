@@ -48,6 +48,7 @@ const endpointRow = (e: any): Endpoint => ({ ...e, joined: Boolean(e.joined), su
  * substitute a statement for the Store to run on its private connection. */
 export const READS = Object.freeze({
   queued: "SELECT * FROM messages WHERE state='queued' ORDER BY created,rowid",
+  queueHead: "SELECT * FROM messages WHERE state='queued' AND to_id=? ORDER BY created,rowid LIMIT 1",
   inbox: `SELECT m.* FROM messages m WHERE m.state='queued' AND m.to_id=? AND m.to_gen=? AND m.expires_at>?
     AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.message_id=m.id AND a.outcome='pending') ORDER BY m.created,m.rowid LIMIT ?`,
   inboxCount: `SELECT COUNT(*) AS n FROM messages m WHERE m.state='queued' AND m.to_id=? AND m.to_gen=? AND m.expires_at>?
@@ -267,6 +268,8 @@ export class Store {
   messages(): Message[] { return this.#db.prepare('SELECT * FROM messages ORDER BY created,rowid').all() as Message[]; }
   /** Queued messages in arrival order (created, then rowid): the tick's delivery candidates. */
   queued(): Message[] { return this.#db.prepare(READS.queued).all() as Message[]; }
+  /** The first queued message to an endpoint in arrival order, whatever its generation or deadline. */
+  queueHead(to: string): Message | undefined { return this.#db.prepare(READS.queueHead).get(to) as Message | undefined; }
   /** A caller's live inbox: queued for this endpoint at this generation, not expired, with no native submission in flight;
    * the first `limit` in arrival order, and how many more are waiting. */
   inboxBatch(endpoint: string, generation: number, now: number, limit: number): { rows: Message[]; remaining: number } {

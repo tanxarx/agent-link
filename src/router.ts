@@ -33,7 +33,13 @@ export class Router {
   /** Endpoints being killed: nothing new is submitted to them, including deliveries whose probe is already in flight. */
   private fenced = new Set<string>();
   private pending = new Set<Promise<void>>();
-  constructor(readonly store: Store, readonly limits = { pair: 20, window: 600_000, hop: 6, ttl: 600_000 }) {}
+  private wake?: NodeJS.Immediate;
+  /** By recipient, every message accepted since the last wake or tick. All of them, not only the first: an inbox read can
+   * take the first before the wake fires, and a later one is then the head. */
+  private accepted = new Map<string, Set<string>>();
+  /** `beforeWake` runs before each wake's deliveries (the daemon flushes finished turns); without it there are no wakes. */
+  constructor(readonly store: Store, readonly limits = { pair: 20, window: 600_000, hop: 6, ttl: 600_000 },
+    private beforeWake?: () => void) {}
   caller(id: string, generation?: number): Endpoint {
     const e = this.store.endpoint(id);
     if (!e.joined || (generation !== undefined && e.generation !== generation))
@@ -43,7 +49,8 @@ export class Router {
   send(caller: string, key: string, args: { to: string; body: string; kind: 'notification' | 'request' }, reply?: string): Acceptance {
     const sender = this.caller(caller);
     if (!key || key.length > 1024) throw new Error('missing or invalid stable invocation key');
-    return this.store.transaction(() => {
+    let accepted: Message | undefined;
+    const outcome: Acceptance = this.store.transaction(() => {
       const prior = this.store.result(caller, key);
       if (prior) return prior;
       if (typeof args.body !== 'string' || Buffer.byteLength(args.body) > BODY_MAX)
@@ -77,8 +84,41 @@ export class Router {
       const result: Acceptance = { status: 'accepted', id: m.id,
         ...(now - target.seen > 60_000 ? { warning: 'target idle or closed for more than a minute; may be gone' } : {}) };
       this.store.record(caller, key, result);
+      // Claude and Pi deliveries need the daemon's socket projection; they stay with the interval.
+      if (target.harness === 'codex' || target.harness === 'grok') accepted = m;
       return result;
     });
+    if (accepted) this.schedule(accepted);
+    return outcome;
+  }
+  /** Start delivery of a newly accepted message on the next event-loop turn; one wake serves every send of this turn. */
+  private schedule(m: Message) {
+    if (!this.beforeWake) return;
+    const ids = this.accepted.get(m.to_id);
+    if (ids) ids.add(m.id); else this.accepted.set(m.to_id, new Set([m.id]));
+    this.wake ??= setImmediate(() => {
+      this.wake = undefined;
+      const targets = this.accepted; this.accepted = new Map();
+      void this.deliverNew(targets).catch(error => console.error(String(error)));
+    });
+  }
+  /** A wake: each recipient's queue head, only if it was accepted since the last wake or tick. An older head, a busy
+   * recipient and every retry stay with the interval. */
+  private async deliverNew(targets: Map<string, Set<string>>) {
+    if (this.store.paused()) return;
+    this.beforeWake?.();
+    const batch: Message[] = [];
+    for (const [to, ids] of targets) {
+      const head = this.store.queueHead(to);
+      if (head && ids.has(head.id) && head.expires_at > Date.now()) batch.push(head);
+    }
+    await this.deliverBatch(batch, { still: () => this.beforeWake !== undefined, steer: false });
+  }
+  /** No wake starts after this, and one whose probe is in flight submits nothing. `settle()` waits for that one. */
+  stopWakeups() {
+    this.beforeWake = undefined;
+    if (this.wake) clearImmediate(this.wake);
+    this.wake = undefined; this.accepted.clear();
   }
   ownerResolve(args: { id?: unknown; action?: unknown; confirm_duplicate?: unknown }) {
     if (typeof args.id !== 'string' || !['done', 'drop', 'resend'].includes(args.action as string))
@@ -210,8 +250,14 @@ export class Router {
   async tick({ expire = true }: { expire?: boolean } = {}) {
     if (expire) this.expire();
     if (this.store.paused()) return;
+    this.accepted.clear(); // a full sweep supersedes a pending wake
+    await this.deliverBatch(this.store.queued());
+  }
+  /** The deliveries of a tick or a wake: at most one job per recipient. A wake passes both options: when `still` is false
+   * once the probe has returned, nothing is submitted; with `steer: false` a busy recipient is never steered. */
+  private async deliverBatch(batch: Message[], { still, steer: steering = true }: { still?: () => boolean; steer?: boolean } = {}) {
     const jobs: Promise<void>[] = [];
-    for (const m of this.store.queued()) {
+    for (const m of batch) {
       if (this.delivering.has(m.to_id) || this.fenced.has(m.to_id)) continue;
       const e = this.store.endpoint(m.to_id);
       if (!e.joined || e.generation !== m.to_gen) {
@@ -225,10 +271,12 @@ export class Router {
         let attempt: string | undefined;
         try {
           const readiness = adapter.probe ? await adapter.probe(e) : 'idle';
+          // First: closing an adapter makes its probe say `gone`, which must not fail a message the wake only looked at.
+          if (still && !still()) return;
           // The probe was asynchronous: the receiver may have read this message with `inbox` (or a kill dropped it)
           // meanwhile. Its new state stands; nothing below may overwrite it.
           if (this.store.message(m.id).state !== 'queued') return;
-          const steer = readiness === 'busy' && !!adapter.steer && !!adapter.canSteer?.(e);
+          const steer = steering && readiness === 'busy' && !!adapter.steer && !!adapter.canSteer?.(e);
           if (readiness === 'busy' && !steer) {
             this.store.patch(m.id, { reason: 'native busy; waiting for idle' });
             return; // no native submission intent has been recorded

@@ -34,7 +34,8 @@ export type DaemonSettings = {
   socket?: string;
   /** Router limits (pair budget and window, hop limit, message ttl), over today's values. */
   limits?: Partial<Router['limits']>;
-  /** Milliseconds between steps (default 300); false runs no interval, only `step()`. */
+  /** Milliseconds between steps (default 300); false runs no interval, only `step()`. Only when it is not given does a
+   * message to a Codex or Grok recipient also start delivery as soon as it is accepted. */
   tickMs?: number | false;
   /** The admission file `hello` reports from. Default: <state>/codex-admitted.json. */
   admitted?: string;
@@ -74,7 +75,10 @@ export async function startDaemon(settings: DaemonSettings = {}) {
   try {
     // Bind first: another daemon must not open/recover this database during a submission.
     const db = await open(join(dir, 'mail.sqlite'), 'a', 0o600); await db.close();
-    store = new Store(join(dir, 'mail.sqlite')); router = new Router(store, limits);
+    store = new Store(join(dir, 'mail.sqlite'));
+    const flushTurns = () => { codex?.flush(); grok?.flush(); };
+    // An explicit cadence stays under the caller's control: no wakes.
+    router = new Router(store, limits, settings.tickMs === undefined ? flushTurns : undefined);
     subscriptions = new Subscriptions(store);
     // The gateway consumes status acknowledgements without ever starting an answer turn.
     router.adapters.set('service', { async deliver() { return { state: 'delivered' as const }; } });
@@ -120,7 +124,7 @@ export async function startDaemon(settings: DaemonSettings = {}) {
       // this step; a second drain after delivery has started sends the notices its synchronous part raised (a recipient
       // that left). A delivery that resolves later raises its notice for the next step. The delivery promise is
       // handled before anything else can throw.
-      store!.pruneEvents(); codex?.flush(); grok?.flush(); workers!.tick(); router!.expire(); router!.drainNotices(service);
+      store!.pruneEvents(); flushTurns(); workers!.tick(); router!.expire(); router!.drainNotices(service);
       const delivering = router!.tick({ expire: false });
       void delivering.catch(error => console.error(String(error)));
       router!.drainNotices(service);
@@ -129,11 +133,12 @@ export async function startDaemon(settings: DaemonSettings = {}) {
     step();
     if (tickMs !== false) interval = setInterval(() => { try { step(); } catch (error) { console.error(String(error)); } }, tickMs);
   } catch (error) {
-    stopping = true; await codex?.close(); await grok?.close(); await discovery; await projection; await router?.settle(); await stubs?.close(); subscriptions?.close(); server.close(); store?.close();
+    stopping = true; router?.stopWakeups(); await codex?.close(); await grok?.close(); await discovery; await projection; await router?.settle(); await stubs?.close(); subscriptions?.close(); server.close(); store?.close();
     await removeOwnedSocket(socket, inode); await lock.release(); throw error;
   }
   async function close() {
     if (stopping) return; stopping = true;
+    router?.stopWakeups();
     if (interval) clearInterval(interval);
     await codex?.close(); await grok?.close(); await discovery; await projection; await router?.settle(); await stubs?.close();
     subscriptions?.close();
