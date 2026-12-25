@@ -340,19 +340,19 @@ export class Codex implements Adapter {
       if (p.status?.type === 'active') track.busy_since ??= now; else track.busy_since = undefined;
     }
   }
-  flush() {
-    for (const t of this.tunnels) {
-      const w = t.owned; if (!w) continue;
-      const m = this.store.message(w.message);
-      if (!w.stalled && Date.now() - w.last > 300_000) {
-        w.stalled = true; w.clean = false;
-        this.store.notice(m, 'native turn stalled for five minutes; awaiting confirmed idle');
-      }
-      // A steer still in flight decides whether the turn carries peer input; its answer waits for that outcome.
-      if (w.complete && !w.steers && m.state === 'delivered' && w.turn === m.turn_id) {
-        this.router.completed(m.id, w.turn!, w.answer, w.clean);
-        t.owned = undefined;
-      }
+  flush() { for (const t of this.tunnels) this.flushOwned(t); }
+  /** One tunnel's owned turn: its stall notice, then its answer once the turn is complete and its submission committed. */
+  private flushOwned(t: Tunnel) {
+    const w = t.owned; if (!w) return;
+    const m = this.store.message(w.message);
+    if (!w.stalled && Date.now() - w.last > 300_000) {
+      w.stalled = true; w.clean = false;
+      this.store.notice(m, 'native turn stalled for five minutes; awaiting confirmed idle');
+    }
+    // A steer still in flight decides whether the turn carries peer input; its answer waits for that outcome.
+    if (w.complete && !w.steers && m.state === 'delivered' && w.turn === m.turn_id) {
+      this.router.completed(m.id, w.turn!, w.answer, w.clean);
+      t.owned = undefined;
     }
   }
   async probe(endpoint: Endpoint): Promise<'idle' | 'busy' | 'gone'> {
@@ -381,6 +381,12 @@ export class Codex implements Adapter {
   async deliver(endpoint: Endpoint, message: Message, text: string): Promise<Delivery> {
     const t = [...this.tunnels].find(t => t.alive && t.current === endpoint.native);
     if (!t) return { state: 'gone', reason: 'no TUI is attached through the agent-link native proxy' };
+    if (t.owned?.complete) {
+      // Its deferred flush may not have run yet, and the record is replaced below: forward its answer now. A failure
+      // here is about the old answer, so it must not become this delivery's outcome.
+      try { this.flushOwned(t); }
+      catch (error) { console.error(`Codex answer to ${t.owned?.message} not forwarded before the next delivery: ${String(error)}`); }
+    }
     if (t.owned && !t.owned.complete) {
       // A stalled/uncertain turn must be confirmed idle; never forward its output as a clean answer.
       t.owned.clean = false; t.owned = undefined;
