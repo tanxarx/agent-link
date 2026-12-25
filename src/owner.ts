@@ -23,7 +23,7 @@ export function ownerRead(store: Store, router: Router, request: any, options: {
       events: { retained: 10_000, batch: 256, buffer_max: 128 * 1024 }, pid: { codex: 'best-effort macOS kernel socket-pair lookup via lsof; null if unavailable or ambiguous' } };
     case 'endpoints':
       if (request.include_left !== undefined && typeof request.include_left !== 'boolean') throw new APIError('INVALID_ARGUMENT', 'include_left must be boolean');
-      return store.endpoints().filter(e => e.joined || request.include_left).map(publicEndpoint);
+      return (request.include_left ? store.endpoints() : store.joinedEndpoints()).map(publicEndpoint);
     case 'candidates': return store.candidates();
     case 'messages': return store.changes(request.after_seq, request.limit, request.conversation);
     default: throw new APIError('UNKNOWN_METHOD', 'unknown owner-control method');
