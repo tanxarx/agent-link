@@ -54,4 +54,61 @@ different checkout location, no Superset and no other agent installed, and both 
   leaves an updater process that outlives `daemon stop` (matters for step 3's cleanup).
 - `ln -s` onto an existing skill folder nests a link inside it, so the skill install must test for one first.
 - An interactive zsh does not accept trailing `# comments`, so pasteable README blocks must not contain them.
-- Next: README first setup, skill, tests, then the review.
+- State: examples 1-6 pass; the repair budget is spent with F2, F6 and F7 open. Nothing is pushed and no PR is open.
+- Next, on the go-ahead: replace the two shell snippets that keep drawing findings with commands that expand no caller
+  variables. Stop: let the CLI's own `dist/paths.js` name the socket and pass it to `lsof` after `--`. Codex entry: run the
+  trial in its own `sh` process, so no variable of the caller's shell is involved. Then checks, `build-review --verify`, PR.
+
+## Finish
+**Outcome**: incomplete
+**Candidate**: 34fc80a490ea
+**Intent**: 0a009fdc2b04 (revision 1)
+**Run**: `node --test test/readme.test.mjs test/skill.test.mjs`
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | First setup as pasted, empty home, nothing else installed | pass | `ex1`, with a recording `codex`; `real-codex` for the build and configuration steps |
+| 2 | Settings keep Claude and Codex on; override is advanced | pass | `ex2` |
+| 3 | One-shell launcher; required and optional are clear | pass (inspected) | `ex3` captured it. The setup opens with the two required things and what is not needed, says in bold that loading the file redefines `codex` in that shell, gives the way back, and the file table marks two rows Required and four Optional |
+| 4 | Claude-first request is owed a reply | pass | `ex4` |
+| 5 | Skill works from any checkout, state and skill set | pass | `ex5`; the worker commands themselves run in `tests` (spawn suite) |
+| 6 | Skill install links both, keeps an existing skill | pass | `ex6` |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| build | pass | 0 | 2026-12-25T21:11:01Z | 2 | 3 | current | `npm run build` |
+| ex1 | pass | 0 | 2026-12-25T21:11:03Z | 2 | 3 | current | `node --test --test-name-pattern=README\ first\ setup test/readme.test.mjs` |
+| ex2 | pass | 0 | 2026-12-25T21:11:05Z | 1 | 3 | current | `node --test --test-name-pattern=README\ settings\\|README\ first\ setup:\ the\ pasted test/readme.test.mjs` |
+| ex3 | pass | 0 | 2026-12-25T21:11:06Z | 1 | 3 | current | `bash -o pipefail -c node\ --test\ --test-name-pattern=\'README\ launcher\\|README:\ shell\ blocks\'\ test/readme.test.mjs\ \&\&\ sed\ -n\ \'/\^##\ First\ setup\ on\ macOS/\,/\^###\ First\ messages/p\;/\^\\|\ Generated\ file/\,/\^\$/p\'\ README.md` |
+| ex4 | pass | 0 | 2026-12-25T21:11:07Z | 0 | 3 | current | `node --test --test-name-pattern=README\ Claude-first test/readme.test.mjs` |
+| ex5 | pass | 0 | 2026-12-25T21:11:07Z | 1 | 3 | current | `node --test --test-name-pattern=agent-link\ skill test/skill.test.mjs` |
+| ex6 | pass | 0 | 2026-12-25T21:11:08Z | 0 | 3 | current | `node --test --test-name-pattern=README\ skill\ install test/readme.test.mjs` |
+| real-codex | pass | 0 | 2026-12-25T21:11:08Z | 3 | 3 | current | `/bin/bash -euo pipefail -c $'\nw=$PWD; h=$w/.build/t/cc/home; run() { env -i HOME="$h" TERM=dumb PATH="$h/bin:$(dirname "$(command -v node)"):/usr/bin:/bin" "$@"; }\ngit clone -q "$w" "$h/agent link" && cd "$h/agent link"\nrun npm ci --no-audit --no-fund >/dev/null 2>&1 && run npm run build >/dev/null\nsetup() { run node --input-type=module -e "\nimport { blocks, section } from \\"$w/test/docs.mjs\\";\nprocess.stdout.write(blocks(section(\\"README.md\\", \\"## First setup on macOS\\")).slice(1, 3).join(\\"\\"))" \| run /bin/zsh -f -i -s 2>&1; }\nsetup \| tail -4\nrun codex mcp list \| tee mcp.txt; grep -q "^agent-link .*agent link/dist/mcp.js.*enabled" mcp.txt\ncp "$h/.codex/config.toml" before.toml; setup \| grep "duplicate key"; cmp before.toml "$h/.codex/config.toml"'` |
+| tests | pass | 0 | 2026-12-25T21:11:11Z | 151 | 3 | current | `npm test` |
+
+Source: .build/builds/b-20261225-source-install-for-a-str-e6cd/checks.log — 9 check name(s) ran, 0 listed but not run, 0 stale. Current candidate: 34fc80a490ea.
+Latest output per check: ~/Projects/agent-link/.git/worktrees/rel/build-lane/builds/b-20261225-source-install-for-a-str-e6cd/output/<name>.log (outside the working tree, never committed).
+
+### Tests
+- Added `test/readme.test.mjs`: pastes the README's commands into an interactive zsh with an empty home. No existing test read the README.
+- Extended `test/skill.test.mjs`: no maintainer paths, the CLI is found from any checkout, every command named exists.
+- Added `test/docs.mjs`, the helper both use to read sections and code blocks.
+
+### Intent changes since the brief
+none
+
+### Limitations
+- **Open blocker F2**: the stop command misses the daemon when the state override is an absolute path that is not in its simplest form (`missing/../`).
+- **Open blocker F6**: the stop command with `AGENT_LINK_SOCKET` set to text that starts with `-` could select and end unrelated processes.
+- **Open blocker F7**: if the shell already has a read-only variable named `trial`, step 3's cleanup removes the folder it names.
+- No real Claude or Codex session exchanged a message in this build, and nobody followed the steps on a second Mac.
+- The setup needs a Codex version from the built-in list. On the day of this build the newest published release, 0.180.0, is on it.
+
+### Review
+**Open blockers**: 3 boundary (F2, F6, F7)
+**Non-blocking limitations**: none open; the test cleanup note from the first verify was fixed
+- `Review: BLOCK — 3 blocking finding(s)` (F1, F2, F3)
+- `Review verify: BLOCK — 3 unresolved (1 not fixed, 2 new from the fixes; 0 broken-example, 0 regression, 3 boundary; ids: F2, F4, F5; 2 limitation(s))`. F1: Codex checks a trial copy before the file changes. F3: test homes stay in the checkout.
+- `Review verify: BLOCK — 3 unresolved (1 not fixed, 2 new from the fixes; 0 broken-example, 0 regression, 3 boundary; ids: F2, F6, F7; 1 limitation(s))`. F4: the trial folder is new each time. F5: each step runs only after the one before it worked.
