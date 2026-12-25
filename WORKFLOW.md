@@ -71,6 +71,7 @@ already trusts.
 ```sh
 node scripts/tui-steady.mjs --joins                                        # a real TUI on the owner's daemon joins
 node scripts/live-codex.mjs --lifecycle && node scripts/live-codex.mjs --resume-fork   # isolated app-server; needs Superset
+node scripts/live-anchor.mjs   # a real Claude TUI lists and messages a Codex TUI through its stub (/bin/cat on macOS) and gets the answer; no registry entry stays
 ```
 
 `AGENT_LINK_QUALIFY=<version>` admits one unadmitted release for a single run; leave it unset to test the
