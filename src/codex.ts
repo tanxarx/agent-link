@@ -1,9 +1,10 @@
 import { createServer, type Server } from 'node:http';
 import { lstat, chmod, link, mkdtemp, rmdir, unlink } from 'node:fs/promises';
-import { watchFile, unwatchFile } from 'node:fs';
+import { lstatSync, watchFile, unwatchFile } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Socket } from 'node:net';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import WebSocket, { WebSocketServer } from 'ws';
 import { Store, type Endpoint, type Message } from './store.js';
 import { Router, type Adapter, type Delivery } from './router.js';
@@ -108,13 +109,14 @@ class Tunnel {
   }
 }
 
+/** A proxy socket: what listens, the name it was bound to, and what tells it from another one at its path. */
+type Open = { server: Server; bound: string; made: Made };
 /** Native protocol proxy, not a TUI wrapper. A live TUI transport is the membership proof.
  * Peer turns use that SAME native client, so approvals are routed normally and never answered here.
  */
 export class Codex implements Adapter {
   tunnels = new Set<Tunnel>();
-  private server?: Server;
-  private made?: Made;
+  private open?: Open;
   private stopping = false;
   /** `agent-link stop` is deciding: a TUI that connects now is turned away and tries again. */
   held = false;
@@ -128,7 +130,7 @@ export class Codex implements Adapter {
   readonly tracks = new Map<string, Track>();
   /** The app-server each thread was last joined on: a stop without its TUI has to reach that one. */
   private origins = new Map<string, string>();
-  private extra = new Map<string, { server: Server; made: Made }>();
+  private extra = new Map<string, Open>();
   /**
    * Each thread's goal status (`active`, `paused`, ...; null when it has none), from thread/goal/updated|cleared or
    * the probe's thread/goal/get. A thread with an active goal starts its next turn itself the moment one ends, so it
@@ -214,21 +216,21 @@ export class Codex implements Adapter {
   }
   async start() {
     if (this.allowlist) { this.admitted = readAdmitted(this.allowlist); watchFile(this.allowlist, { interval: 2000 }, () => this.readmit()); }
-    ({ server: this.server, made: this.made } = await this.serve(this.socket, this.backend));
+    this.open = await this.serve(this.socket, this.backend);
   }
   /** One more proxy socket, in front of another app-server. `backend` may start that server first; when it cannot, the TUI
-   * is disconnected and tries again. Resolves to what tells the socket from another one. */
+   * is disconnected and tries again; without a reason (undefined) nothing is logged. Resolves to what tells the socket from another one. */
   async listen(socket: string, backend: () => Promise<string>): Promise<Made> {
     const open = await this.serve(socket, backend); this.extra.set(socket, open); return open.made;
   }
   async unlisten(socket: string) {
     const open = this.extra.get(socket); this.extra.delete(socket);
     for (const t of this.tunnels) if (t.listener === socket) t.close();
-    if (open) { open.server.close(); await removeOwnedSocket(socket, open.made.ino, open.made.birthtimeMs); }
+    if (open) await this.shut(socket, open);
   }
   /** How many TUIs are connected, through one proxy socket or through any. */
   linked(socket?: string) { return [...this.tunnels].filter(t => t.alive && (!socket || t.listener === socket)).length; }
-  private async serve(path: string, backend: string | (() => Promise<string>)): Promise<{ server: Server; made: Made }> {
+  private async serve(path: string, backend: string | (() => Promise<string>)): Promise<Open> {
     await privateDirectory(dirname(path));
     if (await lstat(path).then(() => true, e => { if (e.code === 'ENOENT') return false; throw e; }))
       throw new Error(`Codex proxy socket already exists: ${path}`);
@@ -252,20 +254,27 @@ export class Codex implements Adapter {
       backend().then(target => {
         socket.off('error', lost);
         if (this.stopping || this.held || socket.destroyed) socket.destroy(); else connect(target);
-      }, error => { this.diagnostic(String(error)); socket.destroy(); });
+      }, error => { if (error) this.diagnostic(String(error)); socket.destroy(); });
     });
-    // Bound in a folder of its own and then linked to the path. A link never replaces what is there. Node removes the name it
-    // bound when the server closes: that one is gone by then, with its folder, so nobody else's socket at the path is hit. The
-    // identity is read before anybody else can reach the socket.
-    const folder = await mkdtemp(join(dirname(path), '.')), bound = join(folder, 's');
+    // Bound in a folder of its own, inside the state directory, and then linked to the path. A link never replaces what is
+    // there. The identity is read before anybody else can reach the socket.
+    const folder = await mkdtemp(`${dirname(path)}/.`), bound = join(folder, 's');
     try {
       await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(bound, resolve); });
       await chmod(bound, 0o600);
       const { ino, birthtimeMs } = await lstat(bound);
       await link(bound, path);
-      return { server, made: { ino, birthtimeMs } };
+      return { server, bound, made: { ino, birthtimeMs } };
     } catch (error) { server.close(); throw error; }
     finally { await unlink(bound).catch(() => {}); await rmdir(folder).catch(() => {}); }
+  }
+  /** Node removes the name it bound when a server closes. That name is gone since `serve`, so a file there now is somebody
+   * else's: then the server is only let go, and false comes back. The path itself goes if it is still this socket. */
+  private async shut(path: string, { server, bound, made }: Open): Promise<boolean> {
+    const taken = lstatSync(bound, { throwIfNoEntry: false }) !== undefined;
+    if (taken) { server.unref(); this.diagnostic(`left ${bound} alone: it is not agent-link's`); } else server.close();
+    await removeOwnedSocket(path, made.ino, made.birthtimeMs);
+    return !taken;
   }
   private attach(tunnel: Tunnel, socket: Socket) {
     const { downstream, upstream } = tunnel; this.tunnels.add(tunnel);
@@ -493,7 +502,6 @@ export class Codex implements Adapter {
     if (this.allowlist) unwatchFile(this.allowlist);
     for (const t of this.tunnels) { t.close(); t.upstream.terminate(); t.downstream.terminate(); }
     for (const socket of [...this.extra.keys()]) await this.unlisten(socket);
-    await new Promise<void>(resolve => this.server ? this.server.close(() => resolve()) : resolve());
-    if (this.made) await removeOwnedSocket(this.socket, this.made.ino, this.made.birthtimeMs);
+    if (this.open) { const closed = once(this.open.server, 'close'); if (await this.shut(this.socket, this.open)) await closed; }
   }
 }
