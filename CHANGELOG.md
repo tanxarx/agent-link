@@ -17,7 +17,7 @@ Not released yet.
   what an installed copy needs. It is not on the npm registry yet: the README shows how to install it from a packed file.
 - **`agent-link --version`.** A build that is not exactly a release also names its commit.
 - **`agent-link stop`** stops the daemon that your state directory's own record names, and nothing else. It refuses while a linked
-  Codex session is open.
+  Codex session is open; `--force` cuts it off.
 - **First setup on macOS** in the README works on any Mac: plain Terminal, any folder, no Superset. It separates what is required
   from what is optional and shows a first request in both directions.
 

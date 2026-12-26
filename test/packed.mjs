@@ -131,7 +131,7 @@ test('packed: agent-link codex opens a linked Codex from the shells this system 
     const r = await run(shell, [...flags, 'agent-link codex "hello there"'], { cwd: work, env: { ...env, NODE_OPTIONS: '', PATH: `${at}:${env.PATH}`, FAKE_LOG: log } });
     assert.equal(r.status, 7, `${shell}: ${r.stderr}`); // the stand-in's own exit status
     const tui = readFileSync(log, 'utf8').trim().split('\n').map(l => JSON.parse(l)).find(c => c.kind === 'codex');
-    assert.deepEqual([tui.cwd, tui.argv.toSpliced(1, 1)], [work, ['--remote', '-C', work, 'hello there']]); assert.match(tui.argv[1], new RegExp(`^unix://${state}/cx-[0-9a-f]{7}$`));
+    assert.deepEqual([tui.cwd, tui.argv.toSpliced(1, 1)], [work, ['--remote', '-C', work, 'hello there']]); assert.match(tui.argv[1], new RegExp(`^unix://${state}/cx-[0-9a-f]{12}$`));
   }
   assert.equal(JSON.parse(await ok('agent-link', ['status'])).codex_servers.length, 1, 'one server for all of them');
   assert.match(await ok('agent-link', ['stop']), /^Stopped the agent-link daemon/);

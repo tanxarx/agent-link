@@ -124,27 +124,31 @@ export async function startDaemon(settings: DaemonSettings = {}) {
       void delivering.catch(error => console.error(String(error)));
       router!.drainNotices(service);
     };
-    deps = { store, router, workers, codex, servers, peers, grok, dir, admitted, backend, managedBackend, stop };
+    deps = { store, router, workers, codex, servers, peers, grok, dir, admitted, backend, managedBackend, stop, using };
     step();
     if (tickMs !== false) interval = setInterval(() => { try { step(); } catch (error) { console.error(String(error)); } }, tickMs);
   } catch (error) {
     stopping = true; router?.stopWakeups(); await servers?.close(); await codex?.close(); await grok?.close(); await discovery; await projection; await router?.settle(); await stubs?.close(); subscriptions?.close(); server.close(); store?.close();
     await removeOwnedSocket(socket, inode); await lock.release(); throw error;
   }
+  /** What a stop would cut off, in words. */
+  async function using(): Promise<string[]> {
+    const open = store!.joinedEndpoints().filter(e => e.harness === 'codex' || e.harness === 'grok');
+    const early = (codex?.linked() ?? 0) - open.filter(e => e.harness === 'codex').length;
+    return [...open.map(e => `${e.name} in ${e.cwd}`), ...(early > 0 ? [`${early} open Codex window${early > 1 ? 's' : ''} without a session yet`] : []), ...await servers?.using() ?? []];
+  }
   /** Decided with new TUIs and launches held off, so that none can connect between the look and the end. */
-  async function stop() {
+  async function stop(force: boolean) {
     if (stopping) throw new APIError('STOPPING', 'the daemon is already stopping');
     const hold = (on: boolean) => { if (codex) codex.held = on; if (servers) servers.held = on; };
     hold(true);
     try {
-      const open = store!.joinedEndpoints().filter(e => e.harness === 'codex' || e.harness === 'grok');
-      const early = (codex?.linked() ?? 0) - open.filter(e => e.harness === 'codex').length;
-      const using = [...open.map(e => `${e.name} in ${e.cwd}`), ...(early > 0 ? [`${early} open Codex window${early > 1 ? 's' : ''} without a session yet`] : []), ...await servers?.using() ?? []];
-      if (using.length) { hold(false); return { using, servers: 0 }; }
+      const used = await using();
+      if (used.length && !force) { hold(false); return { using: used, servers: 0 }; }
+      const owned = servers?.list().filter(s => s.pid !== null).length ?? 0;
+      setTimeout(() => { void close(true); }, 50); // after the answer has left
+      return { using: used, servers: owned };
     } catch (error) { hold(false); throw error; }
-    const owned = servers?.list().filter(s => s.pid !== null).length ?? 0;
-    setTimeout(() => { void close(true); }, 50); // after the answer has left
-    return { using: [], servers: owned };
   }
   async function close(all = false) {
     if (stopping) return; stopping = true;

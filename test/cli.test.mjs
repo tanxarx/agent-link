@@ -83,19 +83,20 @@ test('CLI: stop ends only the process that wrote this state directory\'s record'
   assert.equal(bystander.exitCode ?? bystander.signalCode, null, 'the other process was never signalled');
   // A process that is the recorded one but does not answer as a daemon: the command cannot tell what it is doing.
   write(readStart(bystander.pid));
-  const silent = await stop(); assert.equal(silent.status, 1); assert.match(silent.stderr, /which does not say what it is doing/);
+  const silent = await stop(); assert.equal(silent.status, 1); assert.match(silent.stderr, /does not say what it is doing/);
   assert.equal(bystander.exitCode ?? bystander.signalCode, null);
 });
 
-test('CLI: stop still works on a daemon from before the daemon.stop method, and only on it', async t => {
+test('CLI: a daemon from before the daemon.stop method is stopped only with --force', async t => {
   mkdirSync('.build/runtime', { recursive: true, mode: 0o700 });
   const state = mkdtempSync(resolve('.build/runtime/so-')), socket = join(state, 'tools.sock');
-  const old = spawn(node, ['-e', `let open = process.argv[2] === 'open'; require('node:net').createServer(c => c.on('data', d => { const { method } = JSON.parse(d);
-    c.end(JSON.stringify(method === 'list' ? { result: open ? [{ harness: 'codex', name: 'codex-1', cwd: '/w' }] : [] } : { error: { code: 'UNKNOWN_METHOD', message: 'unknown' } }) + '\\n'); if (method === 'list') open = false; })).listen(process.argv[1]);`, socket, 'open'], { stdio: 'ignore' });
+  const old = spawn(node, ['-e', `require('node:net').createServer(c => c.on('data', d => { c.end(JSON.stringify({ error: { code: 'UNKNOWN_METHOD', message: 'unknown' } }) + '\\n'); })).listen(process.argv[1]);`, socket], { stdio: 'ignore' });
   const gone = new Promise(r => old.once('exit', (code, signal) => r(signal)));
   t.after(async () => { old.kill('SIGKILL'); await gone; rmSync(state, { recursive: true }); });
   for (let i = 0; i < 200 && !existsSync(socket); i++) await sleep(25);
   writeFileSync(join(state, 'daemon.json'), JSON.stringify({ pid: old.pid, start: readStart(old.pid), owner: 'x', sockets: [{ path: socket, inode: 1 }] }));
-  await assert.rejects(stopDaemon(state), /in use:\n  codex-1 in \/w\n/); assert.equal(old.signalCode, null);
-  assert.deepEqual(await stopDaemon(state), { pid: old.pid, servers: 0 }); assert.equal(await gone, 'SIGTERM');
+  // It cannot say which windows are open, so that counts as in use, and the way through is named.
+  await assert.rejects(stopDaemon(state), e => /in use:\n  the daemon \(process \d+\) is from an older agent-link and cannot say which Codex windows are open\nClose it and try again, or cut it off with agent-link stop --force/.test(e.message) && /launchctl kickstart -k/.test(e.message));
+  assert.equal(old.signalCode, null);
+  const { pid, cut } = await stopDaemon(state, true); assert.equal(pid, old.pid); assert.equal(cut.length, 1); assert.equal(await gone, 'SIGTERM');
 });

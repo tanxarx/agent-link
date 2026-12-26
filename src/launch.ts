@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { accessSync, constants, statSync } from 'node:fs';
+import { accessSync, constants, realpathSync, statSync } from 'node:fs';
 import { constants as os, homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -57,20 +57,26 @@ function become(bin: string, args: string[]): Promise<number> {
   });
 }
 
-/** Which app-server to use. An entry for agent-link in Codex's own configuration is what Codex's background server needs and
- * an owned one does not, so an install that has it was set up for the former and stays with it. `codex.server` decides otherwise. */
-async function managed(bin: string): Promise<boolean> {
-  const { codex } = await configuration(stateDir());
-  if (codex === false) throw new Refusal(`Codex is turned off in ${join(stateDir(), 'config.json')}`);
-  if (codex?.server !== undefined && !['own', 'managed'].includes(codex.server)) throw new Refusal(`codex.server in ${join(stateDir(), 'config.json')} must be "own" or "managed"`);
-  if (codex?.server) return codex.server === 'managed';
-  if (codex?.backend) return true;
+/** Which app-server `agent-link codex` uses, and what decided it. `own`: one that agent-link starts. `managed`: Codex's own
+ * background server, or `backend`. An entry for agent-link in Codex's configuration is what the background server needs and an
+ * owned one does not, so an install that has it was set up for the former and stays with it. Changes nothing. */
+export type ServerChoice = { server: 'own' | 'managed'; because: 'codex.server' | 'codex.backend' | 'entry' | 'no entry'; backend?: string };
+export async function chooseServer(bin: string): Promise<ServerChoice> {
+  const file = join(stateDir(), 'config.json'), { codex } = await configuration(stateDir());
+  if (codex === false) throw new Refusal(`Codex is turned off in ${file}`);
+  if (codex?.server !== undefined && !['own', 'managed'].includes(codex.server)) throw new Refusal(`codex.server in ${file} must be "own" or "managed"`);
+  const backend = codex?.backend ? { backend: codex.backend } : {};
+  if (codex?.server === 'own') return { server: 'own', because: 'codex.server' };
+  if (codex?.server) return { server: 'managed', because: 'codex.server', ...backend };
+  if (codex?.backend) return { server: 'managed', because: 'codex.backend', ...backend };
   const { code, err } = await run(bin, ['mcp', 'get', 'agent-link', '--json'], process.env, homedir());
-  if (code === 0) return true;
-  if (/No MCP server named/.test(err)) return false;
+  if (code === 0) return { server: 'managed', because: 'entry' };
+  if (/No MCP server named/.test(err)) return { server: 'own', because: 'no entry' };
   throw new Refusal(`Codex could not read its configuration:\n${err.trim()}`);
 }
 
+/** The Codex home in full, links resolved: it says whose account a server is for. */
+const codexHome = () => { const home = resolve(process.env.CODEX_HOME || join(homedir(), '.codex')); try { return realpathSync(home); } catch { return home; } };
 /** Two names of one file. */
 const same = (a: string, b: string) => { try { const x = statSync(a), y = statSync(b); return x.dev === y.dev && x.ino === y.ino; } catch { return resolve(a) === resolve(b); } };
 
@@ -78,7 +84,7 @@ async function link(bin: string, version: string): Promise<string> {
   const admitted = readAdmitted(admittedFile(stateDir()));
   /** A version that could not join would open an unlinked session, so it is refused first. */
   const tested = (v: string | undefined) => { if (!codexAdmitted(v, admitted)) throw new Refusal(`Codex ${v ?? 'of an unknown version'} is not one this agent-link was tested with (${admittedRange(admitted)}), so it could not join. Update agent-link, or run codex to work without it`); };
-  const own = !await managed(bin), { codex } = await configuration(stateDir()), backend = codex ? codex.backend : undefined;
+  const { server: kind, backend } = await chooseServer(bin), own = kind === 'own';
   let background: string | undefined;
   if (own) tested(version);
   else if (!backend) {
@@ -93,17 +99,20 @@ async function link(bin: string, version: string): Promise<string> {
   let proxy = ensured.out.trim(), behind = 'its own Codex server';
   if (ensured.code !== 0 || !isAbsolute(proxy)) throw new Refusal(ensured.err.trim().replace(/^(\w*Error): /, '') || 'the agent-link daemon did not start');
   if (own) {
-    const request = { method: 'codex.serve', bin, version, home: resolve(process.env.CODEX_HOME || join(homedir(), '.codex')), env: ownServerEnv(), pid: process.pid };
+    const request = { method: 'codex.serve', bin, version, home: codexHome(), env: ownServerEnv(), pid: process.pid };
     if (Buffer.byteLength(JSON.stringify(request)) > 120 * 1024) throw new Refusal('the environment of this shell is too large to pass on (over 120 KB)');
     try { proxy = (await call(toolSocket(), request, 30_000)).proxy; }
     catch (error) {
       if ((error as { code?: string }).code === 'UNKNOWN_METHOD')
-        throw new Refusal('the running agent-link daemon is older than this command. When no linked session is working, run agent-link stop and try again');
+        throw new Refusal('the running agent-link daemon is older than this command. Close linked Codex sessions, stop it with agent-link stop --force (or restart it through launchd, if that runs it) and try again');
       throw error;
     }
   } else {
     const used: string = (await call(toolSocket(), { method: 'status' })).codex_backend; behind = used;
-    if (background && !same(background, used)) throw new Refusal(`Codex's background server here is ${background}, and the agent-link daemon uses ${used}, which may be another account. Set codex.server to "own" in ${join(stateDir(), 'config.json')}, or start the daemon with the same Codex home`);
+    // The daemon reads config.json when it starts, so it may still be in front of another server than the one set now.
+    const file = join(stateDir(), 'config.json'), again = `The daemon reads ${file} when it starts: close linked sessions, run agent-link stop, and try again`;
+    if (backend && !same(backend, used)) throw new Refusal(`${file} now names the Codex server ${backend} (codex.backend), but the running agent-link daemon still uses ${used}. ${again}`);
+    if (background && !same(background, used)) throw new Refusal(`Codex's background server here is ${background}, but the running agent-link daemon uses ${used}, which may be another account. ${again}, or set codex.server to "own"`);
   }
   // The whole way, as the TUI will take it: through the proxy to the server that is really behind it.
   let server; try { server = await serverVersion(proxy); }

@@ -85,7 +85,7 @@ test('README first setup: the pasted steps open a linked Codex on the default st
   const [server, tui, ...more] = s.calls().filter(c => c.kind !== 'mcp'), proxy = tui?.argv[1].slice('unix://'.length);
   assert.deepEqual([server?.kind, tui?.kind, more], ['server', 'codex', []], run.err);
   assert.deepEqual([tui.cwd, tui.argv], [project, ['--remote', `unix://${proxy}`, '-C', project]]);
-  assert.match(proxy.slice(s.state.length), /^\/cx-[0-9a-f]{7}$/);
+  assert.match(proxy.slice(s.state.length), /^\/cx-[0-9a-f]{12}$/);
   assert.ok(s.daemon(), 'the command started the daemon by itself');
   assert.ok(!existsSync(join(s.home, '.codex', 'config.toml')) && !existsSync(join(s.home, '.zshrc')), 'no configuration or startup file was written');
   // The diagnostics the README names, run as written.

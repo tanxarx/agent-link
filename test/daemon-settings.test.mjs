@@ -104,7 +104,7 @@ test('serve: every request before start-up completes is refused with STARTING', 
 
 test('owner methods: the advertised list is the handler table, in today\'s order', async t => {
   assert.deepEqual(OWNER_METHODS, ['hello', 'endpoints', 'candidates', 'messages', 'subscribe', 'resolve', 'list', 'trace', 'status', 'pause', 'resume',
-    'workers', 'escalations', 'codex.serve', 'daemon.stop', 'worker.reserve', 'worker.bind', 'worker.update', 'worker.kill']);
+    'workers', 'escalations', 'codex.serve', 'daemon.usage', 'daemon.stop', 'worker.reserve', 'worker.bind', 'worker.update', 'worker.kill']);
   for (const method of OWNER_METHODS) assert.ok(method === 'subscribe' ? OWNER_HANDLERS[method] === 'stream' : typeof OWNER_HANDLERS[method] === 'function', method);
   const d = await startDaemon({ state: state(t), tickMs: false }); t.after(() => d.close());
   assert.deepEqual((await call(d.settings.socket, { method: 'hello' })).methods, OWNER_METHODS);

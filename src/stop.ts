@@ -5,41 +5,40 @@ import { stopLeft } from './codex-server.js';
 import { observe } from './identity.js';
 import { call } from './ipc.js';
 
-const inUse = (using: string[]) => new Error(`nothing was stopped, because this is in use:\n  ${using.join('\n  ')}\nClose it and try again. Codex keeps the sessions.`);
+const list = (using: string[]) => using.map(u => `\n  ${u}`).join('');
+const refusal = (using: string[], more = '') => new Error(`nothing was stopped, because this is in use:${list(using)}\nClose it and try again, or cut it off with agent-link stop --force. Codex keeps the sessions.${more}`);
+const LAUNCHD = '\nIf launchd runs this daemon, restart it there instead: launchctl kickstart -k gui/$(id -u)/local.agent-link.daemon';
 
-/** `agent-link stop`: stops the daemon that this state directory's own record names, and the Codex servers it owns, unless a
- * linked session uses them. The daemon itself decides, with new connections held off, so none can slip in. Resolves to its
- * pid, or undefined if none runs, and to how many Codex servers ended. */
-export async function stopDaemon(dir: string, wait = 30_000): Promise<{ pid?: number; servers: number }> {
+/** `cut`: what was in use and was cut off (`force`). `kept`: Codex servers that could not surely be ended, and were left alone. */
+export type Stopped = { pid?: number; servers: number; cut: string[]; kept: number[] };
+/** `agent-link stop`: stops the daemon that this state directory's own record names, and the Codex servers it owns. Without
+ * `force` only if nothing uses them, and not being able to tell counts as in use. The daemon itself decides, with new
+ * connections held off, so none can slip in. */
+export async function stopDaemon(dir: string, force = false, wait = 30_000): Promise<Stopped> {
   const path = join(dir, 'daemon.json');
   const file = await lstat(path).catch(e => { if (e.code === 'ENOENT') return; throw e; });
   if (file && (!file.isFile() || file.uid !== process.getuid?.())) throw new Error(`unsafe daemon ownership record: ${path}`);
   const record = file && JSON.parse(await readFile(path, 'utf8')), { pid, start } = record ?? {};
   const over = () => ['absent', 'different'].includes(observe({ pid, start }));
-  if (!record || over()) {
-    const { using, ended } = await stopLeft(dir);
-    if (using.length) throw inUse(using);
-    return { servers: ended };
-  }
-  let servers = 0;
-  // The daemon's own record says where it listens; a socket setting in this shell may be about another one.
-  const tools = record.sockets?.[0]?.path;
-  try {
-    if (!tools) throw new Error('its record names no socket');
-    const answer = await call(tools, { method: 'daemon.stop' }, wait);
-    if (answer.using?.length) throw inUse(answer.using);
-    servers = answer.servers ?? 0;
-  } catch (error) {
-    if ((error as { code?: string }).code !== 'UNKNOWN_METHOD') {
-      if (error instanceof Error && error.message.startsWith('nothing was stopped')) throw error;
-      throw inUse([`the daemon (process ${pid}), which does not say what it is doing: ${error instanceof Error ? error.message : String(error)}`]);
+  let cut: string[] = [], servers = 0; const runs = !!record && !over();
+  if (runs) {
+    // The daemon's own record says where it listens; a socket setting in this shell may be about another one.
+    const tools = record.sockets?.[0]?.path, answer = await (tools ? call(tools, { method: 'daemon.stop', force }, wait) : Promise.reject(new Error('its record names no socket'))).catch(error => ({ error }));
+    if (answer.error) {
+      const old = answer.error.code === 'UNKNOWN_METHOD';
+      cut = [old ? `the daemon (process ${pid}) is from an older agent-link and cannot say which Codex windows are open` : `the daemon (process ${pid}) does not say what it is doing: ${answer.error.message}`];
+      if (!force) throw refusal(cut, old ? LAUNCHD : '');
+      // It closes on SIGTERM, as it does for launchd. One pid, and only while it is the process that wrote the record.
+      if (observe({ pid, start }) !== 'same') throw new Error(`could not confirm that process ${pid} is the daemon recorded in ${path}; nothing was stopped`);
+      process.kill(pid, 'SIGTERM');
+    } else {
+      cut = answer.using; servers = answer.servers;
+      if (cut.length && !force) throw refusal(cut);
     }
-    // A daemon from before this method: it owns no Codex server. It closes on SIGTERM, as it does for launchd.
-    const open = (await call(tools, { method: 'list' })).filter((e: any) => e.harness === 'codex' || e.harness === 'grok');
-    if (open.length) throw inUse(open.map((e: any) => `${e.name} in ${e.cwd}`));
-    if (observe({ pid, start }) !== 'same') throw new Error(`could not confirm that process ${pid} is the daemon recorded in ${path}; nothing was stopped`);
-    process.kill(pid, 'SIGTERM');
+    for (const end = Date.now() + wait; Date.now() < end && !over(); await sleep(50));
+    if (!over()) throw new Error(`the daemon (process ${pid}) was asked to stop and is still running after ${wait / 1000} s`);
   }
-  for (const end = Date.now() + wait; Date.now() < end; await sleep(50)) if (over()) return { pid, servers };
-  throw new Error(`the daemon (process ${pid}) was asked to stop and is still running after ${wait / 1000} s`);
+  const left = await stopLeft(dir, force);
+  if (left.using.length && !force) throw runs ? new Error(`the daemon stopped, but a Codex server did not:${list(left.using)}`) : refusal(left.using);
+  return { ...(runs ? { pid } : {}), servers: servers + left.ended, cut: [...cut, ...left.using], kept: left.kept };
 }

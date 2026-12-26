@@ -47,7 +47,7 @@ answer with the real account and Codex home, on isolated agent-link state.
   refused ("already has an active writer"), and Codex shows "This conversation is open in another app" with a retry key. On Codex's
   own server this does not arise between linked and plain sessions, since they share it.
 - **A killed server leaves a link.** Codex binds its socket in `/tmp/codex-daemon-<uid>/` and puts a link at the path it was given. After
-  a kill the link stays, so agent-link removes one that leads to a dead socket or to nothing, and refuses anything else there.
+  a kill the link stays. agent-link gives each start a new path and removes a link only if it is exactly the recorded one.
 - **Environment.** Commands run with the environment of the terminal that started the server. The same is true of Codex's own server.
 - **Analytics.** Codex starts its own server with `--analytics-default-enabled`. agent-link does not pass that, so Codex's default
   for an app-server applies: off, unless the user turned analytics on.
@@ -65,10 +65,12 @@ answer with the real account and Codex home, on isolated agent-link state.
 - **Ending.** A server ends when its windows are closed and Codex has unloaded every session. The launcher becomes the Codex process, so the
   daemon knows each window by its pid and start time, connected or not. A daemon that ends leaves a server in
   use running for the next daemon; if none comes, a helper that waits on a pipe from the daemon ends it. `agent-link stop` refuses
-  while a linked session is open.
-- **Socket names** are made from the Codex program, version and `CODEX_HOME`. A TUI reconnects by path, so a free number could have
-  brought it to another account's server after a restart.
-- **Socket paths.** Everything stays in the state directory, with names no longer than the existing `codex.sock`. A path over the
+  while a linked session is open, unless `--force` is given.
+- **Only its own.** agent-link ends a server through the handle of the child it started, or by a recorded pid that has the recorded start
+  time at that moment, and never signals a group. What it cannot prove is its own, it leaves alone and reports.
+- **Socket names** are made from the Codex program, version and `CODEX_HOME`, which are also compared on every use. A TUI reconnects by
+  path, so a free number could have brought it to another account's server after a restart.
+- **Socket paths.** Everything stays in the state directory, with names five characters longer than `codex.sock`. A path over the
   system's limit (103 bytes on macOS, 107 on Linux) is refused by name before anything starts.
 
 ## Not verified

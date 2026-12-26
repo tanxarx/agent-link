@@ -145,8 +145,8 @@ How it works, and how to use Codex's own background server instead: [launcher](d
 
 After a reboot, run `agent-link codex` again. It starts what it needs.
 
-To update, install the new package, close your linked Codex sessions and stop the daemon. It refuses while one is still open. Your
-sessions are kept, and `agent-link codex resume` opens them again:
+To update, install the new package, close your linked Codex sessions and stop the daemon. It refuses while one is still open, unless
+you add `--force`. Your sessions are kept, and `agent-link codex resume` opens them again:
 
 ```sh
 agent-link stop
@@ -263,7 +263,7 @@ These inspection/control commands need a running daemon. `agent-link ensure` is 
 it starts a detached daemon if needed, logs to `<state>/daemon.log`, and prints only the absolute
 Codex proxy socket path when available. The launchers use it; it fails if Codex is disabled.
 `agent-link stop` stops the daemon that the state directory's own record names, and nothing if none runs. It refuses while a
-linked Codex or Grok session is open. Stop a
+linked Codex or Grok session is open; `--force` cuts those off and names them. Stop a
 foreground daemon with Ctrl-C (SIGINT), and manage an installed service via launchd, which restarts one that was stopped.
 
 State includes `mail.sqlite`, `daemon.json`, `tools.sock` and `codex.sock`. Restart can remove only
