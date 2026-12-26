@@ -51,6 +51,9 @@ answer with the real account and Codex home, on isolated agent-link state.
 - **A second server cannot have the session.** A TUI that reconnects to a new server while the old one still holds its session shows
   "This conversation is unavailable", and stays that way after the old server has ended. This was seen live with a first version, so a
   new daemon lets windows in only when the earlier server is gone or holds no session.
+- **A window cannot be told why.** While a proxy refuses it, the TUI shows "Reconnecting to server…" and then "Couldn't reconnect to the app
+  server", whatever the refusal says: an HTTP status with a reason, a close frame with one, and an error reply to `initialize` were tried
+  with 0.180.0. So the reason is in `agent-link candidates`.
 - **A killed server leaves a link.** Codex binds its socket in `/tmp/codex-daemon-<uid>/` and puts a link at the path it was given. After
   a kill the link stays. Each start gets a folder of its own, and the keeper removes the link if it is still the one its child made.
 - **Environment.** Commands run with the environment of the terminal that started the server. The same is true of Codex's own server.

@@ -119,9 +119,9 @@ test('agent-link codex: a session that cannot be linked is an error with its rea
   await refused('unreadable Codex configuration', /could not read its configuration:\nError: failed to load bootstrap/, { env: { FAKE_ENTRY: 'broken' } });
   await refused('daemon', /JSON/, { before: s => writeFileSync(join(s.state, 'config.json'), '{ nope') });
   await refused('managed server failed', /'codex app-server daemon start' failed/, { env: { FAKE_ENTRY: '1', FAKE_DAEMON_EXIT: '1' } });
-  await refused('managed server of another version', /Codex 0\.179\.0 is not one/, { env: { FAKE_ENTRY: '1', FAKE_MANAGED_VERSION: '0.179.0', HOME: '.' } });
+  await refused('managed server of another version', /Codex 0\.179\.0 is outside the tested/, { env: { FAKE_ENTRY: '1', FAKE_MANAGED_VERSION: '0.179.0', HOME: '.' } });
   await refused('backend that is not there', /the Codex app-server behind agent-link \(\/nonexistent\/none\.sock\) does not answer/, { config: { codex: { backend: '/nonexistent/none.sock' }, peers: false, grok: false } });
-  await refused('backend of another version', /Codex 0\.179\.0 is not one/, { before: s => backend(s, '0.179.0') });
+  await refused('backend of another version', /Codex 0\.179\.0 is outside the tested/, { before: s => backend(s, '0.179.0') });
   await refused('managed server that is not there', /behind agent-link \(.*app-server-control\.sock\) does not answer/, { env: { FAKE_ENTRY: '1', FAKE_DAEMON_GONE: '1', HOME: '.' } });
   await refused('no Codex', /Codex was not found on PATH\. Install it/, { before: s => rmSync(join(s.bin, 'codex')) });
 });
@@ -189,8 +189,8 @@ test('agent-link codex: an install set up for Codex\'s own server stays on it, a
 });
 
 /** The server manager with a short unused time, in this process. */
-async function manager(s, keep = 150) {
-  const store = new Store(join(s.dir, `m${Math.random()}.sqlite`)), codex = new Codex(store, new Router(store), join(s.state, `m${Date.now()}.sock`), '/none', () => {});
+async function manager(s, keep = 150, log = () => {}) {
+  const store = new Store(join(s.dir, `m${Math.random()}.sqlite`)), codex = new Codex(store, new Router(store), join(s.state, `m${Date.now()}.sock`), '/none', log);
   const servers = new CodexServers(s.state, join(s.state, 'tools.sock'), codex, async path => { assert.ok(!existsSync(path), 'a socket is on record before it appears'); }, keep);
   const step = setInterval(() => servers.step(), 25); let open = true;
   const close = async () => { if (!open) return; open = false; clearInterval(step); await servers.close(); await codex.close(); store.close(); };
@@ -449,14 +449,19 @@ test('owned Codex server: a window that cannot be identified is an error, not a 
 });
 
 test('owned Codex server: after an update of Codex a window keeps its release, and never gets an untested one', async t => {
-  const s = setup(t), m = await manager(s, 60_000), link = join(s.dir, 'at', 'codex'), hold = join(s.dir, 'hold'); writeFileSync(hold, ''); mkdirSync(join(s.dir, 'at'));
+  const s = setup(t), said = [], window = terminal(s), m = await manager(s, 300, text => said.push(text)), link = join(s.dir, 'at', 'codex'), hold = join(s.dir, 'hold'); writeFileSync(hold, ''); mkdirSync(join(s.dir, 'at'));
   const release = v => { const d = join(s.dir, v); mkdirSync(d); writeFileSync(join(d, 'codex'), `#!/bin/sh\nFAKE_VERSION=${v} exec '${fake}' "$@"\n`); chmodSync(join(d, 'codex'), 0o755); return join(d, 'codex'); };
-  symlinkSync(release('0.178.0'), link); const { proxy, pid } = await m.open({}, { bin: link, version: '0.178.0', pid: terminal(s).pid }), p = tui(s, proxy, hold); s.first.push(() => p.kill('SIGKILL'));
+  symlinkSync(release('0.178.0'), link); const { proxy, pid } = await m.open({}, { bin: link, version: '0.178.0', pid: window.pid }), p = tui(s, proxy, hold); s.first.push(() => p.kill('SIGKILL'));
   await until('linked', () => m.servers.list()[0].linked === 1); rmSync(link); symlinkSync(release('9.9.9'), link);
   await s.kill(pid); const next = await until('its own release again', () => { const [e] = m.servers.list(); return e.linked === 1 && e.pid && e.pid !== pid && e; }); assert.equal(next.version, '0.178.0');
   rmSync(join(s.dir, '0.178.0'), { recursive: true }); await s.kill(next.pid);
   await sleep(4000); assert.equal(s.calls('server').length, 2, 'the untested one is not started'); assert.equal(m.servers.list()[0].linked, 0);
+  // The window itself only shows Codex's own words, so agent-link says why, and what to do, while it is open.
+  const rows = m.codex.store.candidates(); assert.deepEqual(rows.map(r => [r.code, r.observed, r.suggested]), [['UNTESTED_VERSION', '9.9.9', '0.180.0']]); assert.deepEqual(rows.map(r => r.pid), windows(s).map(w => w.pid));
+  assert.match(rows[0].reason, /^Codex 9\.9\.9 is outside the tested .*codex was Codex 0\.178\.0 when this window was opened and has been replaced since.*Close the window and open its session again.*agent-link codex resume.*codex resume, without agent-link\.$/);
+  assert.equal(said.filter(l => /has been replaced since/.test(l)).length, 1, 'once in the log');
   await assert.rejects(m.open({}, { bin: link, version: '0.178.0' }), { code: 'UNTESTED_VERSION' }); p.kill('SIGKILL');
+  window.kill('SIGKILL'); await until('its row goes with it', () => !m.codex.store.candidates().length);
 });
 
 test('owned Codex server: a script that names a tested release and runs another one lets nobody in, and is not started over and over', async t => {

@@ -117,15 +117,11 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
   handover, the lock around it, the reaper, matching by `ps`, and with them F2, F9, F11, F14, F15 and F16.
 - Found live, and the reason for `earlierEnded` in `src/codex-server.ts`: a window that reconnects to a second server while the first one
   still holds its session is told "This conversation is unavailable" for good. So a new daemon lets nobody in before the old server is over.
-- Resumed 2026-12-26 on D7. No cap on reviews was given: a blocking finding is fixed, or the build stops and reports. Order: (1) F14, F13, F3,
-  F7, each with a test; (2) merge `origin/main` with #48 (`3e1d4bb`): `codexRefusal()` for every refusal, one version question to a server with
-  one limit, `docs/compatibility.md` on the owned server and the limit of #11, its CI filter kept; the window and `agent-link` say why a session
-  has to be reopened; (3) all checks and the full review; (4) `sign-in` once; (5) Finish, push, pull request, CI, connector (two rounds).
-  F3: record the socket setting as it was given if absolute, else joined to the working folder without normalising (`src/lock.ts`, `add`);
-  `resolve` drops `x/..`, which is another place when `x` is a link. F7: take the record's identity from the open file handle that wrote it
-  (`open` with `wx`, `write`, `stat`), not from the path afterwards; the same in `add` and in `save()` of `src/codex-server.ts`.
-  F13: besides asking the program, ask the started server (`serverVersion`); refuse an untested answer, end it, and put it in `left` if it does not
-  end. F14: a server that does not answer that question is ended too, and said to be that (not "untested").
+- Resumed 2026-12-26 on D7. No cap on reviews was given: a blocking finding is fixed, or the build stops and reports.
+  Stage 1 done: F14, F13, F3, F7, each with a test that fails on the code before. Stage 2 done: `origin/main` with #48 is merged;
+  `codexRefusal()` words every refusal and `serverVersion()` in `src/app-server.ts` is the one version question (3 s in all). The limit of #11 is in
+  `agent-link candidates`, the log, the README, `docs/launcher.md` and `docs/compatibility.md`; the window itself cannot show a reason (tried live, see the
+  findings document). Next: 3, all checks and the full review; 4, `sign-in` once; 5, Finish, push, pull request, CI, connector (two rounds).
 - Issue #36 was fixed elsewhere (#46). Steps 4 to 6 build on this one side by side:
   what they need from the launcher is an exported function or an owner-API call, listed in `docs/launcher.md`.
 - Found live: a launcher that becomes Codex must not be the daemon's parent, or a dead daemon stays a zombie and looks alive.

@@ -55,10 +55,23 @@ Claude Code version. Other versions may work and are not verified.
 `agent-link candidates` lists the session with the code `UNTESTED_VERSION`, and the launcher says it before Codex opens. The text names
 the version that was seen and the versions that this agent-link supports.
 
+Which version counts, and what happens then, depends on how you open Codex:
+
+- **`agent-link codex`** starts a Codex server of its own, from the `codex` that your shell finds. With an unverified version it prints the
+  text above and does not open Codex. Plain `codex` still opens it, without agent-link. This server is separate from Codex's background
+  server, and the two can be different versions: agent-link keeps one server per version, and 0.179.0 and 0.180.0 ran side by side in
+  [the check](https://github.com/tanxarx/agent-link/blob/main/docs/findings-2026-12-26-owned-codex-server.md).
+- **The zsh launcher**, and `agent-link codex` on an install that has agent-link in Codex's configuration, use Codex's background server.
+
 **Codex itself keeps working.** A refused session is an ordinary Codex session: it only cannot send or receive agent-link messages.
 You can stay on it and do nothing.
 
-The version that counts is that of Codex's background server, which can differ from `codex --version` and which Codex can update by
+**A window that was open while Codex was replaced.** With `agent-link codex`, an open window needs its server started again after a restart
+of the agent-link daemon. If your Codex was replaced in place by an unverified version in the meantime, agent-link does not start it, and
+the window stays at "Couldn't reconnect to the app server". `agent-link candidates` says why. Close the window and open the session
+again: it is kept. Codex's own installer keeps the old version beside the new one, and there the window comes back.
+
+For the background server, the version that counts is its own, which can differ from `codex --version` and which Codex can update by
 itself. To see both:
 
 ```sh
@@ -90,9 +103,10 @@ npm install -g @openai/codex@0.180.0
 ```
 <!-- /compat:install -->
 
-If you installed Codex another way, that copy may still be the one your shell finds: check with `codex --version`. Then restart the
-background server while no Codex session is working ([`agent_link_codex_restart`](launcher.md#restart-the-shared-codex-daemon)) and
-look at its version again. Not checked: whether a background server that has already updated itself goes back to the older version
-this way. If it does not, wait for an agent-link that lists your version.
+If you installed Codex another way, that copy may still be the one your shell finds: check with `codex --version`. For
+`agent-link codex` that is all. For the background server, restart it while no Codex session is working
+([`agent_link_codex_restart`](launcher.md#restart-the-shared-codex-daemon)) and look at its version again. Not checked: whether a
+background server that has already updated itself goes back to the older version this way. If it does not, wait for an agent-link that
+lists your version.
 
 Checking a new Codex release and publishing agent-link again takes a person, so there can be some days in between.

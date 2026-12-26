@@ -154,6 +154,8 @@ Everything after `codex` goes to Codex: a prompt, options, `resume`, `fork`, `-C
 - **When agent-link's daemon restarts:** your windows say "Reconnecting to server…" and come back by themselves, usually within seconds.
   If Codex is working at that moment, that turn finishes first (10 minutes at most). After about 100 seconds Codex asks you to
   press Enter to try again. If the daemon crashed and nothing restarts it, run `agent-link ensure`.
+  If Codex was replaced meanwhile by a version that agent-link has not verified, a window may not come back: `agent-link candidates`
+  says so, and you open the session again.
 - **Environment:** linked terminals share one Codex server, which has the environment of the terminal that started it. It ends
   by itself about a minute after you close the last one.
 

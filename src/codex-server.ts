@@ -31,6 +31,10 @@ type Entry = Which & { name: string; proxy: string; env: NodeJS.ProcessEnv;
   /** A server that failed at the start and could not be ended either. Only a new launch tries again: a window that reconnects every
    * second would leave one more each time. */
   stuck?: boolean;
+  /** Its Codex is another, unverified release now: what `agent-link candidates` says for each window that cannot come back. */
+  refused?: ReturnType<typeof codexRefusal>;
+  /** The last failed start, in words: said once, not at every try of a window that reconnects. */
+  said?: string;
   /** Launches that are waiting for it. */
   opening: number;
   /** Until no server that an earlier daemon started for this can hold a session any more. */
@@ -123,7 +127,7 @@ export class CodexServers {
     let entry: Entry | undefined;
     try {
       entry = other ?? await this.offer(which, env); entry.opening++;
-      Object.assign(entry, { env, real: undefined, ...real, failed: undefined, stuck: false });
+      Object.assign(entry, { env, real: undefined, ...real, failed: undefined, stuck: false, said: undefined });
       // On record before it opens: a window that is not would find nothing to come back to after a restart.
       await this.save().catch(error => { throw new APIError('CODEX_WINDOW_UNSAVED', `could not write ${this.file}, which open windows need when the daemon restarts: ${error instanceof Error ? error.message : String(error)}`); });
       if (entry.earlier && !await Promise.race([entry.earlier.then(() => true), sleep(8000, false, { ref: false })]))
@@ -184,8 +188,12 @@ export class CodexServers {
       .then(async server => {
         const wrong = await this.unfit(e, server.socket);
         if (wrong) { e.stuck = !await this.endServer(server); throw wrong; }
-        e.used = Date.now(); return e.server = server;
-      }).then(server => server, error => { e.failed = Date.now(); throw error; })
+        e.used = Date.now(); e.refused = undefined; this.refuse(e); return e.server = server;
+      }).catch(error => {
+        e.failed = Date.now(); if (error?.code === 'UNTESTED_VERSION') this.refuse(e);
+        if (e.said === String(error)) throw undefined;
+        e.said = String(error); throw error;
+      })
       .finally(() => { e.starting = undefined; });
   }
   /** What to run for this entry, asked right before every start: the program may have been updated since the last one, and an untested
@@ -194,17 +202,29 @@ export class CodexServers {
     const bin = e.real && existsSync(e.real) ? e.real : e.bin, { version, said } = await programVersion(bin, e.env);
     if (!version) throw new APIError('CODEX_SERVER_FAILED', `${bin} did not answer --version as Codex does${said ? `: ${said}` : ''}`);
     if (codexAdmitted(version, this.codex.admitted)) return { bin, version };
-    throw new APIError('UNTESTED_VERSION', `${bin} was Codex ${e.version} when its windows opened. ${codexRefusal(version, this.codex.admitted).reason}`);
+    throw this.replaced(e, version);
+  }
+  /** The owner accepted this limit (docs/launcher.md): a window cannot come back to a release that agent-link has not verified. Codex
+   * shows no text of ours in the window, so `agent-link candidates` and the log have to say what to do. */
+  private replaced(e: Entry, version: unknown): APIError {
+    const { reason, ...more } = codexRefusal(version, this.codex.admitted);
+    e.refused = { ...more, reason: `${reason} ${e.bin} was Codex ${e.version} when this window was opened and has been replaced since, so its Codex server cannot be started again. ` +
+      'Close the window and open its session again; it is kept: agent-link codex resume, with a verified Codex, or codex resume, without agent-link.' };
+    return new APIError('UNTESTED_VERSION', e.refused.reason);
+  }
+  private refuse(e: Entry) {
+    const { refused } = e;
+    this.codex.store.candidatesFrom(`codex-server:${e.name}`, refused ? this.of(e).map(w => ({ harness: 'codex' as const, pid: w.pid, cwd: '?', code: 'UNTESTED_VERSION', ...refused })) : []);
   }
   /** Why a server that has just started is not to be used. The program's word is not enough: a script can name one release and run another. */
   private async unfit(e: Entry, socket: string): Promise<APIError | undefined> {
     let version; // asked again: on a busy computer a server that has just started can need longer than one question may take
     for (let i = 0; i < 3 && (version === undefined || version instanceof Error); i++) version = await serverVersion(socket).catch(error => error as Error);
     if (version instanceof Error) return new APIError('CODEX_SERVER_FAILED', `the Codex app-server (${e.bin}) started and did not answer: ${version.message}`);
-    if (!codexAdmitted(version, this.codex.admitted)) return new APIError('UNTESTED_VERSION', `the app-server that ${e.bin} starts is another release than it says. ${codexRefusal(version, this.codex.admitted).reason}`);
+    if (!codexAdmitted(version, this.codex.admitted)) return this.replaced(e, version);
   }
-  /** A keeper ended. Its server ended too, unless the keeper was killed or the server is behind a script that ended alone: then it is used for as long as it answers, and
-   * nobody ends it. */
+  /** A keeper ended. Its server ended too, unless the keeper was killed or the server is behind a script that ended alone: then it is
+   * used for as long as it answers, and nobody ends it. */
   private async lost(e: Entry, server: Server) {
     if (await socketAlive(server.socket)) report(`the keeper of the Codex server with process ${server.pid} ended before it; the server goes on, and agent-link will not end it`);
     while (await socketAlive(server.socket)) { if (this.stopped || this.entries.get(e.name) !== e) return; await sleep(2000, undefined, { ref: false }); }
@@ -261,6 +281,7 @@ export class CodexServers {
     void (async () => {
       this.windows = still(this.windows);
       for (const e of [...this.entries.values()]) {
+        if (e.refused) this.refuse(e); // for the windows that are still open
         const fresh = () => { if (this.codex.linked(e.proxy) || e.starting || e.opening) e.used = Date.now(); return Date.now() - e.used < this.keep; };
         if (fresh() || this.of(e).length) continue;
         if (e.server && !await threads(e.server.socket).then(t => t.loaded === 0, () => !e.server)) continue;
@@ -280,7 +301,7 @@ export class CodexServers {
     const done = (async () => {
       await this.codex.unlisten(e.proxy).catch(report); await e.starting?.catch(() => {});
       if (e.server) await this.endServer(e.server);
-      this.entries.delete(e.name);
+      this.entries.delete(e.name); e.refused = undefined; this.refuse(e);
     })().finally(() => { this.closing.delete(e.name); });
     this.closing.set(e.name, done); return done;
   }

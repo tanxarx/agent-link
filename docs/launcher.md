@@ -56,9 +56,13 @@ and home, and each window's process with its start time. A window that cannot be
 so a server started for such a window before the next launch gets the daemon's own.
 
 **If Codex was updated meanwhile**, an open window gets a server of the release it runs, when `codex` is a link to one that is still
-there (Codex's own installer makes such links). Otherwise it gets the new one, if that is a tested version. An untested one is not
-started, with a line in `daemon.log`, and the window cannot come back: a session that cannot be linked is never opened unlinked.
-Its session is kept, for `agent-link codex resume` once that release is tested, or `codex resume` without agent-link.
+there (Codex's own installer makes such links). Otherwise it gets the new one, if that is a verified version.
+
+**The one limit:** if Codex was replaced in place by a release that agent-link has not verified, the window cannot come back. agent-link
+does not start that release, because the window would no longer be linked. Close the window and open its session again: with
+`agent-link codex resume` once your Codex is a verified one, or with `codex resume` without agent-link. The session is kept. The window
+shows only Codex's own "Couldn't reconnect to the app server", which agent-link cannot change; `agent-link candidates` lists the window
+with the reason and what to do ([compatibility](compatibility.md#when-your-codex-is-refused)).
 
 **If a keeper is killed**, its server goes on. It is used while it answers, and agent-link never ends it, because nothing would prove
 that the process is its own. `daemon.log` and `agent-link stop` name its process so that you can end it.
