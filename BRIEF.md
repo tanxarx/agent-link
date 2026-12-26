@@ -2,7 +2,7 @@
 **Build**: b-20261226-one-launcher-for-linked-af17
 **Format**: 1
 **Started**: 2026-12-26 · **Owner's words**: "go ahead … let it implement all of the things. Have a license which says people can use it, kind of giving them a free product."
-**Intent revision**: 2
+**Intent revision**: 3
 **Source**: ~/Projects/mac-setup/agent-link/agent-link-release-plan.md @ 6c20980e3e7678ae0441d212195e59cdacde7bfe
 
 ## Goal
@@ -33,7 +33,9 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
   with which arguments, but it gets no new message and no new refusal (its `-p` included).
 - The owner's live daemon, mailbox, Codex background server, `config.toml` and sign-in files are never changed, joined or restarted.
 - Codex's trust and approval choices stay with the user. No approval default that only tests used reaches a user's session.
-- Never open an unlinked session after a link failure. Never stop a server or daemon that a session uses.
+- Never open an unlinked session after a link failure. Never stop a server or daemon that a session uses, unless the user says so with
+  `agent-link stop --force`, which names what it cuts off.
+- agent-link only kills or removes what it can prove is its own, at the moment it acts. What it cannot prove, it leaves alone and says so.
 - The launcher does not assume macOS. The existing machine API keeps its shape; additions only.
 - Live checks: few model turns, isolated agent-link state, and nothing left running.
 - Authorized: push `build/rel-3-launcher` and open its pull request, stacked on #43 (the owner's standing rule for build branches).
@@ -47,6 +49,8 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
 ## Decisions
 - D1 (2026-12-26, rev 2): orchestrating session's direction for this step ("must keep behaving as it does today"), which the builder
   had left out: the zsh launcher constraint. The new notes and refusals belong to `agent-link codex`.
+- D3 (2026-12-26, rev 3): orchestrating session's direction — the rule about proof, and an explicit `--force` for `agent-link stop`, with
+  refusal as the default.
 - D2 (2026-12-26, rev 2): builder — example 8 added, implied by #1. No example was edited.
 
 ## Working notes
@@ -62,14 +66,15 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
 - Its verify left six open, two of them new. Their common causes were fixed by structure: the daemon itself decides about stopping with
   new windows held off (F1); it knows its windows by process, since the launcher becomes Codex; a server's record goes only when its end
   is certain (F4, F9, F10); one probe through the proxy covers every kind of server (F5); the live script ends only recorded processes (F11).
-- State: the repair budget is spent with F1, F12, F13, F14, F15 and F16 open. Nothing is pushed and no PR is open.
-- Next, on the go-ahead, each small and local: F12 send no signal at all when the recorded process is already gone (first: it can hit
-  a stranger); F16 compare program, version and home, not only the short name; F14 compare `codex.backend` in config.json with the
-  backend the daemon really uses; F13 forget the claim on a path once it was cleared; F15 make `pid` optional and return the server's
-  pid again; F1 refuse to stop a daemon too old to say whether a window is open. Then checks, `sign-in`, `build-review --verify`, PR.
+- Resumed 2026-12-26 with one more repair budget on the direction of the orchestrating session, acting on the owner's original instruction
+  (the owner gave no new direction). Scope: F12, F13, F14, F15, F16, F1. If it is spent with blockers open: stop, and it goes to the owner.
+- How the rule is made visible in `src/codex-server.ts`: one function ends a process (a child by its handle, else one pid whose start
+  time matches right then; never a group, no SIGKILL by pid) and one removes a socket link (same inode and target as recorded). Every
+  start gets a new upstream path, so starting removes nothing.
+- A full review is due, not `--verify`: the constraints changed (rev 3) and the fixes replace how servers are ended and named.
 - Found live: a launcher that becomes Codex must not be the daemon's parent, or a dead daemon stays a zombie and looks alive.
 
-## Finish
+## Earlier finish: incomplete (2026-12-26)
 **Outcome**: incomplete
 **Candidate**: 08d021abdc4d
 **Intent**: c36bcaca0bd5 (revision 2)
