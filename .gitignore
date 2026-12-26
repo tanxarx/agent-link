@@ -1,6 +1,8 @@
 .DS_Store
 node_modules/
 dist/
+commit.json
+*.tgz
 .build/schema/
 .build/runtime/
 .build/t/

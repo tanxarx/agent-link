@@ -5,15 +5,18 @@ import { integer } from './errors.js';
 import { stateDir, toolSocket } from './paths.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { templates } from './install.js';
+import { templates, watchLabel } from './install.js';
 import { fileURLToPath } from 'node:url';
 import { ensureDaemon } from './ensure.js';
 import { stopDaemon } from './stop.js';
+import { describeVersion } from './version.js';
+import { existsSync } from 'node:fs';
 import { workerCommand } from './spawn.js';
 const [command = 'help', id, action, ...flags] = process.argv.slice(2);
 async function ensure() { console.log(await ensureDaemon()); }
 try {
-  if (command === 'help' || command === '--help') console.log(`agent-link\n  status | list | pause | resume | trace [message_id] | ensure | stop | templates [output-dir]\n  hello | candidates | endpoints [--include-left] | messages ['{"after_seq":0,"limit":100}']\n  subscribe [after_seq] | resolve <message_id> <done|drop|resend> [--confirm-duplicate]\n  spawn codex --name <name> --cwd <dir> [--scope <owner scope>] [--worktree <path>] [--env K=V]... [--model M] [--effort E]\n    [--request-id <id>] [--timeout 90s] [--orchestrator <endpoint>] [--hang-minutes 20] [--codex-bin <path>] --json\n  kill <worker> [--remove-worktree] --json | workers [--all] [--name <worker>] --json | escalations --json\nState directory: AGENT_LINK_STATE (default ~/.local/state/agent-link).\nStart: node dist/daemon.js\nOffline demo: npm run demo\nCodex TUIs must use the native proxy printed by ensure, not the upstream daemon.\nConfiguration: <state>/config.json; set codex, peers or grok to false to disable discovery.`);
+  if (command === 'help' || command === '--help') console.log(`agent-link ${describeVersion()}\n  --version | status | list | pause | resume | trace [message_id] | ensure | stop | templates [output-dir]\n  hello | candidates | endpoints [--include-left] | messages ['{"after_seq":0,"limit":100}']\n  subscribe [after_seq] | resolve <message_id> <done|drop|resend> [--confirm-duplicate]\n  spawn codex --name <name> --cwd <dir> [--scope <owner scope>] [--worktree <path>] [--env K=V]... [--model M] [--effort E]\n    [--request-id <id>] [--timeout 90s] [--orchestrator <endpoint>] [--hang-minutes 20] [--codex-bin <path>] --json\n  kill <worker> [--remove-worktree] --json | workers [--all] [--name <worker>] --json | escalations --json\nState directory: AGENT_LINK_STATE (default ~/.local/state/agent-link).\nDaemon in the foreground: agent-linkd (in a checkout: node dist/daemon.js)\nCodex TUIs must use the native proxy printed by ensure, not the upstream daemon.\nConfiguration: <state>/config.json; set codex, peers or grok to false to disable discovery.`);
+  else if (command === '--version' || command === '-V') console.log(describeVersion());
   else if (command === 'ensure') await ensure();
   else if (command === 'stop') {
     const pid = await stopDaemon(stateDir());
@@ -24,9 +27,12 @@ try {
     const directory = resolve(id ?? '.build/install');
     await mkdir(directory, { recursive: true, mode: 0o700 });
     const root = fileURLToPath(new URL('../', import.meta.url));
-    for (const [name, content] of Object.entries(templates(root, stateDir())))
+    const files = templates(root, stateDir());
+    // The Codex watcher is maintainer code: an installed package does not have it, so it gets no job for it.
+    if (!existsSync(join(root, 'dist', 'codex-watch.js'))) delete files[`${watchLabel}.plist`];
+    for (const [name, content] of Object.entries(files))
       await writeFile(join(directory, name), content, { flag: 'wx', mode: 0o600 });
-    console.log(`Generated installation templates in ${directory}. No user settings were changed.\nReview docs/launcher.md before merging configuration or loading launchd. Existing files are never overwritten.`);
+    console.log(`Generated installation templates in ${directory}. No user settings were changed.\nReview ${join(root, 'docs', 'launcher.md')} before merging configuration or loading launchd. Existing files are never overwritten.`);
   }
   else if (command === 'subscribe') {
     const after_seq = integer(id === undefined ? undefined : Number(id), 0, 'after_seq');

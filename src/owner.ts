@@ -1,15 +1,14 @@
 import type { Socket } from 'node:net';
-import { createRequire } from 'node:module';
 import { Store, type Endpoint } from './store.js';
 import { Router, BODY_MAX } from './router.js';
 import { APIError, integer } from './errors.js';
 import { readAdmitted, admittedFile, testedCodex } from './admitted.js';
 import { stateDir } from './paths.js';
+import { version } from './version.js';
 import { OWNER_METHODS } from './dispatch.js';
 /** The advertised owner methods (derived from src/dispatch.ts's handler table), still importable from here. */
 export { OWNER_METHODS };
 
-const version: string = createRequire(import.meta.url)('../package.json').version;
 /** Codex: the newest admitted release in the admission file, including ones the watcher admitted since start-up. The
  * daemon passes the file it resolved at start-up; without one, the environment's state directory, as before. */
 export const tested = (admitted: string = admittedFile(stateDir())) => ({ codex: testedCodex(readAdmitted(admitted)), grok: '1.0.52' });

@@ -8,8 +8,9 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { call } from './ipc.js';
 import { toolSocket } from './paths.js';
+import { version } from './version.js';
 
-const server = new McpServer({ name: 'agent-link', version: '0.3.0' });
+const server = new McpServer({ name: 'agent-link', version });
 const schemas = {
   list_agents: { filter: z.string().optional() },
   send: { to: z.string(), body: z.string(), kind: z.enum(['notification', 'request']) },

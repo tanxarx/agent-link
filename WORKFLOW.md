@@ -78,7 +78,7 @@ node scripts/live-anchor.mjs   # a real Claude TUI lists and messages a Codex TU
 gate as shipped. These local results go into the PR as evidence, because CI cannot run them.
 
 **CI** ([`ci.yml`](.github/workflows/ci.yml)) runs on each pull request and each push to `main`. One Ubuntu
-job checks out the commit, runs `npm ci` and the full TypeScript build, then passes a single archive to five
+job checks out the commit, runs `npm ci` and `npm pack`, which does the full TypeScript build, then passes a single archive to five
 Intel Mac jobs. The archive holds the tracked files, `dist` and the locked runtime packages. Each job downloads
 the artifact by ID from that run and verifies its digest. If [the dependency check](.github/portable.mjs) finds a
 platform filter, install script or local link, the archive contains only source and each Mac installs and builds.
@@ -98,6 +98,12 @@ CI has no secrets, and its logs are public. It does not
 replace the live checks, the review or a rehearsal: they need the owner's Codex, Claude or saved state. A test that
 passes here and fails there is often a time limit, since those machines are slower: find out why before raising it. "The
 job was not acquired" means that GitHub had no machine free and nothing was tested: `gh run rerun <run> --failed`.
+
+The same Ubuntu job keeps the packed file. Three `package` jobs (Ubuntu, an Intel Mac, an Apple silicon Mac) install that exact
+file with npm outside any checkout and run [`test/packed.mjs`](test/packed.mjs) on it ([section 9](#9-package-and-release)).
+The Apple silicon job asks for the label `mini-tart`: the owner's Mac mini runs it in a fresh macOS VM that is deleted when the
+job ends. It runs one job at a time, so it can wait behind another repository's run; if it stays queued, the Mini or its
+runner is down. A pull request from another repository gets a hosted `macos-26` runner instead.
 
 To reproduce a job after building, run `node .github/test.mjs` with one of `codex-repair`, `codex-repair-2`,
 `spawn`, `spawn-2`, or `other`. Keep using `npm test` for an unpartitioned run. The repair gate also runs
@@ -198,3 +204,26 @@ git worktree remove ".build/$slug" && git branch -d "build/$slug"
 
 Remove a worktree only when its tree is clean and no session is working in it. Deleting remote branches
 and old `.build/dist-prev-*` copies is the owner's call.
+
+## 9. Package and release
+
+`npm pack` makes the published package, `@tanxarx/agent-link`. It always builds `dist/` from clean first
+([`scripts/prepack.mjs`](scripts/prepack.mjs)), so run it in a worktree, never in the primary checkout: there it would replace the
+live `dist/` outside a deploy. `files` in `package.json` names each file that ships, so a new runtime module has to be added there, and `test/package.test.mjs` fails when a module is
+missing or a maintainer's file slips in. The watcher, the repair and the comparator are built into `dist/` for the primary
+checkout and left out of the package.
+
+```sh
+npm run test:package     # packs an unbuilt copy, installs it in .build/p with npm, runs every command; needs the npm registry
+```
+
+The version lives in `package.json` only (and its lockfile). A build that is not a clean checkout of the commit tagged
+`v<version>` calls itself a development build and names its commit.
+
+**Release** (owner's word for each step). The `@tanxarx` scope has to exist on npm before the first one.
+
+1. On `main`: the version, the changelog heading (remove "Not released yet") and the README's file name agree.
+2. Tag the merged commit `v<version>`, and in a clean worktree of that tag run `npm ci` and `npm pack`.
+3. Test that file: `AGENT_LINK_RELEASE=1 AGENT_LINK_TARBALL="$PWD/<file>.tgz" npm run test:package`.
+4. Publish that same file, `npm publish ./<file>.tgz`, and attach it to the GitHub release. Then the README can show the registry
+   command as the install.

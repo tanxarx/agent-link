@@ -15,6 +15,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       bundle: ${{ steps.bundle.outputs.artifact-id }}
+      package: ${{ steps.package.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,12 +27,13 @@ jobs:
       - name: Prepare the exact test tree
         shell: bash
         run: |
+          npm ci --prefer-offline
+          # The package as npm would publish it. Packing builds dist/ from clean, so the suite below tests the same JS.
+          npm pack --pack-destination "$RUNNER_TEMP"
           # The locked packages are pure JS. If a platform-specific dependency arrives, send
           # only the source tree and let each Mac perform its own native install and build.
           inputs=()
           if node .github/portable.mjs; then
-            npm ci --prefer-offline
-            npm run build
             # The macOS tests exercise the built JS. Drop the compiler and type declarations after checking.
             npm prune --omit=dev --offline --ignore-scripts --no-audit --no-fund
             inputs=(dist node_modules)
@@ -46,6 +48,53 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: package
+        with:
+          name: package-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tanxarx-agent-link-*.tgz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  # That one file, installed by npm outside any checkout, on each kind of machine and on the oldest and a current Node.
+  # The Apple silicon job runs on the owner's Mac mini (label mini-tart): runner-up clones a fresh macOS VM for the job and
+  # deletes it afterwards, because GitHub's hosted Apple silicon runners often had no machine free. A pull request from
+  # another repository never reaches the Mini: it gets a hosted macos-26 runner instead.
+  package:
+    needs: build
+    name: package (${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os == 'mini-tart' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, node: 22.13.0 }
+          - { os: macos-26-intel, node: 22.13.0 }
+          - { os: mini-tart, node: 24 }
+    steps:
+      # The test and the README it follows; neither the source nor its dependencies.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: test
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.package }}
+          path: ${{ runner.temp }}
+          digest-mismatch: error
+      - name: Install and exercise the package
+        env:
+          AGENT_LINK_PACK_DIR: ${{ runner.temp }}/p
+          AGENT_LINK_COMMIT: ${{ github.sha }}
+        run: |
+          test ! -e node_modules && test ! -e src
+          AGENT_LINK_TARBALL=$(ls "$RUNNER_TEMP"/tanxarx-agent-link-*.tgz) node --test --test-reporter=tap test/packed.mjs
 
   # Prepare this binary once, in parallel with the JS build. Only spawn needs it.
   tmux:

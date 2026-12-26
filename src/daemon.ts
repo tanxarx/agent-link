@@ -2,7 +2,8 @@
 import { lstat, readFile, open } from 'node:fs/promises';
 import { join, dirname, resolve } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
-import { pathToFileURL, fileURLToPath } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { isEntry } from './entry.js';
 import { Store } from './store.js';
 import { Router } from './router.js';
 import { listen, privateDirectory, removeOwnedSocket } from './ipc.js';
@@ -147,7 +148,7 @@ export async function startDaemon(settings: DaemonSettings = {}) {
   }
   return { store, router, workers, close, step: () => step(), settings: { state: dir, socket, limits, tickMs, admitted } };
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntry(import.meta.url)) {
   startDaemon().then(daemon => {
     console.log(`agent-linkd listening on ${daemon.settings.socket}`);
     for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { void daemon.close(); });

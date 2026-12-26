@@ -126,6 +126,8 @@ duplicate Start is possible) and reports the session's end when Codex exits.
 
 ## Packaged CLI
 
+An installed package generates no `local.agent-link.codex-watch.plist`: the watcher is part of the checkout only.
+
 - `agent-link ensure` (`node <root>/dist/cli.js ensure`): honour `AGENT_LINK_STATE`; start
   agent-linkd if it isn't running (or confirm the launchd one is) and its Codex native proxy is
   listening; print **only** the proxy's absolute socket path and a newline on stdout; on any failure
