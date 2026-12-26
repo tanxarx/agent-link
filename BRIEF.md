@@ -2,7 +2,7 @@
 **Build**: b-20261226-one-launcher-for-linked-af17
 **Format**: 1
 **Started**: 2026-12-26 · **Owner's words**: "go ahead … let it implement all of the things. Have a license which says people can use it, kind of giving them a free product."
-**Intent revision**: 3
+**Intent revision**: 4
 **Source**: ~/Projects/mac-setup/agent-link/agent-link-release-plan.md @ 6c20980e3e7678ae0441d212195e59cdacde7bfe
 
 ## Goal
@@ -12,6 +12,7 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
 ## Success examples
 1. Given a clean bash or `zsh -f`, an empty home and nothing running, when `agent-link codex "prompt"` is run in a project folder,
    then Codex opens in that folder, linked, with the caller's arguments and Codex's exit status, and no file in the home changes.
+   (superseded by #9, 2026-12-26: asked whether agent-link may create its own files in the home, the owner said "for step 3 question, yes")
 2. Given any codex command line, when it goes through `agent-link codex` or the generated zsh launcher, then both do the same with it,
    from one definition: `-C`, prompts, `resume` and `fork` are kept, other subcommands run as typed and are named as not linked.
 3. Given a session that cannot be linked (no Codex, an untested version, a failed server or daemon, a profile, a socket path that is too
@@ -27,6 +28,10 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
 8. Given a home with shell startup files and Codex and Claude settings, when `agent-link codex` runs there, then none of those files
    changes, and what is new lies in agent-link's own state directory (by default inside the home) and in Claude's session list.
    (added 2026-12-26: says exactly what #1 means by "no file in the home changes")
+9. Given a clean bash or `zsh -f`, an empty home and nothing running, when `agent-link codex "prompt"` is run in a project folder,
+   then Codex opens in that folder, linked, with the caller's arguments and Codex's exit status. No file that is already in the home
+   changes, and agent-link creates only its own state (by default `~/.local/state/agent-link`) and its entries in Claude's session list
+   (`~/.claude/sessions`). (replaces #1, 2026-12-26)
 
 ## Constraints
 - The generated zsh launcher keeps behaving as it does today for the people who use it: the shared rules decide what is linked and
@@ -49,6 +54,9 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
 ## Decisions
 - D1 (2026-12-26, rev 2): orchestrating session's direction for this step ("must keep behaving as it does today"), which the builder
   had left out: the zsh launcher constraint. The new notes and refusals belong to `agent-link codex`.
+- D4 (2026-12-26, rev 4): owner — "for step 3 question, yes", passed on by the orchestrating session. The question: may `agent-link codex`
+  create its own files in the home, namely its state and its entries in Claude's session list, with no existing file changed; the
+  alternative would stop Claude from discovering Codex sessions. #9 replaces #1: all of #1, with only the clause about the home changed.
 - D3 (2026-12-26, rev 3): orchestrating session's direction — the rule about proof, and an explicit `--force` for `agent-link stop`, with
   refusal as the default.
 - D2 (2026-12-26, rev 2): builder — example 8 added, implied by #1. No example was edited.
@@ -71,17 +79,10 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
   Scope: F12, F13, F14, F15, F16, F1. If it is spent with blockers open: stop, and it goes to the owner.
 - Basis for example 8: the owner's plan itself puts agent-link's state in the home (`agent-link-release-plan.md`, step 1: "the existing
   default `~/.local/state/agent-link`"). Example 8 follows from that; it gives no permission that the plan does not.
-- **Paused for a decision (stop reason 1: an example is worded wrongly).** Review 3 blocked with eight findings; its verify left F2, F8, F9
-  and F10. F2, F9 and F10 are fixed since. F8 stays: example 1 says "no file in the home changes", which the builder wrote and which cannot
-  be literally true, and example 8, also the builder's, says what is meant. Only the owner may loosen an example.
-  - Decision needed: may `agent-link codex` create its own files in the home, that is agent-link's state (`~/.local/state/agent-link`, the
-    default in the owner's plan) and its entries in Claude's session list (`~/.claude/sessions`, as the daemon has always written them so
-    that Claude can see Codex)? It changes no existing file.
-  - Options: (a) yes, example 8 says what example 1 means; (b) no, and the state and the entries have to go elsewhere, which breaks
-    Claude's discovery. Recommended: (a).
-  - Next step on (a): write the owner's words here, not in the intent (a changed intent would need another full review), then run the one
-    `build-review --verify` that is left, `## Finish`, push, PR. All checks and `sign-in` are current on this code.
-- Issue #36 is being fixed elsewhere (`fix/forward-retry`), so this stack leaves it alone. Steps 4 to 6 build on this one side by side:
+- Paused for a decision about the wording of example 1; the owner answered (D4). Review 3's F2, F9 and F10 were fixed before the pause.
+- `main` moved meanwhile: #42, #43 and #46 (the #36 fix) are merged, so this branch takes a merge of `origin/main` and its PR targets
+  `main`. The changed intent and the merged upstream work both rule out `--verify`: a full review is due.
+- Issue #36 was fixed elsewhere (#46). Steps 4 to 6 build on this one side by side:
   what they need from the launcher is an exported function or an owner-API call, listed in `docs/launcher.md`.
 - How the rule is made visible in `src/codex-server.ts`: one function ends a process (a child by its handle, else one pid whose start
   time matches right then; never a group, no SIGKILL by pid) and one removes a socket link (same inode and target as recorded). Every
