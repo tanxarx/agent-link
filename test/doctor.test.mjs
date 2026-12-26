@@ -227,6 +227,9 @@ test('symptoms: a Codex turn that waits for a person is told from one that runs'
   backend.says('thread/status/changed', { status: { type: 'active', activeFlags: [] } }); await sleep(100); assert.equal(await waiting(), 0);
   backend.says('thread/status/changed', { status: { type: 'active', activeFlags: ['waitingOnApproval'] } }); await until('it waits', async () => await waiting() === 1);
   backend.says('thread/status/changed', { status: { type: 'idle' } }); await until('it goes on', async () => await waiting() === 0);
+  // The request itself is enough, whether or not Codex also says it in its status.
+  backend.says('item/commandExecution/requestApproval', { turnId: 't' }, 'approval-1'); await until('the request is seen', async () => await waiting() === 1);
+  backend.says('serverRequest/resolved', { requestId: 'approval-1' }); await until('it is answered', async () => await waiting() === 0);
 });
 
 // ---- 3. Read-only ----------------------------------------------------------------------------------------------------------------

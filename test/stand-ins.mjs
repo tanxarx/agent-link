@@ -81,7 +81,7 @@ export async function codex(c, thread) {
   c.closing(async () => { for (const ws of wss.clients) ws.terminate(); wss.close(); await new Promise(r => http.close(r)); });
   return { turns, answers: f => { answer = f; },
     /** Something Codex says about its thread, to the window. */
-    says: (method, params) => { for (const ws of wss.clients) ws.send(JSON.stringify({ method, params: { threadId: thread, ...params } })); },
+    says: (method, params, id) => { for (const ws of wss.clients) ws.send(JSON.stringify({ ...(id ? { id } : {}), method, params: { threadId: thread, ...params } })); },
     async attach(proxy) {
       const tui = new WebSocket(`ws+unix://${proxy}:/`); await new Promise((r, j) => { tui.once('open', r); tui.once('error', j); });
       const reply = id => new Promise(r => tui.on('message', function on(d) { if (JSON.parse(d.toString()).id === id) { tui.off('message', on); r(); } }));

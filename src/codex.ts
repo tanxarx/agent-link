@@ -410,9 +410,10 @@ export class Codex implements Adapter {
   /** Threads whose turn waits for a person (an approval, a question), as Codex last said it. */
   private asking = new Set<string>();
   private asks(native: string, status: any) { if (status?.type === 'active' && status.activeFlags?.length) this.asking.add(native); else this.asking.delete(native); }
-  /** The joined endpoints of those threads. */
+  /** The joined endpoints of those threads, and of the ones with a question or an approval that Codex sent and nobody answered yet. */
   waitingForPerson(): string[] {
-    return [...this.asking].flatMap(native => { const e = this.store.endpointFor('codex', native); if (!e?.joined) this.asking.delete(native); return e?.joined ? [e.id] : []; });
+    const open = [...this.tracks].filter(([, t]) => t.waiting.size).map(([native]) => native);
+    return [...new Set([...this.asking, ...open])].flatMap(native => { const e = this.store.endpointFor('codex', native); if (!e?.joined) this.asking.delete(native); return e?.joined ? [e.id] : []; });
   }
   async probe(endpoint: Endpoint): Promise<'idle' | 'busy' | 'gone'> {
     const t = [...this.tunnels].find(t => t.alive && t.current === endpoint.native);
