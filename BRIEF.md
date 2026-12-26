@@ -71,3 +71,69 @@ and how to check that it worked; `status` counts real agents; `restart`, `logs` 
   the daemon now writes one line with a time per entry (`logLine`), and `logs` shows only such entries. The others got exact rules: the socket is
   compared as the system resolves it and with the process that answers; the program of an MCP entry decides; each Claude Code session is judged
   by its own config directory, and Pi by none.
+- Stopped after the second verify, as the lane says. Next step, if the owner grants one more pass: put the keeper's line back (F14), take the script
+  after Node's options (F15), keep Pi's folders for the `/mnt/` check (F16), use a session's settings without its folder (F2), pass the configured
+  backend too (F4), and choose what `logs` does with old lines (F8, F17). Then one verify, push, pull request to `main`.
+
+## Finish
+**Outcome**: incomplete
+**Candidate**: 728db8dc81f1
+**Intent**: c97fe7f9725a (revision 1)
+**Run**: `node dist/cli.js doctor`
+
+Every check passes. The review's repair budget is spent with seven findings open, so nothing was pushed and no pull request was opened.
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | Service only: `status` counts 0 agents, doctor says what to open | pass | `ex1` |
+| 2 | Each observable state has a code, an action and a check | FAIL in narrow cases | `ex2` passes; F2 and F4 are states that it misses, F15 and F16 are regressions of the repairs |
+| 3 | Default doctor changes nothing | pass | `ex3` |
+| 4 | `restart` only when idle, mail kept; `logs` redacted | FAIL for logs of an older daemon | `ex4` passes; F8 and F17 |
+| 5 | `test` of two chosen sessions | pass | `ex5`, with stand-ins only |
+| 6 | `doctor --json` names nothing private; issue template | pass | `ex6` |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| build | pass | 0 | 2026-12-26T10:42:21Z | 4 | 4 | current | `npm run build` |
+| ex1 | pass | 0 | 2026-12-26T10:42:25Z | 2 | 4 | current | `node --test --test-name-pattern=\^nobody\ joined test/doctor.test.mjs` |
+| ex2 | pass | 0 | 2026-12-26T10:42:28Z | 5 | 4 | current | `node --test --test-name-pattern=\^symptoms test/doctor.test.mjs` |
+| ex3 | pass | 0 | 2026-12-26T10:42:33Z | 3 | 4 | current | `node --test --test-name-pattern=\^read-only test/doctor.test.mjs` |
+| ex4 | pass | 0 | 2026-12-26T10:42:36Z | 4 | 4 | current | `node --test --test-name-pattern=\^\(restart\\|logs\) test/doctor.test.mjs` |
+| ex5 | pass | 0 | 2026-12-26T10:42:40Z | 5 | 4 | current | `node --test --test-name-pattern=\^live\ test test/doctor.test.mjs` |
+| ex6 | pass | 0 | 2026-12-26T10:42:45Z | 2 | 4 | current | `node --test --test-name-pattern=\^report test/doctor.test.mjs` |
+| docs | pass | 0 | 2026-12-26T10:42:47Z | 3 | 4 | current | `node --test --test-name-pattern=\^docs\\|README\\|skill\\|package\\|version test/doctor.test.mjs test/readme.test.mjs test/skill.test.mjs test/package.test.mjs` |
+| tests | pass | 0 | 2026-12-26T10:43:05Z | 172 | 4 | current | `npm test` |
+| package | pass | 0 | 2026-12-26T10:42:51Z | 15 | 4 | current | `npm run test:package` |
+
+Source: .build/builds/b-20261226-make-failure-actionable-af45/checks.log — 10 check name(s) ran, 0 listed but not run, 0 stale. Current candidate: 728db8dc81f1.
+Latest output per check: ~/Projects/agent-link/.git/worktrees/dr/build-lane/builds/b-20261226-make-failure-actionable-af45/output/<name>.log (outside the working tree, never committed).
+
+### Tests
+- New: `test/doctor.test.mjs`, one case per symptom and per review finding, on real daemon and CLI processes with stand-in sessions.
+- `test/stand-ins.mjs` holds the stand-ins that `messaging.test.mjs` had; that test is otherwise unchanged. `test/packed.mjs` also runs the
+  installed `doctor` and `restart` on an empty home.
+
+### Intent changes since the brief
+- none
+
+### Limitations
+- Open, none of them met in a new install with ordinary settings:
+  - F14 (boundary): one log line of `src/codex-keeper.ts` got a time. The keeper is excluded from this build, so that line has to be put back.
+  - F17 (regression): `agent-link logs` only counts the lines that a daemon from before this build wrote. This is what an existing install sees first.
+  - F8: such an old log can hold a file name with a line break and something that looks like a time, and that line would be shown.
+  - F15 (regression): an MCP entry with a Node option that takes a value (`node -r x …/mcp.js`) is "not known" instead of "another install".
+  - F16 (regression): on Linux with the daemon down, a Pi session under `/mnt/` is not named any more.
+  - F2: with the daemon down, a Claude Code session of another config directory whose entry has no folder is left out of the settings check.
+  - F4: with the daemon down, a window that goes directly to a configured `codex.backend` named like agent-link's own sockets (`cx-` and 12 hex digits) counts as linked.
+- F8 and F17 pull against each other: in an old log nothing shows where a quoted text ends. Showing those lines or not is a choice.
+- `test` was not run with real sessions.
+- A message that is sent in the moment of a restart is stored and can fail afterwards; the sender is told.
+
+### Review
+**Open blockers**: 3 broken-example (F2, F4, F8), 3 regression (F15, F16, F17), 1 boundary (F14)
+**Non-blocking limitations**: 1 (the reviewer relied on the logged results for tests that start daemons)
+- `Review: BLOCK — 11 blocking finding(s) (codex, base d16f945; .build/builds/b-20261226-make-failure-actionable-af45/review.md)`: F1 to F11.
+- `Review verify: BLOCK — 7 unresolved (3 not fixed, 4 new from the fixes; 3 broken-example, 3 regression, 1 boundary; ids: F2, F4, F8, F14, F15, F16, F17; 1 limitation(s); codex, latest fixes 005878f..ee881e0; .build/builds/b-20261226-make-failure-actionable-af45/review-verify.md)`
+- Verify 1 left F2, F4, F5, F7, F8 and added F12, F13. Verify 2 (the line above) closed F5, F7, F12 and F13. Closed over both: F1, F3, F5, F6, F7, F9 to F13.
