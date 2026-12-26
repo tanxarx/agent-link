@@ -4,10 +4,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { known, launchdJob } from './doctor.js';
 import { ensureDaemon } from './ensure.js';
 import { integer } from './errors.js';
-import { ERRORS, RAW } from './log.js';
+import { ERRORS, RAW, recognise } from './log.js';
 import * as look from './look.js';
 import { claudeConfigDir, stateDir, toolSocket } from './paths.js';
-import { redactLog } from './redact.js';
+import { redactLog, stateName } from './redact.js';
 import { stopDaemon } from './stop.js';
 import { describeVersion, ownBuild, version } from './version.js';
 
@@ -49,15 +49,18 @@ export async function logsCommand(args: string[]): Promise<void> {
   const count = integer(args.length ? Number(args[1]) : undefined, 20, '--lines', 1, 1000), dir = stateDir(), file = join(dir, ERRORS);
   const endpoints = (await look.ask(toolSocket(), 'endpoints', { include_left: true })).value;
   const k = known({ endpoints: endpoints ?? [], state: dir, system: look.system(), claude: { config: claudeConfigDir(), registry: join(claudeConfigDir(), 'sessions') } });
-  // The end of a long file: its first line may be a part of one.
-  const first = look.first(file), all = (look.text(file, 256 * 1024) ?? '').split('\n').slice(1).filter(l => news(l.replace(/^\S+Z /, ''))), shown = redactLog(all, k).slice(-count);
-  console.log(shown.length ? `The latest errors of the daemon (<state>/${ERRORS}):\n${shown.map(l => `  ${l}`).join('\n')}\n\nFolders, quoted text${endpoints ? ' and the names of sessions' : ''} are left out.${endpoints ? '' : ' The daemon does not answer, so names of sessions could not be replaced.'} Read it before you share it.`
-    : first ? 'No errors since this version of the daemon first ran.' : 'This version of the daemon has not run here yet, so it has logged nothing.');
-  // For the user, not for a report: these name folders. What an earlier version wrote does not show where a quoted text ends, so it is not shown.
+  const at = (f: string) => `${stateName(process.env)}/${f}`;
+  const TAIL = 256 * 1024, first = look.first(file), all = (look.text(file, TAIL) ?? '').split('\n');
+  if (look.size(file) > TAIL) all.shift(); // a part of a line
+  const shown = redactLog(all.filter(l => news(l.replace(/^\S+Z /, ''))), k).slice(-count);
+  console.log(shown.length ? `The latest errors of the daemon (${at(ERRORS)}):\n${shown.map(l => `  ${l}`).join('\n')}\n\nFolders, quoted text${endpoints ? ' and the names of sessions' : ''} are left out.${endpoints ? '' : ' The daemon does not answer, so names of sessions could not be replaced.'} Read it before you share it.`
+    : look.size(file) ? 'No errors since this version of the daemon first ran.' : 'This version of the daemon has not run here yet, so it has logged nothing.');
   for (const raw of RAW) {
-    const size = look.size(join(dir, raw)); if (!size) continue;
-    const old = look.count(join(dir, raw), first ? first.before?.[raw] ?? 0 : size, news);
-    if (old) console.error(`agent-link: ${old} earlier line${old > 1 ? 's' : ''} in ${join(dir, raw)} ${old > 1 ? 'are' : 'is'} from before this version and not shown here; read ${old > 1 ? 'them' : 'it'} there.`);
-    if (first && look.count(join(dir, raw), size, news) > old) console.error(`agent-link: ${join(dir, raw)} also has these errors in full, and what Node itself writes, such as a crash.`);
+    const size = look.size(join(dir, raw)), known = !look.size(file) || !!first, { lines, cut } = look.head(join(dir, raw), first ? first.before?.[raw] ?? 0 : size);
+    // A line that is no news is not counted; the rest is either told in our words or only counted.
+    const old = lines.filter(news), told = old.flatMap(l => recognise(l) ?? []), kinds = new Map<string, number>();
+    for (const t of told) kinds.set(t, (kinds.get(t) ?? 0) + 1);
+    if (old.length) console.log(`\n${known ? 'Earlier lines' : 'Lines that may be'} from before this version, summarised (${at(raw)}): ${cut ? 'at least ' : ''}${old.length} in all, ${told.length} recognised, ${old.length - told.length} only counted.` +
+      `${[...kinds].map(([t, n]) => `\n  ${n} × ${t}`).join('')}${old.length > told.length ? '\n  Read the others in that file: they do not show where a quoted text ends, so they are not repeated here.' : ''}`);
   }
 }

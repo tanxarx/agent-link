@@ -21,7 +21,7 @@ import { APIError } from './errors.js';
 import { serve, type Deps } from './dispatch.js';
 import { Workers } from './workers.js';
 import { ownBuild } from './version.js';
-import { errorLog } from './log.js';
+import { errorLog, oneLine } from './log.js';
 
 export type { Configuration };
 /** How a daemon is set up; each value is resolved once at start-up, with today's defaults. */
@@ -159,7 +159,8 @@ export async function startDaemon(settings: DaemonSettings = {}) {
 }
 if (isEntry(import.meta.url)) {
   const log = errorLog(stateDir()), plain = console.error;
-  console.error = (...said: unknown[]) => { plain(...said); log.error(said.map(String).join(' ')); };
+  // One line on standard error as well: `ensure` tells the user the last one.
+  console.error = (...said: unknown[]) => { const text = said.map(String).join(' '); plain('%s', oneLine(text)); log.error(text); };
   startDaemon().then(daemon => {
     log.started();
     console.log(`agent-linkd listening on ${daemon.settings.socket}`);
