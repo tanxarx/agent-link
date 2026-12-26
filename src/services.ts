@@ -32,7 +32,8 @@ function direct(args: unknown[], state: unknown, text: string): Reads | null {
 function plist(text: string): Record<string, unknown> | undefined {
   const plain = (s: string) => s.replace(/&(lt|gt|quot|apos|amp);/g, (_, n: string) => ({ lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' })[n]!);
   const body = /^\s*<\?xml[^>]*\?>\s*(?:<!DOCTYPE[^>]*>\s*)?<plist version="1\.0">\s*<dict>([\s\S]*)<\/dict>\s*<\/plist>\s*$/.exec(text.replace(/<!--[\s\S]*?-->/g, ''))?.[1];
-  if (body === undefined) return undefined;
+  // `plain` knows the five references that agent-link and plutil write. With any other, a path would be read as another one than launchd uses.
+  if (body === undefined || /&(?!(?:lt|gt|quot|apos|amp);)/.test(body)) return undefined;
   const pairs = (part: string, value: string, take: (m: RegExpMatchArray) => unknown) => {
     const all: Record<string, unknown> = {}; let at = 0;
     for (const m of part.matchAll(new RegExp(`\\s*<key>([^<]*)</key>\\s*(?:${value})\\s*`, 'gy'))) { const key = plain(m[1]!); if (key in all) return undefined; all[key] = take(m); at = m.index + m[0].length; }

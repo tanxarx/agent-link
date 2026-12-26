@@ -231,6 +231,7 @@ test('uninstall: --delete-mailbox does not go past a unit that starts the daemon
   await wipe('custom/state', state => shell(state, `AGENT_LINK_STATE="$HOME/state" exec node '${daemon}'`, `<key>HOME</key><string>${join(h.home, 'custom')}</string>`), odd); // F21
   await wipe('st', state => shell(state, `exec node '${daemon}' # AGENT_LINK_STATE=/other`), odd); // F22
   await wipe('st', state => shell(state, `cp '${daemon}' /backup`), odd); // F19, accepted by the owner
+  await wipe('data', state => h.put(job, plain(state).replace(`<string>${state}</string>`, `<string>${state.replace(/data$/, 'd&#97;ta')}</string>`)), odd); // #66: launchd reads a letter there
   await wipe('st', () => h.put(job, plain(join(h.home, '100%local')))); // F16: another state directory
 });
 

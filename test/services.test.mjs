@@ -27,6 +27,8 @@ test('launchd: the generated jobs are believed; anything else that names agent-l
   const bare = text => text.replace(/<!--[\s\S]*?-->/g, '').replace(/<key>EnvironmentVariables<\/key>\s*<dict>[\s\S]*?<\/dict>/, '').replace(/local\.agent-link\.daemon/, 'x').replaceAll(here, '/x').replaceAll('agentlinkd', 'x');
   table([
     ['here', 'as generated', plain], ['elsewhere', 'as generated, for another state directory', made(far)], ['elsewhere', 'a % in its path (F16)', made('/home/fake/100%local')], ['here', 'of an install that is gone', made(here, '/gone/agent-link')],
+    ['here', 'the five references that it writes', made(here).replace(here, '/home/fake/a&amp;b&lt;c&gt;d&quot;e&apos;f'), '/home/fake/a&b<c>d"e\'f'],
+    ...['&#97;', '&#x61;', '&nbsp;', '&'].map(ref => ['not plain', `another reference in the state directory: ${ref} (#66)`, plain.replace(here, `/home/fake/${ref}gent link`)]),
     ['nothing', 'the generated watcher', templates(ours, here)[`${watchLabel}.plist`]],
     ['not plain', 'a HOME of its own (F21)', swap('<key>AGENT_LINK_STATE</key>', '<key>HOME</key><string>/x</string><key>AGENT_LINK_STATE</key>')], ['not plain', '$HOME in a shell command (F21)', sh(`AGENT_LINK_STATE="$HOME/state" exec node '${daemon}'`)],
     ['not plain', 'a shell comment naming another directory (F22)', sh(`exec node '${daemon}' # AGENT_LINK_STATE=${far}`)], ['not plain', 'nice', args('/usr/bin/nice', '-n', '10', '/usr/local/bin/agent-linkd')],
@@ -35,7 +37,7 @@ test('launchd: the generated jobs are believed; anything else that names agent-l
     ['not plain', 'another setting', swap('<key>RunAtLoad</key>', '<key>RootDirectory</key><string>/x</string><key>RunAtLoad</key>')], ['not plain', 'cut short', plain.slice(0, 900)], ['not plain', 'Apple\'s binary form', 'bplist00\u0001/usr/local/bin/agent-linkd'], ['not plain', 'the same with wide letters', 'bplist00a\0g\0e\0n\0t\0-\0l\0i\0n\0k\0'],
     ['not plain', 'an install in a folder of another name', bare(args('/bin/sh', '-c', `exec node "${daemon}"`)).replace(/&amp;/g, '&')],
     ['nothing', 'another program with a daemon.js', bare(args('/usr/bin/node', '/data/dist/daemon.js'))], ['nothing', 'the same, with more words', bare(args('/usr/bin/node', '/data/dist/daemon.js', '-v'))], ['nothing', 'a copy of another file', bare(args('/bin/cp', '/data/dist/daemon.js.bak', '/x'))], ['nothing', 'no property list', 'x'],
-  ], readLaunchd);
+  ], (text, state = here) => { const reads = readLaunchd(text); return reads?.state === state ? { ...reads, state: here } : reads; });
   assert.deepEqual(readLaunchd(plain), { install: ours, state: here }); assert.ok(other);
 });
 
