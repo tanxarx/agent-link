@@ -12,7 +12,7 @@ import { ownServerEnv } from './codex-env.js';
 import { codexRefusal } from './compatibility.js';
 import { APIError } from './errors.js';
 import { observeAll, readStart, startSource, systemProbe } from './identity.js';
-import { checkSocketPath, createFile, removeMade, type Made } from './ipc.js';
+import { checkSocketLength, checkSocketPath, createFile, removeMade, type Made } from './ipc.js';
 import { socketAlive } from './peers.js';
 import { processes } from './procs.js';
 export { serverVersion } from './app-server.js';
@@ -152,7 +152,7 @@ export class CodexServers {
     let offered = this.offering.get(name);
     if (!offered) this.offering.set(name, offered = (async () => {
       const entry: Entry = { ...which, real, name, env, proxy: join(this.dir, `cx-${name}`), used: Date.now(), opening: 0 };
-      checkSocketPath(entry.proxy); checkSocketPath(join(this.dir, `${folderOf(name)}XXXXXX`, 's'));
+      checkSocketPath(entry.proxy); checkSocketLength(join(this.dir, `${folderOf(name)}XXXXXX`, 's'));
       entry.earlier = this.earlierEnded(name).catch(report).finally(() => { entry.earlier = undefined; }); // before anyone can connect
       await this.codex.listen(entry.proxy, async () => {
         if (entry.earlier) throw undefined; // the window tries again every second
@@ -267,9 +267,10 @@ export class CodexServers {
       // The daemon names the connected ones. Which these are is known by process on macOS; elsewhere only how many.
       const all = this.of(e), pids = this.codex.pids(e.proxy); let away = all.filter(w => !pids.includes(w.pid));
       if (pids.includes(null)) away = away.slice(0, Math.max(0, all.length - pids.length));
-      else if (away.length && pids.length) { // Codex may run as the launcher's child (src/launch.ts, become)
+      else if (away.length && pids.length) { // Codex may run as the launcher's child (src/launch.ts, become). One that is on record itself is a window of its own, also when
+        // it was started from inside another window.
         let parents = new Map<number, number>(); try { parents = processes(); } catch { /* then such a window is named twice, not left out */ }
-        const up = pids.map(pid => parents.get(pid!)); away = away.filter(w => !up.includes(w.pid));
+        const up = pids.filter(pid => !all.some(w => w.pid === pid)).map(pid => parents.get(pid!)); away = away.filter(w => !up.includes(w.pid));
       }
       const open = away.length;
       if (open) cut.push(count(open, 'open Codex window'));

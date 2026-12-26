@@ -9,7 +9,7 @@ import { codexDaemonEnv, ownServerEnv, PROBE } from './codex-env.js';
 import { programVersion, serverVersion } from './app-server.js';
 import { codexRefusal } from './compatibility.js';
 import { configuration } from './config.js';
-import { call, checkSocketPath } from './ipc.js';
+import { call, checkSocketLength } from './ipc.js';
 import { stateDir, toolSocket } from './paths.js';
 
 /** Why nothing was opened. Never followed by an unlinked session. */
@@ -109,7 +109,7 @@ async function link(bin: string, version: string): Promise<string> {
     }
   } else {
     const used: string = (await call(toolSocket(), { method: 'status' })).codex_backend; behind = used;
-    try { checkSocketPath(used); } catch (error) { throw new Refusal(`the Codex server cannot be reached: ${(error as Error).message.replace(/;[^;]*$/, '')}`); }
+    try { checkSocketLength(used); } catch (error) { throw new Refusal(`the Codex server cannot be reached: ${(error as Error).message.replace(/;[^;]*$/, '')}`); }
     // The daemon reads config.json when it starts, so it may still be in front of another server than the one set now.
     const file = join(stateDir(), 'config.json'), again = `The daemon reads ${file} when it starts: close linked sessions, run agent-link stop, and try again`;
     if (backend && !same(backend, used)) throw new Refusal(`${file} now names the Codex server ${backend} (codex.backend), but the running agent-link daemon still uses ${used}. ${again}`);

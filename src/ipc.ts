@@ -1,9 +1,8 @@
 import { connect, createServer, type Server, type Socket } from 'node:net';
 import { APIError, wireError } from './errors.js';
-import { randomBytes } from 'node:crypto';
 import { chmodSync, linkSync, lstatSync } from 'node:fs';
 import { lstat, mkdir, mkdtemp, open, rmdir, unlink } from 'node:fs/promises';
-import { basename, dirname } from 'node:path';
+import { dirname } from 'node:path';
 
 export async function privateDirectory(dir: string) {
   await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -13,10 +12,19 @@ export async function privateDirectory(dir: string) {
 }
 /** The longest socket path a system takes, in bytes. Codex and Claude Code keep one byte of the kernel's field for the end mark. */
 export const socketPathMax = (platform: NodeJS.Platform = process.platform) => platform === 'linux' ? 107 : 103;
-/** Node cuts a longer path short without an error, and the socket then exists under another name. */
-export function checkSocketPath(socket: string, platform: NodeJS.Platform = process.platform) {
+/** For a socket of somebody else's. Node cuts a longer path short without an error, and the socket then exists under another name. */
+export function checkSocketLength(socket: string, platform: NodeJS.Platform = process.platform) {
   const size = Buffer.byteLength(socket), max = socketPathMax(platform);
   if (size > max) throw new Error(`socket path is ${size} bytes and this system allows ${max}: ${socket}; use a shorter folder (AGENT_LINK_STATE sets the state directory)`);
+}
+/** What agent-link needs after the folder of a socket that it makes: it binds the socket in a new private folder beside the path, and moves it
+ * to its place only when it is on record (`openSocket`). A name of nine characters or more takes this much anyway, as all of agent-link's own do. */
+const BESIDE = '/.XXXXXX/s';
+/** For a socket that agent-link makes: the path fits, and so does that name beside it. */
+export function checkSocketPath(socket: string, platform: NodeJS.Platform = process.platform) {
+  checkSocketLength(socket, platform);
+  const max = socketPathMax(platform), folder = Buffer.byteLength(dirname(socket)), room = max - BESIDE.length;
+  if (folder > room) throw new Error(`socket path is ${Buffer.byteLength(socket)} bytes, and its folder leaves too little room: this system allows ${max}, of which agent-link needs ${BESIDE.length} after the folder, so the folder may have ${room} and has ${folder}: ${socket}; use a shorter folder (AGENT_LINK_SOCKET sets this path)`);
 }
 /** The name other parts of agent-link know it by (docs/launcher.md). */
 export const socketFits = checkSocketPath;
@@ -28,24 +36,13 @@ export type Recorder = (path: string, made: Made) => Promise<void>;
 /** A server on a private socket. `bound`: the name it was bound to, gone since then. `shut` stops listening and removes the path, if it
  * is still this socket; `over`: when the server has closed. */
 export type Open<S extends Server = Server> = { server: S; bound: string; shut(): Promise<void>; over: Promise<void> };
-/** A free name beside `path` to bind a socket to, never longer than what the system takes: in a new private folder, or for a path that
- * leaves no room for one, a random name of the same length. */
-async function nameBeside(path: string): Promise<{ bound: string; folder?: string }> {
-  const dir = dirname(path);
-  if (Buffer.byteLength(`${dir}/.XXXXXX/s`) <= socketPathMax()) { const folder = await mkdtemp(`${dir}/.`); return { bound: `${folder}/s`, folder }; }
-  const room = Math.min(8, Buffer.byteLength(basename(path)));
-  for (let i = 0; i < 100; i++) {
-    const bound = `${dir}/${randomBytes(4).toString('hex').slice(0, room)}`;
-    if (bound !== path && !lstatSync(bound, { throwIfNoEntry: false })) return { bound };
-  }
-  throw new Error(`no free name beside ${path}; use a longer name for that socket, or an emptier folder`);
-}
-/** Has a server listen at `path`. It is bound to a name of its own beside the path and then linked to it: a link never replaces what is
+/** Has a server listen at `path`. It is bound in a new private folder beside the path and then linked to it: a link never replaces what is
  * there. The socket's identity is read in the same step that binds it, and checked in the same step that links it, so that nothing
- * else can be taken for it. `record` comes before the link: a daemon that is killed in between would leave a socket that its successor
+ * else can be taken for it, short of a program that replaces it within that step (docs/launcher.md). `record` comes before the link: a daemon that is killed in between would leave a socket that its successor
  * cannot place. */
 export async function openSocket<S extends Server>(server: S, path: string, record?: Recorder): Promise<Open<S>> {
-  const { bound, folder } = await nameBeside(path), own = folder ? await lstat(folder) : undefined; let made: Made | undefined;
+  checkSocketPath(path);
+  const folder = await mkdtemp(`${dirname(path)}/.`), bound = `${folder}/s`, own = await lstat(folder); let made: Made | undefined;
   let done!: () => void; const over = new Promise<void>(resolve => { done = resolve; });
   const here = () => lstatSync(bound, { throwIfNoEntry: false });
   /** Node removes the name it bound when a server closes, whatever is there by now. If that is somebody else's file, the server is only
@@ -64,7 +61,7 @@ export async function openSocket<S extends Server>(server: S, path: string, reco
     linkSync(bound, path);
     return { server, bound, over, shut: async () => { letGo(); await removeOwnedSocket(path, made!.ino, made!.birthtimeMs); } };
   } catch (error) { letGo(); throw error; }
-  finally { await removeMade(bound, made); if (folder) await removeMade(folder, own); }
+  finally { await removeMade(bound, made); await removeMade(folder, own); }
 }
 export async function listen(socket: string, handler: (request: any) => Promise<unknown>,
   stream?: (request: any, conn: Socket) => boolean, record?: Recorder): Promise<Open> {

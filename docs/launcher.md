@@ -43,6 +43,10 @@ Each owned server is the child of a small process of its own, [`src/codex-keeper
 - **What it never does.** It signals no process that it did not start, looks none up and signals no group. It removes only the socket link
   that its own child made, and its own folder if that is empty. It checks that each is still the same one right before.
 
+agent-link ends or removes only what it can prove is its own at that moment. The rule has one limit: a program of the same user that replaces
+a file of agent-link's within the instant in which agent-link creates it, inside a private folder with a random name. Node has no single
+operation that rules this out.
+
 **What a person sees when the daemon restarts**, for an upgrade or after a crash. The open window says "Reconnecting to server…" and
 tries every second. The new daemon offers it the same socket, but lets it in only when the old server has ended, because Codex allows
 one server at a time to hold a session. Without a running turn the session is back within seconds. With one, the turn first runs to its

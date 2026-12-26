@@ -1,6 +1,6 @@
 # Owner socket API v1
 
-The app is a client of `<state>/tools.sock` (`AGENT_LINK_SOCKET` overrides it). It must not
+The app is a client of `<state>/tools.sock` (`AGENT_LINK_SOCKET` overrides it; its folder may have at most 93 bytes on macOS and 97 on Linux). It must not
 open `mail.sqlite`. The socket and state directory remain private to the local user. This is
 **not an authentication boundary between that user's processes**: anything able to connect can
 use owner controls. None of these controls grants consent inside a harness.

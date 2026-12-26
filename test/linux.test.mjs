@@ -10,7 +10,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, 
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { judge, linuxProbe, observe, probeFor, readStat, startSource, validStart } from '../dist/identity.js';
-import { checkSocketPath, listen, removeOwnedSocket } from '../dist/ipc.js';
+import { checkSocketLength, checkSocketPath, listen, removeOwnedSocket } from '../dist/ipc.js';
 import { acquireLock } from '../dist/lock.js';
 import { chooseSocketDir, claudeSocketDirs, processStart } from '../dist/peers.js';
 import { workerSupport } from '../dist/peer-pid.js';
@@ -86,6 +86,14 @@ test('socket path: one that is too long is refused by name and size, and creates
   for (const [platform, max] of [['darwin', 103], ['linux', 107]]) {
     checkSocketPath('/' + 'x'.repeat(max - 1), platform);
     assert.throws(() => checkSocketPath('/' + 'é'.repeat(max / 2 | 0) + 'x', platform), new RegExp(`socket path is ${max + 1} bytes and this system allows ${max}: /é`), platform);
+  }
+  // A socket that agent-link makes needs room beside it: 10 bytes after the folder, whatever its name.
+  for (const [platform, max] of [['darwin', 103], ['linux', 107]]) {
+    const folder = n => '/' + 'x'.repeat(n - 1); checkSocketPath(`${folder(max - 10)}/t`, platform); checkSocketPath(`${folder(max - 10)}/123456789`, platform);
+    assert.throws(() => checkSocketPath(`${folder(max - 9)}/t`, platform), new RegExp(`socket path is ${max - 7} bytes, and its folder leaves too little room: this system allows ${max}, .* so the folder may have ${max - 10} and has ${max - 9}: /x`), platform);
+    checkSocketLength(`${folder(max - 2)}/t`, platform); // somebody else's only has to be reachable
+    // The default state directory and the names in it, for a user name of 32 characters.
+    for (const name of ['tools.sock', 'codex.sock', 'cx-0123456789ab']) checkSocketPath(`/Users/${'u'.repeat(32)}/.local/state/agent-link/${name}`, platform);
   }
   // The longest path this system allows really works, and a daemon whose folder is too deep says so and leaves no trace.
   const root = scratch(t), max = linux ? 107 : 103, longest = join(root, 'y'.repeat(max - root.length - 1));

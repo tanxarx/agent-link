@@ -426,16 +426,24 @@ test('only its own: a socket that is replaced while it is made is not published,
   }
 });
 
-test('agent-link codex: a socket setting may be as long as the system allows, however short its name', async t => {
-  const s = setup(t), max = linux ? 107 : 103, deep = join(s.dir, 'd'.repeat(max - s.dir.length - 3)); mkdirSync(deep, { mode: 0o700 });
-  const r = await s.run('agent-link ensure', { AGENT_LINK_SOCKET: join(deep, 't') }); assert.equal(r.status, 0, r.err); assert.equal(lstatSync(join(deep, 't')).mode & 0o777, 0o600);
-  await call(join(deep, 't'), { method: 'status' }); assert.deepEqual(readdirSync(deep), ['t']); assert.equal((await s.run('agent-link stop')).status, 0); assert.deepEqual(readdirSync(deep), []);
+test('agent-link codex: a socket setting whose folder leaves too little room is refused by name, one that just fits works', async t => {
+  const s = setup(t), max = linux ? 107 : 103, at = n => { const d = join(s.dir, 'd'.repeat(n - s.dir.length - 1)); mkdirSync(d, { mode: 0o700 }); return join(d, 't'); };
+  const fits = at(max - 10), over = at(max - 9);
+  const no = await s.run('agent-link codex hi', { AGENT_LINK_SOCKET: over }); assert.equal(no.status, 1); assert.deepEqual([s.calls('codex'), readdirSync(join(over, '..')), s.daemon()], [[], [], undefined]);
+  assert.match(no.err, new RegExp(`socket path is ${max - 7} bytes, and its folder leaves too little room: this system allows ${max}`));
+  const r = await s.run('agent-link codex hi', { AGENT_LINK_SOCKET: fits }); assert.equal(r.status, 7, r.err); assert.equal(lstatSync(fits).mode & 0o777, 0o600);
+  assert.equal((await s.run('agent-link stop')).status, 0); assert.deepEqual(readdirSync(join(fits, '..')), []);
 });
 
 test('agent-link stop: names a window that is not connected beside one that is', async t => {
   const s = setup(t), m = await manager(s, 60_000), hold = join(s.dir, 'hold'); writeFileSync(hold, '');
   const { proxy } = await m.open({}, { pid: terminal(s).pid }), p = tui(s, proxy, hold); s.first.push(() => p.kill('SIGKILL')); await m.open({}, { pid: p.pid });
   await until('linked', () => m.servers.list()[0].linked === 1); await until('named', async () => (await m.servers.using()).join() === '1 open Codex window');
+  // A window that was started from inside another one, which is not connected: two windows.
+  const n = setup(t), k = await manager(n, 60_000), keep = join(n.dir, 'hold'); writeFileSync(keep, ''); const first = await k.open({}, { pid: terminal(n).pid });
+  const outer = spawn('/bin/sh', ['-c', `'${fake}' --remote 'unix://${first.proxy}' & echo $!; wait`], { env: { ...n.env, FAKE_TUI_HOLD: keep }, stdio: ['ignore', 'pipe', 'ignore'] }); n.first.push(() => { rmSync(keep, { force: true }); outer.kill('SIGKILL'); });
+  const inner = Number(await new Promise(r => outer.stdout.once('data', d => r(String(d))))); for (const pid of [outer.pid, inner]) await k.open({}, { pid });
+  await until('linked', () => k.servers.list()[0].linked === 1); await until('the terminal and the outer one', async () => (await k.servers.using()).join() === '2 open Codex windows'); await sleep(300); assert.deepEqual(await k.servers.using(), ['2 open Codex windows']);
   // Codex as the launcher's child, as with an older Node: one window, not two.
   const child = setup(t), held = join(child.dir, 'hold'); writeFileSync(held, '');
   const q = spawn(join(child.bin, 'agent-link'), ['codex'], { cwd: child.work, env: { ...child.env, FAKE_TUI_HOLD: held, NODE_OPTIONS: '--import=data:text/javascript,process.execve=undefined' }, stdio: 'ignore' }); child.first.push(() => { rmSync(held, { force: true }); return new Promise(r => q.exitCode === null ? q.once('exit', r) : r()); });

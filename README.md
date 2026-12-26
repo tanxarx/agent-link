@@ -469,7 +469,7 @@ Use the **same absolute path** in every terminal, daemon and generated file: exp
 capture it. Keep it short: a Unix socket path may be 103 bytes long on macOS and 107 on Linux, and the daemon refuses a longer one.
 
 `AGENT_LINK_SOCKET` optionally overrides the
-owner-control/MCP socket (default `<state>/tools.sock`); keep it consistent across clients and
+owner-control/MCP socket (default `<state>/tools.sock`), in a folder of at most 93 bytes on macOS and 97 on Linux; keep it consistent across clients and
 daemon, with a private owned parent directory. Generated templates capture the state path, not a
 custom socket override. `AGENT_LINK_GROK_TOKEN` is adapter-managed, not an owner-assigned identity.
 
