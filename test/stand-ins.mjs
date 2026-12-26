@@ -1,7 +1,7 @@
 // Stand-ins for a Claude Code session and a Codex window, and a home of their own with a real daemon in it. They register and connect the
 // way the real ones do. No agent, no model.
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { createServer as createHTTP } from 'node:http';
 import { connect, createServer } from 'node:net';
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -33,6 +33,10 @@ export function computer(t, config = {}) {
     const pid = record()?.pid;
     if (pid && pid !== process.pid) { try { process.kill(pid, 'SIGTERM'); } catch {} for (let i = 0; i < 200 && record(); i++) await sleep(25); }
     rmSync(root, { recursive: true, force: true });
+    // Nothing that a test started in this home may outlive it: it would name the home in its command line, or be the daemon.
+    const left = () => execFileSync('ps', ['-axwwo', 'pid=,command='], { encoding: 'utf8' }).split('\n').filter(l => l.includes(root) || (pid && pid !== process.pid && Number.parseInt(l, 10) === pid));
+    for (let i = 0; i < 40 && left().length; i++) await sleep(50);
+    assert.deepEqual(left(), [], 'a process was left behind');
   });
   return { root, at, env, record, closing: f => closers.push(f), owner: (method, args) => call(at('s/tools.sock'), { method, ...args }),
     ensure: () => new Promise(done => execFile(node, ['dist/cli.js', 'ensure'], { env }, (error, stdout, stderr) => done({ code: error ? error.code : 0, stdout, stderr }))) };

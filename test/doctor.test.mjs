@@ -5,19 +5,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { appendFileSync, chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { codexWindow, doctorCommand, examine, human, inbound, known, mailState, NOT_VISIBLE, report } from '../dist/doctor.js';
 import { choose, judge, prompt } from '../dist/exchange.js';
 import * as look from '../dist/look.js';
-import { ERRORS, logLine, recognise } from '../dist/log.js';
+import { ERRORS, logLine } from '../dist/log.js';
 import { redact, redactLog, render } from '../dist/redact.js';
 import { buildOf, version } from '../dist/version.js';
 import { VERIFIED_CODEX } from '../dist/admitted.js';
 import { section } from './docs.mjs';
-import { signalOwn } from './own.mjs';
+import { endOwn, signalOwn } from './own.mjs';
+import { readStart } from '../dist/identity.js';
 import { claude, codex, computer, node, until } from './stand-ins.mjs';
 
 const THREAD = '0199-thread-12345678';
@@ -29,6 +30,14 @@ function cli(c, extra = {}) {
   return (...args) => new Promise(done => execFile(node, ['dist/cli.js', ...args], { env }, (error, out, err) => done({ code: error ? error.code : 0, out, err })));
 }
 const codes = found => found.map(x => x.code);
+/** An open Codex window in a terminal of its own. It says which process it is, and `end` ends exactly that one. */
+async function terminal(c, ...args) {
+  mkdirSync(c.at('fake'), { recursive: true }); const file = c.at('fake/pid'); rmSync(file, { force: true });
+  writeFileSync(c.at('fake/codex'), `#!/usr/bin/env node\nimport('node:fs').then(fs => fs.writeFileSync(${JSON.stringify(file)}, String(process.pid))); setTimeout(() => {}, 60_000);\n`); chmodSync(c.at('fake/codex'), 0o755);
+  const pty = spawn('python3', ['scripts/terminal.py', c.at('t/screen'), c.at('fake/codex'), ...args], { stdio: ['pipe', 'ignore', 'inherit'] }), gone = new Promise(r => pty.once('exit', r)); let window;
+  const end = async () => { endOwn([window]); pty.kill('SIGKILL'); await gone; }; c.closing(end);
+  const pid = await until('the window opens', () => existsSync(file) && Number(readFileSync(file, 'utf8'))); window = { pid, start: readStart(pid) }; return end;
+}
 
 // ---- 1. Nobody there -------------------------------------------------------------------------------------------------------------
 test('nobody joined: status counts 0 agents beside its old fields, and doctor says what to open', async t => {
@@ -100,7 +109,7 @@ const SYMPTOMS = [
   ['the command of another install', f => { Object.assign(f.codex, managed, { entryScript: true, entry: entry({ transport: { ...entry().transport, command: '/opt/older/bin/agent-link-mcp', args: [] } }) }); }, 'MCP_OTHER_INSTALL', /agent-link templates/],
   ['that command with a script it ignores', f => { Object.assign(f.codex, managed, { entryScript: true, entry: entry({ transport: { ...entry().transport, command: '/opt/older/bin/agent-link-mcp' } }) }); }, 'MCP_OTHER_INSTALL', /agent-link templates/],
   ['tools of another install behind an option of Node', f => { Object.assign(f.codex, managed, { entryScript: true, entry: entry({ transport: { ...entry().transport, args: ['-r', 'node:fs', '/opt/older/dist/mcp.js'] } }) }); }, 'MCP_OTHER_INSTALL', /agent-link templates/],
-  ['tools of another install behind a switch of Node', f => { Object.assign(f.codex, managed, { entryScript: true, entry: entry({ transport: { ...entry().transport, args: ['--no-warnings', '/opt/older/dist/mcp.js'] } }) }); }, 'MCP_OTHER_INSTALL', /agent-link templates/],
+  ['tools of another install behind a switch of Node', f => { Object.assign(f.codex, managed, { entryScript: true, entry: entry({ transport: { ...entry().transport, args: ['--no-warnings', '--debug-port', '9331', '/opt/older/dist/mcp.js'] } }) }); }, 'MCP_OTHER_INSTALL', /agent-link templates/],
   ['tools that are gone', f => { Object.assign(f.codex, managed, { entryScript: false, entry: entry() }); }, 'MCP_GONE', /agent-link templates/],
   ['tools with another mailbox', f => { Object.assign(f.codex, managed, { entry: entry({ transport: { ...entry().transport, env: null } }) }); }, 'MCP_OTHER_STATE', /agent-link templates/],
   ['an unverified Codex', f => { f.codex.version = '0.177.4'; }, 'CODEX_UNTESTED', new RegExp(`@openai/codex@${good.replaceAll('.', '\\.')}`)],
@@ -178,10 +187,7 @@ test('symptoms: what is on disk and in the process list reaches doctor', async t
   writeFileSync(c.at('cc/settings.json'), JSON.stringify({ crossSessionInbound: 'refuse', permissions: { deny: ['SendMessage'] } }));
   const down = codes((await checks()).checks); for (const code of ['CLAUDE_OTHER_CONFIG', 'CLAUDE_REFUSES', 'CLAUDE_TOOLS_DENIED', 'CLAUDE_FOLDER_UNKNOWN', 'NOT_CHECKED']) assert.ok(down.includes(code), `without a daemon, ${code}: ${down}`);
   assert.equal((await c.ensure()).code, 0);
-  // A Codex in a terminal of its own, opened without agent-link.
-  mkdirSync(c.at('fake')); writeFileSync(c.at('fake/codex'), '#!/usr/bin/env node\nsetInterval(() => {}, 1e3);\n'); chmodSync(c.at('fake/codex'), 0o755);
-  const pty = spawn('python3', ['scripts/terminal.py', c.at('t/screen'), c.at('fake/codex'), 'hello there'], { stdio: ['pipe', 'ignore', 'inherit'] }), gone = new Promise(r => pty.once('exit', r));
-  t.after(async () => { pty.kill('SIGTERM'); await Promise.race([gone, sleep(3000)]); pty.kill('SIGKILL'); });
+  await terminal(c, 'hello there'); // a Codex opened without agent-link
   await until('Claude joins', async () => (await c.owner('status')).agents.claude === 1);
   const found = await until('the window is seen', async () => { const r = await checks(); return codes(r.checks).includes('CODEX_BYPASS') && r; });
   for (const code of ['CLAUDE_REFUSES', 'CLAUDE_TOOLS_DENIED', 'CLAUDE_OTHER_CONFIG']) assert.ok(codes(found.checks).includes(code), `${code}: ${codes(found.checks)}`);
@@ -190,11 +196,8 @@ test('symptoms: what is on disk and in the process list reaches doctor', async t
 
 test('symptoms: a window on the server behind the proxy is named without a daemon too, whatever that server is called', async t => {
   const c = computer(t), sock = c.at('s/cx-0123456789ab'); writeFileSync(c.at('s/config.json'), JSON.stringify({ grok: false, codex: { backend: sock } }));
-  mkdirSync(c.at('fake')); writeFileSync(c.at('fake/codex'), '#!/usr/bin/env node\nsetInterval(() => {}, 1e3);\n'); chmodSync(c.at('fake/codex'), 0o755);
-  const seen = async (address, code) => {
-    const pty = spawn('python3', ['scripts/terminal.py', c.at('t/screen'), c.at('fake/codex'), '--remote', `unix://${address}`, '-C', c.root], { stdio: ['pipe', 'ignore', 'inherit'] }), gone = new Promise(r => pty.once('exit', r));
-    try { await until(code, async () => { const r = JSON.parse((await cli(c)('doctor', '--json')).out), x = r.checks.find(x => x.code === code); return x && /process \d/.test(x.title); }); } finally { pty.kill('SIGTERM'); await Promise.race([gone, sleep(3000)]); pty.kill('SIGKILL'); }
-  };
+  const seen = async (address, code) => { const end = await terminal(c, '--remote', `unix://${address}`, '-C', c.root);
+    await until(code, async () => { const r = JSON.parse((await cli(c)('doctor', '--json')).out), x = r.checks.find(x => x.code === code); return x && /process \d/.test(x.title); }); await end(); };
   await seen(sock, 'CODEX_BYPASS'); await seen(c.at('s/cx-ba9876543210'), 'CODEX_WINDOWS_UNKNOWN');
 });
 
@@ -285,25 +288,33 @@ test('restart: a socket setting that belongs to another daemon stops neither', a
 
 test('logs: the latest errors of this version, redacted; what an earlier one wrote is counted and named, never shown', async t => {
   const c = computer(t), run = cli(c), bad = text => { try { JSON.parse(text); } catch (error) { return String(error); } };
-  // As an earlier version left it: a quoted name with a line break, then something that looks like an entry of today.
-  const old = ['Error: ENOENT: no such file or directory, open \'/srv/a', "2026-12-26T10:00:00.000Z zebra'", 'Error: database is locked', 'Codex 0.177.4 not validated; native joining refused', 'Error: database is locked', 'Error: database is locked\r', 'Error: database is locked zebra', 'agent-linkd listening on /x', ''].join('\n'); writeFileSync(c.at('s/daemon.log'), old);
-  const never = await run('logs'); assert.match(never.out, /has not run here yet/); const earlier = '\nEarlier lines from before this version, summarised ($AGENT_LINK_STATE/daemon.log): 7 in all, 3 recognised, 4 only counted.\n  2 × database is locked\n  1 × Codex 0.177.4 not validated; native joining refused\n';
-  assert.ok(never.out.includes(earlier), never.out); assert.doesNotMatch(never.out, /zebra|srv/);
+  const OLD = /\$AGENT_LINK_STATE\/daemon\.log also has what was written before this version first ran/, CRASH = /A crash of Node itself is not in \$AGENT_LINK_STATE\/errors\.log\. What the process writes then goes to \$AGENT_LINK_STATE\/daemon\.log/;
+  const old = 'Error: ENOENT: no such file or directory, open \'/srv/a\n2026-12-26T10:00:00.000Z zebra\'\nError: database is locked\n'; writeFileSync(c.at('s/daemon.log'), old);
+  const never = (await run('logs')).out; assert.match(never, /has not run here yet/); assert.match(never, OLD); assert.doesNotMatch(never, /zebra|locked|No errors/);
   await claude(c, 'zebra-review'); assert.equal((await c.ensure()).code, 0); assert.ok(readFileSync(c.at('s/daemon.log'), 'utf8').startsWith(old), 'left as it is');
-  const calm = await run('logs'); assert.match(calm.out, /^No errors since this version/); assert.ok(calm.out.includes(earlier), calm.out); await until('Claude joins', async () => (await c.owner('status')).agents.claude === 1);
+  const calm = (await run('logs')).out; assert.match(calm, /has written nothing to \$AGENT_LINK_STATE\/errors\.log since/); assert.match(calm, OLD); assert.match(calm, CRASH); await until('Claude joins', async () => (await c.owner('status')).agents.claude === 1);
   const errors = ['Error: first', 'Error: ENOENT, open /srv/zebra project/a file', bad('bad\nzebra'), bad('bad"\nError: zebra'), bad('bad"name'), 'spawn zebra: Codex zebra-review left', `Error at ${c.at('s/tools.sock')} again`];
   appendFileSync(c.at('s', ERRORS), errors.map(e => logLine(e) + '\n').join(''));
   const { out, err } = await run('logs', '--lines', '6'); assert.equal(err, '');
-  assert.doesNotMatch(out, /zebra|first/); assert.ok(out.includes(earlier)); assert.ok(!out.includes(c.root)); assert.equal(out.match(/Unexpected token/g).length, 3); assert.match(out, /^ {2}\d{4}-\d\d-\d\dT\S+Z SyntaxError: /m);
+  assert.doesNotMatch(out, /zebra|Error: first|locked/); assert.match(out, OLD); assert.ok(!out.includes(c.root)); assert.equal(out.match(/Unexpected token/g).length, 3); assert.match(out, /^ {2}\d{4}-\d\d-\d\dT\S+Z SyntaxError: /m);
   for (const part of ['Error: ENOENT, open /… <rest left out>', 'spawn <worker>: Codex claude-1 left', 'Error at $AGENT_LINK_STATE/tools.sock again']) assert.ok(out.includes(part), `${part}: ${out}`);
   assert.equal((await run('logs', '--lines', 'x')).code, 1);
   // What the daemon itself says is there, also when it cannot start, and standard error has it as before.
   await c.owner('daemon.stop', { force: true }); await until('it is gone', () => !c.record()); writeFileSync(c.at('s/config.json'), '{\nzebra');
-  const failed = await c.ensure(); assert.equal(failed.code, 1); assert.match(failed.stderr, /did not start: SyntaxError: /, 'the cause, not the last line of it'); const last = await run('logs', '--lines', '1'); assert.match(last.out, /Z SyntaxError: /); assert.doesNotMatch(last.out, /zebra/); assert.ok(last.out.includes(earlier));
+  const failed = await c.ensure(); assert.equal(failed.code, 1); assert.match(failed.stderr, /did not start: SyntaxError: /, 'the cause, not the last line of it'); const last = await run('logs', '--lines', '1'); assert.match(last.out, /Z SyntaxError: /); assert.doesNotMatch(last.out, /zebra/); assert.match(last.out, OLD);
   assert.equal(lstatSync(c.at('s', ERRORS)).mode & 0o777, 0o600);
   // An empty file is as good as none: the first error is not lost in it. One without its first line does not hide its errors either.
   writeFileSync(c.at('s', ERRORS), ''); assert.equal((await c.ensure()).code, 1); assert.match((await run('logs')).out, /Z SyntaxError: /); assert.match(readFileSync(c.at('s', ERRORS), 'utf8'), /^\{"log":1/);
-  writeFileSync(c.at('s', ERRORS), logLine('Error: database is locked') + '\n'); const bare = await run('logs'); assert.match(bare.out, /Z Error: database is locked/); assert.match(bare.out, /Lines that may be from before this version, summarised/);
+  writeFileSync(c.at('s', ERRORS), logLine('Error: database is locked') + '\n'); const bare = await run('logs'); assert.match(bare.out, /Z Error: database is locked/); assert.match(bare.out, CRASH);
+});
+
+test('logs: a new install has no earlier file, and a daemon that crashed is not said to be without errors', async t => {
+  const c = computer(t), run = cli(c), nothing = (await run('logs')).out; assert.match(nothing, /has not run here yet/); assert.doesNotMatch(nothing, /before this version|earlier/);
+  assert.equal((await c.ensure()).code, 0); const fresh = (await run('logs')).out; assert.match(fresh, /has written nothing/); assert.doesNotMatch(fresh, /before this version|earlier|ended without closing/);
+  // Node's own last words go past the daemon's file.
+  const { pid } = c.record(); signalOwn(c.record(), 'SIGKILL'); appendFileSync(c.at('s/daemon.log'), 'FATAL ERROR: Reached heap limit zebra\n'); await sleep(200);
+  const dead = (await run('logs')).out; assert.match(dead, new RegExp(`The daemon \\(process ${pid}\\) ended without closing: it was killed, or it crashed`)); assert.match(dead, /A crash of Node itself is not in .*errors\.log\. What the process writes then goes to \$AGENT_LINK_STATE\/daemon\.log/);
+  assert.doesNotMatch(dead, /No errors|zebra/i);
 });
 
 // ---- 5. The live test ------------------------------------------------------------------------------------------------------------
@@ -386,9 +397,6 @@ test('report: one function decides what is shown of a name, a folder, foreign te
   assert.equal(s('log', 'Error: open ~/a b/c d'), 'Error: open ~/… <rest left out>'); assert.equal(s('log', 'the user u and reviewer'), 'the user <user> and claude-1');
   assert.equal(s('log', 'mail me@example.org or see https://x.example/y'), 'mail <address> or see <link>'); assert.equal(s('log', 'half a "quote'), 'half a "…');
   const at = new Date(NOW), z = at.toISOString(); assert.deepEqual(redactLog([logLine('Error: a "b\nError: secret', at), logLine('Error: c\r\nsecret', at), logLine('Error: d', at), ''], k), [`${z} Error: a "…`, `${z} Error: c <rest left out>`, `${z} Error: d`]);
-  // An earlier version's line is told in our words when it is one of the fixed messages from end to end, and else not at all.
-  assert.deepEqual(['Error: database is locked', 'Codex 0.0177.4 not validated; native joining refused'].map(recognise), ['database is locked', 'Codex 0.177.4 not validated; native joining refused']);
-  for (const line of ['database is locked', ' Error: database is locked', 'Error: database is locked\r', 'Error: database is locked\u2028x', 'Error: database is locked\nx', 'Error: database is locked at x', 'Codex 0.177.4-secret not validated; native joining refused', 'Codex x not validated; native joining refused', 'Codex 0.177.4 not validated; native joining refused\n', 'Error: secret', '']) assert.equal(recognise(line), undefined, JSON.stringify(line));
   assert.equal(render(['a', { kind: 'name', value: 'x\u001b[2Jy' }]), 'ax [2Jy', 'nothing drives the terminal');
 });
 

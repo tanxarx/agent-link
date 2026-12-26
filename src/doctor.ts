@@ -83,7 +83,7 @@ export async function gather(): Promise<Facts> {
   return facts;
 }
 /** Node's options that take the next word as their value when they have no `=` (from `node --help`, Node 22). Every other one is a switch. */
-const VALUED = new Set(`-C --conditions -r --require --import --loader --experimental-loader --allow-fs-read --allow-fs-write --build-snapshot-config --cpu-prof-dir --cpu-prof-interval --cpu-prof-name
+const VALUED = new Set(`--debug-port -C --conditions -r --require --import --loader --experimental-loader --allow-fs-read --allow-fs-write --build-snapshot-config --cpu-prof-dir --cpu-prof-interval --cpu-prof-name
   --diagnostic-dir --disable-proto --disable-warning --dns-result-order --env-file --env-file-if-exists --experimental-config-file --experimental-default-type --experimental-sea-config --heap-prof-dir
   --heap-prof-interval --heap-prof-name --heapsnapshot-near-heap-limit --heapsnapshot-signal --icu-data-dir --input-type --inspect-port --inspect-publish-uid --localstorage-file --max-http-header-size
   --network-family-autoselection-attempt-timeout --openssl-config --redirect-warnings --report-dir --report-directory --report-filename --report-signal --secure-heap --secure-heap-min --snapshot-blob --title
