@@ -414,7 +414,7 @@ export function report(f: Facts, found: Checked[]) {
     codex: { version: f.codex.version ? v(f.codex.version) : null, server: f.codex.choice?.server ?? null, because: f.codex.choice?.because ?? null, server_version: f.codex.server?.version ? v(f.codex.server.version) : null, supported: codexRefusal(undefined, f.admitted).supported },
     claude: { versions: [...new Set(f.claude.entries.filter(e => e.live).map(e => v(e.version)))] },
     agents: { joined: joined(f).length }, sessions: joined(f).map(e => ({ session: show(say`${name(e.name)}`), agent: e.harness, id: show(say`${id(e.id)}`), generation: e.generation, activity: e.activity ?? 'unknown', folder: show(say`${path(e.cwd)}`) })),
-    messages: { recent: count(letters.filter(r => r.fresh)), all: count(letters), queued: f.status?.queued ?? null, uncertain: count(letters).uncertain ?? 0 }, matched_reply: !!matched(f),
+    messages: { recent: count(letters.filter(r => r.fresh)), all: count(letters), queued: f.status?.queued ?? null, uncertain: f.hello && !f.mailCut ? count(letters).uncertain ?? 0 : null }, matched_reply: !!matched(f),
     checks: found.map(x => ({ check: x.check, code: x.code, level: x.level, title: show(x.title), ...(x.action ? { action: show(x.action) } : {}), ...(x.verify ? { verify: show(x.verify) } : {}) })),
     not_visible: NOT_VISIBLE.map(show) };
 }

@@ -159,6 +159,9 @@ test('symptoms: each is reported by its code, with an action and a way to check 
   const found = await examine(f); assert.deepEqual(found.filter(x => x.level === 'warn'), []);
   for (const code of ['MAIL_QUEUED', 'MAIL_SUBMITTED', 'NO_MATCH_YET', 'CODEX_ELSEWHERE']) assert.ok(codes(found).includes(code), code);
   assert.match(human(f, found), /Not proven yet: a matched request and reply/);
+  // A mailbox that was not read, or not to its end, has no count of uncertain messages: 0 would be an answer.
+  const uncertain = async change => { const f = healthy(); f.mail.push(mail(3, CL, CX, { state: 'unknown' })); change(f); return report(f, await examine(f)).messages.uncertain; };
+  assert.deepEqual([await uncertain(() => {}), await uncertain(f => { DOWN(f); f.mail = []; }), await uncertain(f => { f.mail = []; f.mailCut = true; })], [1, null, null]);
   // A check that breaks says so, and the others still speak.
   const broken = await examine(healthy(), [{ name: 'x', run: () => { throw new Error('boom'); } }, { name: 'y', run: () => [{ code: 'Y', level: 'ok', title: ['y'] }] }]);
   assert.deepEqual(codes(broken), ['CHECK_FAILED', 'Y']);
