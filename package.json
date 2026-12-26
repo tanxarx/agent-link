@@ -10,12 +10,12 @@
   "bin": { "agent-link": "dist/cli.js", "agent-linkd": "dist/daemon.js", "agent-link-mcp": "dist/mcp.js" },
   "files": [
     "dist/admitted.js", "dist/anchor.js", "dist/app-server.js", "dist/attention.js", "dist/cli.js", "dist/codex-args.js", "dist/codex-env.js", "dist/codex-keeper.js", "dist/codex-server.js", "dist/codex.js", "dist/compatibility.js", "dist/config.js",
-    "dist/daemon.js", "dist/dispatch.js", "dist/ensure.js", "dist/entry.js", "dist/errors.js", "dist/grok.js",
-    "dist/identity.js", "dist/install.js", "dist/ipc.js", "dist/launch.js", "dist/lock.js", "dist/mcp.js", "dist/owner.js",
-    "dist/pane-session.js", "dist/paths.js", "dist/peer-pid.js", "dist/peers.js", "dist/procs.js", "dist/router.js",
+    "dist/daemon.js", "dist/dispatch.js", "dist/doctor.js", "dist/ensure.js", "dist/entry.js", "dist/errors.js", "dist/exchange.js", "dist/grok.js",
+    "dist/identity.js", "dist/install.js", "dist/ipc.js", "dist/launch.js", "dist/lock.js", "dist/log.js", "dist/look.js", "dist/mcp.js", "dist/operate.js", "dist/owner.js",
+    "dist/pane-session.js", "dist/paths.js", "dist/peer-pid.js", "dist/peers.js", "dist/procs.js", "dist/redact.js", "dist/router.js",
     "dist/rpc.js", "dist/spawn.js", "dist/stop.js", "dist/store.js", "dist/stubs.js", "dist/version.js",
     "dist/workers.js",
-    "commit.json", "skills/agent-link/SKILL.md", "docs/compatibility.md", "docs/launcher.md", "docs/owner-api.md", "docs/platforms.md", "docs/spawn.md", "docs/wsl2-check.md", "CHANGELOG.md", "THIRD_PARTY.md"
+    "commit.json", "skills/agent-link/SKILL.md", "docs/compatibility.md", "docs/launcher.md", "docs/owner-api.md", "docs/platforms.md", "docs/spawn.md", "docs/troubleshooting.md", "docs/wsl2-check.md", "CHANGELOG.md", "THIRD_PARTY.md"
   ],
   "scripts": {
     "prepack": "node scripts/prepack.mjs", "postpack": "node scripts/prepack.mjs --clean",

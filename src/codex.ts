@@ -328,6 +328,8 @@ export class Codex implements Adapter {
       if (e) {
         if (event.method === 'turn/started') this.store.activity(e.id, 'busy');
         if (event.method === 'turn/completed') this.store.activity(e.id, 'idle');
+        if (event.method === 'thread/status/changed') this.asks(t.current, p.status);
+        if (event.method === 'turn/completed') this.asks(t.current, undefined);
         if (event.method === 'thread/status/changed') this.store.activity(e.id, p.status?.type === 'idle' ? 'idle' : p.status?.type === 'active' ? 'busy' : 'unknown');
       }
     }
@@ -405,6 +407,14 @@ export class Codex implements Adapter {
       return 'failed';
     }
   }
+  /** Threads whose turn waits for a person (an approval, a question), as Codex last said it. */
+  private asking = new Set<string>();
+  private asks(native: string, status: any) { if (status?.type === 'active' && status.activeFlags?.length) this.asking.add(native); else this.asking.delete(native); }
+  /** The joined endpoints of those threads, and of the ones with a question or an approval that Codex sent and nobody answered yet. */
+  waitingForPerson(): string[] {
+    const open = [...this.tracks].filter(([, t]) => t.waiting.size).map(([native]) => native);
+    return [...new Set([...this.asking, ...open])].flatMap(native => { const e = this.store.endpointFor('codex', native); if (!e?.joined) this.asking.delete(native); return e?.joined ? [e.id] : []; });
+  }
   async probe(endpoint: Endpoint): Promise<'idle' | 'busy' | 'gone'> {
     const t = [...this.tunnels].find(t => t.alive && t.current === endpoint.native);
     if (!t) return 'gone';
@@ -412,7 +422,7 @@ export class Codex implements Adapter {
       const { thread } = await t.call('thread/read', { threadId: endpoint.native, includeTurns: false }, 3000);
       if (!t.alive || t.current !== endpoint.native) return 'gone';
       const activity = thread.status?.type === 'idle' ? 'idle' : thread.status?.type === 'active' ? 'busy' : 'unknown';
-      this.store.activity(endpoint.id, activity);
+      this.store.activity(endpoint.id, activity); this.asks(endpoint.native, thread.status);
       if (activity === 'busy' && !this.steering) await this.goal(t, endpoint.native);
       return thread.status?.type === 'idle' ? 'idle' : 'busy';
     } catch { return t.alive && t.current === endpoint.native ? 'busy' : 'gone'; }

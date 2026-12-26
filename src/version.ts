@@ -13,9 +13,9 @@ export function checkoutBuild(root: string, v = version): Build {
   // Only this folder's own repository. An installed copy may sit inside someone else's.
   if (!existsSync(join(root, '.git'))) return { release: false };
   const { GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, ...env } = process.env;
-  // Each question on its own: undefined when git cannot answer it, or answers with more than fits (a long list of files).
+  // Only a look: `git status` would else refresh the index file, and could start a file monitor. Each question on its own: undefined when git cannot answer it, or answers with more than fits (a long list of files).
   const git = (...args: string[]) => {
-    try { return execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', env, timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); }
+    try { return execFileSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-C', root, ...args], { encoding: 'utf8', env, timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); }
     catch { return undefined; }
   };
   const commit = git('rev-parse', 'HEAD');
@@ -28,8 +28,12 @@ export function buildOf(root: string): Build {
   if (existsSync(join(root, '.git'))) return checkoutBuild(root);
   try { return JSON.parse(readFileSync(join(root, 'commit.json'), 'utf8')); } catch { return { release: false }; }
 }
+/** The folder agent-link runs from, and what it is. Asked once, the first time: a checkout can move on under a running daemon. */
+export const installRoot = fileURLToPath(new URL('../', import.meta.url));
+let started: Build | undefined;
+export const ownBuild = (): Build => started ??= buildOf(installRoot);
 /** `0.4.0` for a release; otherwise the commit too, so a report says which code it is about. */
-export function describeVersion(root = fileURLToPath(new URL('../', import.meta.url))): string {
+export function describeVersion(root = installRoot): string {
   const { release, commit, modified } = buildOf(root);
   if (release) return version;
   return `${version} (development, ${commit ? commit.slice(0, 12) : 'commit unknown'}${modified ? ', modified' : ''})`;

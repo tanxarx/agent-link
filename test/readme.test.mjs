@@ -92,7 +92,7 @@ test('README first setup: the pasted steps open a linked Codex on the default st
   assert.ok(s.daemon(), 'the command started the daemon by itself');
   assert.ok(!existsSync(join(s.home, '.codex', 'config.toml')) && !existsSync(join(s.home, '.zshrc')), 'no configuration or startup file was written');
   // The diagnostics the README names, run as written.
-  const [list, candidates] = blocks(section('README.md', '### When a session is missing'))[0].trim().split('\n').map(line => JSON.parse(s.paste(line + '\n').out));
+  const [list, candidates] = blocks(section('README.md', '### When a session is missing'))[1].trim().split('\n').map(line => JSON.parse(s.paste(line + '\n').out));
   assert.deepEqual(list.map(e => [e.harness, e.name]), [['service', 'agent-link']]);
   assert.deepEqual(candidates, []);
   const status = JSON.parse(s.paste('agent-link status\n').out);

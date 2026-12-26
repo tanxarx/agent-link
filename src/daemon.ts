@@ -20,6 +20,8 @@ import { Subscriptions } from './owner.js';
 import { APIError } from './errors.js';
 import { serve, type Deps } from './dispatch.js';
 import { Workers } from './workers.js';
+import { ownBuild } from './version.js';
+import { errorLog, oneLine } from './log.js';
 
 export type { Configuration };
 /** How a daemon is set up; each value is resolved once at start-up, with today's defaults. */
@@ -46,6 +48,7 @@ export async function startDaemon(settings: DaemonSettings = {}) {
   const admitted = settings.admitted ?? admittedFile(dir);
   checkSocketPath(socket);
   await privateDirectory(dir);
+  ownBuild(); // what `hello` names is the code that starts now
   const config = await configuration(dir);
   if (config.codex !== false) checkSocketPath(join(dir, 'codex.sock'));
   const lock = await acquireLock(dir);
@@ -129,12 +132,13 @@ export async function startDaemon(settings: DaemonSettings = {}) {
     return [...open.map(e => `${e.name} in ${e.cwd}`), ...(early > 0 ? [`${early} open Codex window${early > 1 ? 's' : ''} without a session yet`] : []), ...await servers?.using() ?? []];
   }
   /** Decided with new TUIs and launches held off, so that none can connect between the look and the end. */
-  async function stop(force: boolean) {
+  async function stop(force: boolean, mail = false) {
     if (stopping) throw new APIError('STOPPING', 'the daemon is already stopping');
     const hold = (on: boolean) => { if (codex) codex.held = on; if (servers) servers.held = on; };
     hold(true);
     try {
-      const used = await using();
+      const used = await using(), waiting = mail ? store!.counts().queued : 0;
+      if (waiting) used.push(`${waiting} message${waiting > 1 ? 's' : ''} waiting to be delivered`);
       if (used.length && !force) { hold(false); return { using: used, servers: 0, kept: [] }; }
       const owned = servers?.list().filter(s => s.pid !== null).length ?? 0;
       await servers?.close(true); const kept = servers?.left ?? [];
@@ -154,7 +158,11 @@ export async function startDaemon(settings: DaemonSettings = {}) {
   return { store, router, workers, close, step: () => step(), settings: { state: dir, socket, limits, tickMs, admitted } };
 }
 if (isEntry(import.meta.url)) {
+  const log = errorLog(stateDir()), plain = console.error;
+  // One line on standard error as well: `ensure` tells the user the last one.
+  console.error = (...said: unknown[]) => { const text = said.map(String).join(' '); plain('%s', oneLine(text)); log.error(text); };
   startDaemon().then(daemon => {
+    log.started();
     console.log(`agent-linkd listening on ${daemon.settings.socket}`);
     for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { void daemon.close(); });
   }).catch(error => { console.error(String(error)); process.exitCode = 1; });
