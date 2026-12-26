@@ -2,7 +2,7 @@
 **Build**: b-20261226-one-launcher-for-linked-af17
 **Format**: 1
 **Started**: 2026-12-26 · **Owner's words**: "go ahead … let it implement all of the things. Have a license which says people can use it, kind of giving them a free product."
-**Intent revision**: 4
+**Intent revision**: 5
 **Source**: ~/Projects/mac-setup/agent-link/agent-link-release-plan.md @ 6c20980e3e7678ae0441d212195e59cdacde7bfe
 
 ## Goal
@@ -19,6 +19,7 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
    long), when it is launched, then the reason is printed, the status is 1 and Codex is not opened.
 4. Given a server that agent-link owns, when terminals open at the same moment, close, crash, or the daemon dies, then there is one
    server for them, it is never ended while used, sessions come back, and nothing is left running afterwards.
+   (superseded by #10, 2026-12-26: the owner chose the simpler design, "okay, 1, simplify")
 5. Given the real Codex, when the owned server is compared with the user's own Codex for sign-in, profile, project configuration, trust,
    hooks, sessions, resume, fork, simultaneous launches, crashes and upgrades, then each has evidence and a verdict in a findings
    document under `docs/`, and the default follows from it.   (verify: inspect)
@@ -32,6 +33,10 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
    then Codex opens in that folder, linked, with the caller's arguments and Codex's exit status. No file that is already in the home
    changes, and agent-link creates only its own state (by default `~/.local/state/agent-link`) and its entries in Claude's session list
    (`~/.claude/sessions`). (replaces #1, 2026-12-26)
+10. Given a server that agent-link owns, when terminals open at the same moment, close or crash, then there is one server for them, it is
+   not ended while a window uses it, and nothing is left running afterwards. When its daemon dies or is restarted, its keeper lets
+   running work finish and then ends it, and an open window resumes its session on a new server, which may take up to about a minute.
+   (replaces #4, 2026-12-26)
 
 ## Constraints
 - The generated zsh launcher keeps behaving as it does today for the people who use it: the shared rules decide what is linked and
@@ -54,6 +59,11 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
 ## Decisions
 - D1 (2026-12-26, rev 2): orchestrating session's direction for this step ("must keep behaving as it does today"), which the builder
   had left out: the zsh launcher constraint. The new notes and refusals belong to `agent-link codex`.
+- D5 (2026-12-26, rev 5): owner — "okay, 1, simplify", passed on by the orchestrating session, choosing between three options. Option 1, as
+  he read it: each Codex server gets a small keeper process as its parent; if the daemon dies, the keeper lets running work finish and
+  then ends the server; this removes the record file, the handover, the lock and the process matching; the cost is that after a daemon
+  crash or restart an open window may wait up to about a minute before its session resumes. #10 replaces #4: all of #4 except that a
+  server survives its daemon. He was told that this grants a fresh repair budget.
 - D4 (2026-12-26, rev 4): owner — "for step 3 question, yes", passed on by the orchestrating session. The question: may `agent-link codex`
   create its own files in the home, namely its state and its entries in Claude's session list, with no existing file changed; the
   alternative would stop Claude from discovering Codex sessions. #9 replaces #1: all of #1, with only the clause about the home changed.
@@ -82,15 +92,12 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
 - Paused for a decision about the wording of example 1; the owner answered (D4). Review 3's F2, F9 and F10 were fixed before the pause.
 - `main` moved meanwhile: #42, #43 and #46 (the #36 fix) are merged, so this branch takes a merge of `origin/main` and its PR targets
   `main`. The changed intent and the merged upstream work both rule out `--verify`: a full review is due.
-- State: the budget is spent (full review 4, two repair rounds, two verifies) with nine findings open. Nothing is pushed. The orchestrating
-  session said that this one goes to the owner.
-- What the pattern says: launching, linking, refusing and the README draw no findings any more. All nine are in one feature: keeping a
-  Codex server alive after its daemon died, and handing it to the next daemon (records, takeover, reaper, lock, proof of ownership).
-- Recommended: cut that feature down instead of patching it again. Each server gets a small keeper process as its parent. The keeper holds
-  the child handle, so ending the server needs no pid, no `ps`, no record file and no lock. When its pipe from the daemon closes, it waits
-  until Codex has unloaded its sessions and then ends its child. A new daemon starts a server of its own; windows reconnect by the same
-  proxy name and resume their sessions, after up to a minute if the old server still holds them. That removes the code behind F2, F9,
-  F11, F14, F15 and F16. F1, F13 and F17 are small fixes on their own.
+- Resumed 2026-12-26 on the owner's choice (D5): replace, not extend, what kept a server alive across daemons. Keeper rules: started by the
+  daemon, one per server, parent of that Codex; watches one pipe from the daemon; on "end" it ends its child now; when the pipe closes it
+  waits while a turn runs (one that waits for a person does not count), 10 minutes at most, and ends it; it signals only its child's
+  handle and removes only an empty folder it made. If the keeper is killed, the server goes on, is used while it answers, and is reported,
+  never signalled. What stays on disk is the list of open windows, so that a restarted daemon offers them their proxy again.
+- `main` with #47 (Linux) is merged first; its `checkSocketPath` and identity replace the ones here.
 - Issue #36 was fixed elsewhere (#46). Steps 4 to 6 build on this one side by side:
   what they need from the launcher is an exported function or an owner-API call, listed in `docs/launcher.md`.
 - How the rule is made visible in `src/codex-server.ts`: one function ends a process (a child by its handle, else one pid whose start
@@ -165,7 +172,7 @@ Latest output per check: ~/Projects/agent-link/.git/worktrees/rel/build-lane/bui
 - `Review verify: BLOCK — 6 unresolved (3 not fixed, 3 new from the fixes; 3 broken-example, 1 regression, 2 boundary; ids: F1, F4, F5, F9, F10, F11; 1 limitation(s))`
 - `Review verify: BLOCK — 6 unresolved (1 not fixed, 5 new from the fixes; 0 broken-example, 3 regression, 3 boundary; ids: F1, F12, F13, F14, F15, F16; 2 limitation(s))`
 
-## Finish
+## Earlier finish: incomplete (2026-12-26, before the keeper)
 **Outcome**: incomplete
 **Candidate**: 5513aebfeef3
 **Intent**: 674a4fad8dd2 (revision 4)
