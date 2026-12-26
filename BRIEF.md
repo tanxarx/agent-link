@@ -116,6 +116,13 @@ and how to check that it worked; `status` counts real agents; `restart`, `logs` 
   - R3-F9, leftover: a socket whose name is agent-link's plus a space and more. Nothing makes one.
   - R3-F10, leftover: an MCP entry written by hand with `--debug_port`. Doctor says that it cannot tell, not that all is well.
 
+- The verify closed R3-F1, R3-F3 and R3-F4, kept R3-F6 for one narrow case, and found two new ones:
+  - R3-F11, real, from the fix of R3-F4: with no daemon running, the report said 0 uncertain messages instead of "not known". Fixed after that verify,
+    with a test. No review has seen that one line; every check has run on it.
+  - R3-F6 (rest), leftover: needs a Codex server that answers without a readable version, beside an unverified program.
+  - R3-F12, leftover: lasts for the moment between two steps of one delivery.
+- Issues: R3-F2 #57, F5 #58, F6 #59, F7 #60, F8 #61, F9 #62, F10 #63, F12 #64.
+
 ## Earlier finish: incomplete (2026-12-26)
 **Outcome**: incomplete
 **Candidate**: 728db8dc81f1
@@ -239,3 +246,61 @@ Latest output per check: ~/Projects/agent-link/.git/worktrees/dr/build-lane/buil
 - `Review: BLOCK — 11 blocking finding(s) (codex, base d16f945; .build/builds/b-20261226-make-failure-actionable-af45/review.md)`: F1 to F11.
 - First verify of this budget: 6 unresolved (F17 to F22). It closed F2, F4, F8, F14, F15 and F16.
 - `Review verify: BLOCK — 5 unresolved (2 not fixed, 3 new from the fixes; 1 broken-example, 4 regression, 0 boundary; ids: F8, F17, F23, F24, F25; 1 limitation(s); codex, latest fixes 3d658f3..8d9a4a4; .build/builds/b-20261226-make-failure-actionable-af45/review-verify.md)`: it closed F18 to F22, and opened F8 again.
+
+## Finish
+**Outcome**: incomplete
+**Candidate**: 4cd9a0625445
+**Intent**: 82d9889f3ecd (revision 2)
+**Run**: `node dist/cli.js doctor`
+
+Every check passes. Eight narrow findings are open, so the outcome is `incomplete`. The owner's cap (D2) authorizes the pull request with them; each is
+a GitHub issue. "R3-" marks the findings of the last review, which numbers from F1 again.
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | Service only: `status` counts 0 agents, doctor says what to open | pass | `ex1` |
+| 2 | Each observable state has a code, an action and a check | FAIL in narrow cases | `ex2` passes; R3-F5 #58, F7 #60, F8 #61, F9 #62, F10 #63, F12 #64 |
+| 3 | Default doctor changes nothing | pass | `ex3` |
+| 4 | `restart` only when idle, mail kept; `logs` redacted | FAIL in one narrow case | `ex4` passes; R3-F2 #57 |
+| 5 | `test` of two chosen sessions | pass | `ex5`, with stand-ins only |
+| 6 | `doctor --json` names nothing private; issue template | pass | `ex6` |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| build | pass | 0 | 2026-12-26T11:39:10Z | 1 | 9 | current | `npm run build` |
+| ex1 | pass | 0 | 2026-12-26T11:39:11Z | 2 | 9 | current | `node --test --test-name-pattern=\^nobody\ joined test/doctor.test.mjs` |
+| ex2 | pass | 0 | 2026-12-26T11:39:13Z | 5 | 9 | current | `node --test --test-name-pattern=\^symptoms test/doctor.test.mjs` |
+| ex3 | pass | 0 | 2026-12-26T11:39:18Z | 2 | 9 | current | `node --test --test-name-pattern=\^read-only test/doctor.test.mjs` |
+| ex4 | pass | 0 | 2026-12-26T11:39:21Z | 11 | 9 | current | `node --test --test-name-pattern=\^\(restart\\|logs\) test/doctor.test.mjs` |
+| ex5 | pass | 0 | 2026-12-26T11:39:32Z | 6 | 9 | current | `node --test --test-name-pattern=\^live\ test test/doctor.test.mjs` |
+| ex6 | pass | 0 | 2026-12-26T11:39:37Z | 2 | 9 | current | `node --test --test-name-pattern=\^report test/doctor.test.mjs` |
+| docs | pass | 0 | 2026-12-26T11:39:39Z | 3 | 9 | current | `node --test --test-name-pattern=\^docs\\|README\\|skill\\|package\\|version test/doctor.test.mjs test/readme.test.mjs test/skill.test.mjs test/package.test.mjs` |
+| tests | pass | 0 | 2026-12-26T11:39:55Z | 158 | 9 | current | `npm test` |
+| package | pass | 0 | 2026-12-26T11:39:42Z | 13 | 9 | current | `npm run test:package` |
+
+Source: .build/builds/b-20261226-make-failure-actionable-af45/checks.log — 10 check name(s) ran, 0 listed but not run, 0 stale. Current candidate: 4cd9a0625445.
+Latest output per check: ~/Projects/agent-link/.git/worktrees/dr/build-lane/builds/b-20261226-make-failure-actionable-af45/output/<name>.log (outside the working tree, never committed).
+
+### Tests
+- New: `test/doctor.test.mjs`, one case per symptom and per repaired finding, on real daemon and CLI processes with stand-in sessions.
+- `test/stand-ins.mjs` holds the stand-ins that `messaging.test.mjs` had, and now fails a test that leaves a process behind. `test/packed.mjs` also
+  runs the installed `doctor` and `restart` on an empty home.
+
+### Intent changes since the brief
+- D1: `logs` covers only this version's errors and names the older file. D2: the cap on reviews. Both on the owner's "1 cap".
+
+### Limitations
+- Open, each narrow and filed: R3-F2 #57, F5 #58, F6 #59 (boundary), F7 #60, F8 #61, F9 #62, F10 #63, F12 #64.
+- The fix of R3-F11 came after the last verify, so no review has seen it.
+- `test` was not run with real sessions, and `restart` not with a real launchd job. Linux runs first in the pull request's CI.
+- A message that is sent in the moment of a restart is stored and can fail afterwards; the sender is told. Any start of a daemon does the same to a
+  message that is still queued from before, which was so before this build.
+
+### Review
+**Open blockers**: 7 broken-example (R3-F2, F5, F7, F8, F9, F10, F12), 1 boundary (R3-F6)
+**Non-blocking limitations**: 1 (the reviewer relied on the logged results for tests that start daemons)
+- One full review, because the owner's decision changed the intent: `Review: BLOCK — 10 blocking finding(s) (codex, base d16f945; .build/builds/b-20261226-make-failure-actionable-af45/review.md)`
+- `Review verify: BLOCK — 9 unresolved (7 not fixed, 2 new from the fixes; 7 broken-example, 1 regression, 1 boundary; ids: F2, F5, F6, F7, F8, F9, F10, F11, F12; 1 limitation(s); codex, latest fixes c826b6d..e7c4806; .build/builds/b-20261226-make-failure-actionable-af45/review-verify.md)`
+- R3-F1, F3 and F4 are fixed and verified; R3-F11 is fixed and not verified. The findings of the earlier rounds are closed: by fixes, and F17 by D1.
