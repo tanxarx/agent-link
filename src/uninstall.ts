@@ -43,7 +43,7 @@ export async function uninstallCommand(args: string[]): Promise<number> {
 
   const { going, folders, copies, stays: kept } = sort(entries);
   const plan = [...(ours ? [`stop the daemon (process ${running.pid})${chosen.has('--force') ? ', also if it is in use' : ', unless it is in use'}`] : []),
-    ...going.map(e => `remove ${named(e)}`), ...(folders.length ? [`remove the folders that setup made, where nothing is left in them: ${folders.join(', ')}`] : []), ...(wipe && mailbox.length ? [`delete the mailbox for good, with every message in it: ${mailbox.join(', ')}`] : [])];
+    ...going.map(e => `remove ${named(e)}`), ...copies.map(c => `delete ${c}, a copy that setup made of a file of yours before it changed that`), ...(folders.length ? [`remove the folders that setup made, where nothing is left in them: ${folders.join(', ')}`] : []), ...(wipe && mailbox.length ? [`delete the mailbox for good, with every message in it: ${mailbox.join(', ')}`] : [])];
   if (!manifest) print('\nagent-link setup has not made anything for this state directory. If you ran it with another AGENT_LINK_STATE, set that again.');
   const stays = [...kept, ...(running && !ours ? [`the daemon of the install in ${running.install} (process ${running.pid})`] : []),
     ...(!wipe && mailbox.length ? [`your messages, in ${state}. To delete them as well, add --delete-mailbox`] : [])];

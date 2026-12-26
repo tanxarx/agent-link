@@ -108,7 +108,14 @@ without losing settings or messages, and each agent that receives a request is t
   the owner accepts it, or example 4 has to say so.
 - Resumed on D1-D3, last round. Stages: services, copies, guard, checks, full review, sort its findings, Finish, push, pull request, CI, connector.
   Done: services (`src/services.ts`), copies, guard (`test/real.cjs`, `test/codex-home.mjs`). `ex8` replaces `ex4`. All checks pass and are current. During that full run no session file with a working folder in this
-  worktree appeared under `~/.codex/sessions` (read only). Next: full review (the intent changed), then sort its findings.
+  worktree appeared under `~/.codex/sessions` (read only). Then the full review: 12 findings.
+- Sorted by the orchestrating session's test (a real break: normal use, ordinary paths and settings, files that agent-link writes, nothing timed).
+  Real, fixed: F5 (every uninstall after `--codex-config` deleted setup's copies of `config.toml` without listing them; D1 says that the plan lists them).
+  Narrow, filed: F1 (a character reference such as `&#97;` typed into the job by hand; agent-link writes none), F2 (a job in Apple's binary form whose file name
+  is not its label), F3 (a `setup.lock` that something else made), F4 (a note typed into `setup.json`), F6 (a link changed back within the removal), F7 (an own
+  `codex.backend` that is too long; the launcher refuses it by name), F8 (`AGENT_LINK_SOCKET` in a folder others can read; the daemon refuses it by name), F9 (`mcp_servers`
+  written as dotted keys; refused with what to do), F10 (an entry of the user's and no server choice: nothing is added and it says so; which sentence of #7 comes first is
+  open), F11 and F12 (gaps of the tests' guards; no user meets them, and no run touched a real folder). No narrow one loses anything with files that agent-link wrote.
   A systemd unit that sets the state directory twice is "not plain", as the orchestrating session listed it; so "the last setting counts" has no case left.
 
 ## Earlier finish: incomplete (2026-12-26)

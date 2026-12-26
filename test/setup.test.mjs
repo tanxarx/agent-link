@@ -257,7 +257,9 @@ test('setup --codex-config: one marked block without approval, approval only whe
   const approved = h.tree(); assert.match(ok(await h.run(['setup', '--yes'])).out, /Nothing to change/); assert.deepEqual(h.tree(), approved, 'a plain run leaves the choice as it was made');
   // Codex and the user write in that file too: only the block goes.
   writeFileSync(toml(h), h.read(toml(h)).replace('"o3"', '"o4"') + '\n[projects."/new"]\ntrust_level = "trusted"\n');
-  ok(await h.run(['uninstall', '--yes'])); assert.equal(h.read(toml(h)), CODEX.replace('"o3"', '"o4"') + '\n[projects."/new"]\ntrust_level = "trusted"\n'); assert.deepEqual(Object.keys(h.tree()), Object.keys(before));
+  const before2 = readManifest(h.state).entries.find(e => e.kind === 'block').backups.map(b => b.path), shown = ok(await h.run(['uninstall', '--dry-run'])).out; assert.equal(before2.length, 2);
+  for (const path of before2) assert.match(shown, new RegExp(`delete ~.*/${path.split('/').at(-1)}, a copy that setup made`), 'every copy that will go is in the plan');
+  ok(await h.run(['uninstall', '--yes'])); assert.ok(!before2.some(existsSync)); assert.equal(h.read(toml(h)), CODEX.replace('"o3"', '"o4"') + '\n[projects."/new"]\ntrust_level = "trusted"\n'); assert.deepEqual(Object.keys(h.tree()), Object.keys(before));
 });
 
 test('setup --codex-config: refused where it would change more than it says, and a changed block is left', async t => {
