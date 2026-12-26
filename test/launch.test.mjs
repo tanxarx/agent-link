@@ -4,6 +4,8 @@
 // stopped while used or left behind, and an install that is moved off Codex's own server.
 // The CLI, daemon and server manager are real; test/fixtures/codex/codex stands in for Codex. The real one is checked by
 // scripts/live-launcher.mjs.
+import './sockets.cjs';
+import { ownCodexHome } from './codex-home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -37,7 +39,7 @@ function setup(t, config = { peers: false, grok: false }) {
   const log = join(dir, 'log'), env = { HOME: dir, PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, AGENT_LINK_STATE: state, FAKE_LOG: log };
   const calls = kind => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : []).filter(c => !kind || c.kind === kind);
   const run = (line, extra = {}, shell = ['/bin/bash', '--norc', '--noprofile'], cwd = work) => new Promise(done => {
-    const p = spawn(shell[0], [...shell.slice(1), '-c', line], { cwd, env: { ...env, ...extra }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(shell[0], [...shell.slice(1), '-c', line], { cwd, env: ownCodexHome({ ...env, ...extra }, cwd), stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '', err = ''; p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { err += d; });
     p.on('exit', (status, signal) => done({ status, signal, out, err }));
   });
@@ -51,6 +53,9 @@ function setup(t, config = { peers: false, grok: false }) {
   t.after(async () => { for (const end of first) await end(); endOwn([record('daemon.json')]); endOwn([...calls('server'), ...calls('background')]); rmSync(dir, { recursive: true, force: true }); });
   return { dir, state, bin, work, env, calls, run, first, kill, status: () => call(join(state, 'tools.sock'), { method: 'status' }), daemon };
 }
+/** Codex's background socket lies deep below the Codex home, too deep for a test's folder. So here that home is named from the folder that everything
+ * runs in, and stays so: agent-link would make it a full path. */
+const near = { HOME: '.', NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent("import p from 'node:path'; import { syncBuiltinESMExports } from 'node:module'; const full = p.resolve; p.resolve = (...a) => a.length === 1 && ['.codex', 'other'].includes(a[0]) ? a[0] : full(...a); syncBuiltinESMExports();")}` };
 const zsh = linux ? undefined : ['/bin/zsh', '-f']; // undefined: bash, where zsh is not the default shell
 /** The proxy socket of the one owned server the last Codex was sent to. */
 const own = s => { const at = s.calls('codex').at(-1).argv[1].slice('unix://'.length); assert.match(at.slice(s.state.length), /^\/cx-[0-9a-f]{12}$/); return at; };
@@ -119,10 +124,10 @@ test('agent-link codex: a session that cannot be linked is an error with its rea
   await refused('unreadable Codex configuration', /could not read its configuration:\nError: failed to load bootstrap/, { env: { FAKE_ENTRY: 'broken' } });
   await refused('daemon', /JSON/, { before: s => writeFileSync(join(s.state, 'config.json'), '{ nope') });
   await refused('managed server failed', /'codex app-server daemon start' failed/, { env: { FAKE_ENTRY: '1', FAKE_DAEMON_EXIT: '1' } });
-  await refused('managed server of another version', /Codex 0\.179\.0 is outside the tested/, { env: { FAKE_ENTRY: '1', FAKE_MANAGED_VERSION: '0.179.0', HOME: '.' } });
+  await refused('managed server of another version', /Codex 0\.179\.0 is outside the tested/, { env: { FAKE_ENTRY: '1', FAKE_MANAGED_VERSION: '0.179.0', ...near } });
   await refused('backend that is not there', /the Codex app-server behind agent-link \(\/nonexistent\/none\.sock\) does not answer/, { config: { codex: { backend: '/nonexistent/none.sock' }, peers: false, grok: false } });
   await refused('backend of another version', /Codex 0\.179\.0 is outside the tested/, { before: s => backend(s, '0.179.0') });
-  await refused('managed server that is not there', /behind agent-link \(.*app-server-control\.sock\) does not answer/, { env: { FAKE_ENTRY: '1', FAKE_DAEMON_GONE: '1', HOME: '.' } });
+  await refused('managed server that is not there', /behind agent-link \(.*app-server-control\.sock\) does not answer/, { env: { FAKE_ENTRY: '1', FAKE_DAEMON_GONE: '1', ...near } });
   await refused('no Codex', /Codex was not found on PATH\. Install it/, { before: s => rmSync(join(s.bin, 'codex')) });
 });
 
@@ -175,15 +180,17 @@ test('agent-link codex: an install set up for Codex\'s own server stays on it, a
     const s = setup(t, { peers: false, grok: false, ...config });
     if (want === 'backend') await backend(s);
     // Codex's own server has a long fixed path; a home named `.` keeps it inside the limit from any checkout.
-    const n = s.calls('server').length, r = await s.run('agent-link codex hi', { ...extra, HOME: '.', CODEX_THREAD_ID: 'x' });
+    const n = s.calls('server').length, r = await s.run('agent-link codex hi', { ...extra, ...near, CODEX_THREAD_ID: 'x' });
     assert.equal(r.status, 7, `${name}: ${r.err}`);
     if (want === 'own') own(s); else assert.equal(s.calls('codex')[0].argv[1], `unix://${join(s.state, 'codex.sock')}`, name);
     assert.deepEqual(s.calls('daemon').map(c => [c.argv.join(' '), c.env]), want === 'managed' ? [['app-server daemon start', {}]] : [], name);
     assert.equal(s.calls('server').length - n, want === 'own' ? 1 : 0, name);
   }
   // Another account's background server than the one the daemon is in front of.
-  const s = setup(t), other = await s.run('agent-link codex hi', { FAKE_ENTRY: '1', HOME: '.', CODEX_HOME: 'other' });
+  const s = setup(t); assert.equal((await s.run('agent-link ensure --daemon-only', near)).status, 0);
+  const other = await s.run('agent-link codex hi', { FAKE_ENTRY: '1', ...near, CODEX_HOME: 'other' });
   assert.equal(other.status, 1); assert.match(other.err, /Codex's background server here is .*other\/app-server-control.*may be another account/); assert.deepEqual(s.calls('codex'), []);
+  assert.equal((await s.run('agent-link stop')).status, 0); assert.equal((await s.run('agent-link codex hi', { FAKE_ENTRY: '1', ...near, CODEX_HOME: 'other' })).status, 7, 'a daemon started with that home is in front of its server');
   const bad = setup(t, { codex: { server: 'both' }, peers: false, grok: false });
   assert.match((await bad.run('agent-link codex hi')).err, /codex\.server in .* must be "own" or "managed"/);
 });
@@ -583,4 +590,42 @@ test('agent-link codex: in a home with settings of its own it changes none of th
   for (const [name, text] of Object.entries(files)) assert.equal(readFileSync(join(home, name), 'utf8'), text, name);
   const found = readdirSync(home, { recursive: true }).filter(f => !Object.keys(files).some(k => k === f || k.startsWith(f + '/')));
   assert.deepEqual(found.filter(f => !/^\.claude\/sessions(\/\d+\.json)?$/.test(f)), [], 'agent-link\'s own state is elsewhere here (AGENT_LINK_STATE)');
+});
+
+test('agent-link codex: a relative socket setting means one place for every program, whatever folder it runs in (#54, #56)', async t => {
+  // A folder whose full socket path just fits. Codex starts agent-link's tools from `/`: what it hands them has to say where the daemon is.
+  const s = setup(t), max = linux ? 107 : 103, at = n => { const d = join(s.dir, 'd'.repeat(n - s.dir.length - 1)); mkdirSync(d, { mode: 0o700 }); return d; };
+  const fits = at(max - 10), deep = at(max + 5), from = cwd => s.run('agent-link codex hi', { AGENT_LINK_SOCKET: './t' }, undefined, cwd);
+  const r = await from(fits); assert.equal(r.status, 7, r.err);
+  const env = Object.fromEntries(s.calls('server')[0].argv.filter(a => a.startsWith('mcp_servers.agent-link.env.')).map(a => [a.slice('mcp_servers.agent-link.env.'.length).split('=')[0], JSON.parse(a.slice(a.indexOf('=') + 1))]));
+  assert.equal(resolve(env.AGENT_LINK_SOCKET), join(fits, 't')); assert.ok(env.AGENT_LINK_SOCKET.startsWith('/'));
+  assert.equal((await call(env.AGENT_LINK_SOCKET, { method: 'status' })).paused, false);
+  assert.equal((await s.run('agent-link stop', { AGENT_LINK_SOCKET: './t' }, undefined, fits)).status, 0); assert.equal(s.daemon(), undefined);
+  // Before, this one started, and `agent-link stop` could not reach it.
+  const no = await from(deep); assert.equal(no.status, 1); assert.match(no.err, /socket path is \d+ bytes and this system allows/); assert.deepEqual([readdirSync(deep), s.daemon()], [[], undefined]);
+  // Set to nothing is not set.
+  assert.equal((await s.run('agent-link codex hi', { AGENT_LINK_SOCKET: '', CODEX_HOME: '' })).status, 7); assert.ok(existsSync(join(s.state, 'tools.sock')));
+});
+
+test('daemon: its defaults for Codex\'s background server and Claude\'s session list follow CODEX_HOME and CLAUDE_CONFIG_DIR, and config.json wins', async t => {
+  const s = setup(t, { grok: false }), homes = { CODEX_HOME: join(s.dir, 'co dex'), CLAUDE_CONFIG_DIR: join(s.dir, 'cl ä') };
+  const start = async () => { const r = await s.run('agent-link ensure --daemon-only', { ...homes, TMPDIR: s.dir }); assert.equal(r.status, 0, r.err); return s.status(); };
+  mkdirSync(join(homes.CLAUDE_CONFIG_DIR, 'sessions'), { recursive: true, mode: 0o700 }); mkdirSync(join(s.dir, 'cc-socks'), { mode: 0o700 }); // not /tmp's
+  const list = at => readdirSync(at).filter(f => f.endsWith('.json'));
+  const proxy = join(s.state, 'codex.sock');
+  let status = await start(); assert.equal(status.codex_backend, join(homes.CODEX_HOME, 'app-server-control', 'app-server-control.sock')); assert.equal(status.managed_backend, true);
+  // A Codex session gets its entry for Claude there, and none in the home.
+  const ws = await import('ws'), { appServer, tui } = await import('./app-server.mjs'), open = async backend => {
+    const server = await appServer(ws, backend, '0.180.0'); t.after(() => server.close()); const w = await tui(ws, proxy); t.after(() => w.close()); await w.open('0.180.0');
+  };
+  const other = join(s.dir, 'b.sock'), registry = join(s.dir, 'reg'); mkdirSync(registry, { mode: 0o700 });
+  writeFileSync(join(s.state, 'config.json'), JSON.stringify({ grok: false, codex: { backend: other }, peers: { registry } }));
+  assert.equal((await s.run('agent-link stop')).status, 0);
+  status = await start(); assert.equal(status.codex_backend, other); assert.equal(status.managed_backend, false);
+  await open(other); await until('an entry in the configured list', () => list(registry).length);
+  assert.deepEqual(list(join(homes.CLAUDE_CONFIG_DIR, 'sessions')), []); assert.equal(existsSync(join(s.dir, '.claude')), false);
+  assert.equal((await s.run('agent-link stop --force')).status, 0);
+  writeFileSync(join(s.state, 'config.json'), JSON.stringify({ grok: false, codex: { backend: other } }));
+  await start(); { const w = await tui(ws, proxy); t.after(() => w.close()); await w.open('0.180.0'); }
+  await until('an entry in the list under CLAUDE_CONFIG_DIR', () => list(join(homes.CLAUDE_CONFIG_DIR, 'sessions')).length); assert.equal(existsSync(join(s.dir, '.claude')), false);
 });

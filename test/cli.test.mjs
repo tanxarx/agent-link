@@ -1,6 +1,8 @@
 // Boundary owner: the real packaged daemon/CLI process and SQLite persistence.
 // Catches broken executable paths, IPC framing, concurrent-daemon recovery and persistent pause.
 // Router tests cannot catch these process/transport failures. No test-only production switches.
+import './sockets.cjs';
+import './codex-home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFile, execFileSync } from 'node:child_process';

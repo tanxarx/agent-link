@@ -2,6 +2,8 @@
 // Catches: maintainer code or evidence in the package, a shipped module whose import is not shipped, a version written in
 // two places, and a command that does nothing when npm starts it through a symlink.
 // test/packed.mjs installs the real tarball; CI runs that one in its own jobs.
+import './sockets.cjs';
+import './codex-home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -29,7 +31,7 @@ test('package: ships the runtime, instructions, notices and user documents, and 
   // Each file by name: a folder or a pattern would also ship whatever else lies there when someone packs.
   for (const entry of pkg.files) assert.match(entry, /^[\w./-]+\.(js|md|json)$/, entry);
   assert.deepEqual(shipped, [...runtime, 'CHANGELOG.md', 'LICENSE', 'README.md', 'THIRD_PARTY.md', 'package.json',
-    'docs/compatibility.md', 'docs/launcher.md', 'docs/owner-api.md', 'docs/platforms.md', 'docs/spawn.md', 'docs/wsl2-check.md', 'skills/agent-link/SKILL.md'].sort());
+    'docs/compatibility.md', 'docs/launcher.md', 'docs/owner-api.md', 'docs/platforms.md', 'docs/setup.md', 'docs/spawn.md', 'docs/wsl2-check.md', 'skills/agent-link/SKILL.md'].sort());
 });
 
 test('package: is public, licensed, and runs nothing when it is installed', () => {

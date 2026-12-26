@@ -1,6 +1,7 @@
 // Boundary owner: real private Unix sockets, registry files and anchor child lifetimes.
 // Catches forged sender admission, missing request markers, foreign-path cleanup and PID collisions.
 // Router tests don't reach native framing/registry/process ownership.
+import './sockets.cjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, readdir, writeFile, lstat, rm, rename } from 'node:fs/promises';

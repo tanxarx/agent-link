@@ -2,6 +2,7 @@
 // Deliberately not the production list of relied-upon names: the rules are tested, not the list.
 // Catches: a missing definition read as a crash instead of a named difference, a changed relied-upon definition passed,
 // an added optional property failed, a removed subcommand admitted without a refusal, malformed unions read as differences.
+import './sockets.cjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { compareSurfaces, parseSurface, SURFACE_FILES } from '../dist/codex-compare.js';

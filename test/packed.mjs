@@ -6,6 +6,8 @@
 // Catches: files missing from the package, dependencies found only through a checkout around it (every module that is loaded
 // is recorded and must lie inside the install), commands that do nothing through npm's symlinks, and a daemon that cannot
 // start, refuse a second one, or stop. No Codex, Claude or model is involved.
+import './sockets.cjs';
+import './codex-home.mjs';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
@@ -169,6 +171,18 @@ test('packed: agent-link-mcp answers over stdio with the package\'s version and 
   assert.deepEqual(hello.serverInfo, { name: 'agent-link', version: pkg.version });
   assert.deepEqual(tools.tools.map(t => t.name).sort(), ['inbox', 'list_agents', 'message_status', 'reply', 'send']);
   assert.ok(loaded().some(f => f.startsWith('node_modules/@modelcontextprotocol/sdk/')));
+});
+
+test('packed: agent-link setup links the package\'s instructions, a second run changes nothing, and uninstall leaves the rest', async () => {
+  const at = join(dir, 'agents-bin'), PATH = `${at}:${env.PATH}`, link = agent => join(home, agent, 'skills/agent-link'), all = () => readdirSync(home, { recursive: true }).filter(f => !/mail\.sqlite/.test(f)).sort(), before = all(), kept = readFileSync(join(state, 'config.json'), 'utf8');
+  mkdirSync(at); for (const [name, says] of [['codex', 'codex-cli 0.180.0'], ['claude', '2.1.358 (Claude Code)']]) writeFileSync(join(at, name), `#!/bin/sh\necho "${says}"\n`, { mode: 0o755 });
+  assert.match(await ok('agent-link', ['setup', '--dry-run'], { env: { ...env, PATH } }), /Nothing was changed \(--dry-run\)/); assert.deepEqual(all(), before);
+  assert.equal((await run('agent-link', ['setup'], { env: { ...env, PATH } })).status, 1); assert.deepEqual(all(), before);
+  await ok('agent-link', ['setup', '--yes'], { env: { ...env, PATH } });
+  for (const agent of ['.claude', '.agents']) assert.equal(realpathSync(join(link(agent), 'SKILL.md')), join(installed, 'skills/agent-link/SKILL.md'));
+  const once = all(); assert.match(await ok('agent-link', ['setup', '--yes'], { env: { ...env, PATH } }), /Nothing to change/); assert.deepEqual(all(), once);
+  assert.match(await ok('agent-link', ['uninstall', '--yes']), /npm uninstall -g @tanxarx\/agent-link/); assert.deepEqual(all(), before); assert.equal(readFileSync(join(state, 'config.json'), 'utf8'), kept); assert.ok(existsSync(join(state, 'mail.sqlite')));
+  loaded();
 });
 
 test('packed: the skill, linked as the README says, finds the installed CLI', async () => {

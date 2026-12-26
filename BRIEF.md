@@ -1,492 +1,303 @@
-# Brief: One launcher for linked Codex
-**Build**: b-20261226-one-launcher-for-linked-af17
+# Brief: Reversible setup and one way to reply
+**Build**: b-20261226-reversible-setup-and-one-5352
 **Format**: 1
-**Started**: 2026-12-26 · **Owner's words**: "go ahead … let it implement all of the things. Have a license which says people can use it, kind of giving them a free product."
-**Intent revision**: 8
+**Started**: 2026-12-26 · **Owner's words**: "go ahead … let it implement all of the things" and "keep going, use more sub agents if needed"
+**Intent revision**: 2
 **Source**: ~/Projects/mac-setup/agent-link/agent-link-release-plan.md @ 6c20980e3e7678ae0441d212195e59cdacde7bfe
 
 ## Goal
-Step 3 of 7 of the public release plan: `agent-link codex [args...]` opens a linked Codex from a normal bash or zsh, with no
-shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evidence allows, no edit of Codex's configuration.
+Step 4 of 7 of the public release plan: a stranger prepares agent-link with `agent-link setup`, removes it with `agent-link uninstall`
+without losing settings or messages, and each agent that receives a request is told the one way to answer that works for it.
 
 ## Success examples
-1. Given a clean bash or `zsh -f`, an empty home and nothing running, when `agent-link codex "prompt"` is run in a project folder,
-   then Codex opens in that folder, linked, with the caller's arguments and Codex's exit status, and no file in the home changes.
-   (superseded by #9, 2026-12-26: asked whether agent-link may create its own files in the home, the owner said "for step 3 question, yes")
-2. Given any codex command line, when it goes through `agent-link codex` or the generated zsh launcher, then both do the same with it,
-   from one definition: `-C`, prompts, `resume` and `fork` are kept, other subcommands run as typed and are named as not linked.
-3. Given a session that cannot be linked (no Codex, an untested version, a failed server or daemon, a profile, a socket path that is too
-   long), when it is launched, then the reason is printed, the status is 1 and Codex is not opened.
-4. Given a server that agent-link owns, when terminals open at the same moment, close, crash, or the daemon dies, then there is one
-   server for them, it is never ended while used, sessions come back, and nothing is left running afterwards.
-   (superseded by #10, 2026-12-26: the owner chose the simpler design, "okay, 1, simplify")
-5. Given the real Codex, when the owned server is compared with the user's own Codex for sign-in, profile, project configuration, trust,
-   hooks, sessions, resume, fork, simultaneous launches, crashes and upgrades, then each has evidence and a verdict in a findings
-   document under `docs/`, and the default follows from it.   (verify: inspect)
-6. Given an install that already has agent-link in Codex's configuration, when this version is deployed, then its zsh launcher, workers
-   and `agent-link codex` stay on Codex's own server, and a setting chooses either one.
-7. Given the README, when a new reader follows it, then `agent-link codex` is how Codex is opened, and the zsh setup is optional and works.
-8. Given a home with shell startup files and Codex and Claude settings, when `agent-link codex` runs there, then none of those files
-   changes, and what is new lies in agent-link's own state directory (by default inside the home) and in Claude's session list.
-   (added 2026-12-26: says exactly what #1 means by "no file in the home changes")
-9. Given a clean bash or `zsh -f`, an empty home and nothing running, when `agent-link codex "prompt"` is run in a project folder,
-   then Codex opens in that folder, linked, with the caller's arguments and Codex's exit status. No file that is already in the home
-   changes, and agent-link creates only its own state (by default `~/.local/state/agent-link`) and its entries in Claude's session list
-   (`~/.claude/sessions`). (replaces #1, 2026-12-26)
-10. Given a server that agent-link owns, when terminals open at the same moment, close or crash, then there is one server for them, it is
-   not ended while a window uses it, and nothing is left running afterwards. When its daemon dies or is restarted, its keeper lets
-   running work finish and then ends it, and an open window resumes its session on a new server, which may take up to about a minute.
-   (replaces #4, 2026-12-26)
-   (superseded by #11, 2026-12-26: the owner on the one case in which the window cannot come back, "accept as limitation")
-11. Given a server that agent-link owns, when terminals open at the same moment, close or crash, then there is one server for them, it is
-   not ended while a window uses it, and nothing is left running afterwards. When its daemon dies or is restarted, its keeper lets
-   running work finish and then ends it, and an open window resumes its session on a new server, which may take up to about a minute,
-   unless Codex was replaced in place by a release that agent-link has not verified: then the window has to be reopened.
-   (replaces #10, 2026-12-26)
+1. Given a home with Codex and Claude Code on PATH and no agent-link yet, when `agent-link setup` runs, then it prints what it checked and
+   a plan before it changes anything, and applies the plan only after a yes (typed, or `--yes`); `--dry-run` applies nothing. What it leaves
+   behind is: agent-link's state directory with `setup.json` (what it made), a link to the packaged instructions named `agent-link` in
+   Claude's `skills` folder and in `~/.agents/skills`, the missing parent folders of these, and `config.json` with Grok off, unless that file
+   exists or this state directory's mailbox shows that a Grok session has joined before. No file that was there changes, except by #7.
+2. Given something that keeps agent-link from working (a state directory that is not private, a socket path that is too long, a
+   `config.json` that is not JSON, neither agent on PATH), when setup runs, then it names it with what to do, exits with 1 and changes nothing.
+3. Given a home with unrelated Codex configuration, a user's own `agent-link` skill or Codex entry, and stored messages, when setup runs
+   twice, then from an upgraded or moved package, then `agent-link uninstall`, then the second run reports nothing to change; the upgrade
+   changes only what setup had made and nobody changed since; uninstall previews, then removes only that, and names what it leaves because
+   it changed. Every file that was there before setup has its earlier content, and the messages are still stored, unless `--delete-mailbox`
+   was given, which deletes the mailbox.
+4. Given an earlier install (a checkout whose LaunchAgent, zsh function, skill links and Codex entry use this state directory, or a running
+   daemon of another install or with another Codex server than this setup means), when setup runs from the new package, then it names each with
+   the install it belongs to and what to do, and changes none of them. While a LaunchAgent, or on Linux a systemd user
+   unit, is installed that starts the daemon on this state directory, uninstall names it, its file and the commands that remove it, exits with 1
+   and changes nothing.
+   (superseded by #8, 2026-12-26: the owner accepted that a unit which only refers to agent-link's daemon stops uninstall too, "accept")
+5. Given `CODEX_HOME` or `CLAUDE_CONFIG_DIR`, when the daemon starts or setup runs, then the default Codex background socket, Claude's session
+   list, Claude's instructions and the block of #7 are under those folders; paths set in agent-link's `config.json` still win. A relative
+   `AGENT_LINK_SOCKET` means the folder of the command that reads it first: agent-link's tools reach the daemon from a program in another
+   folder, `agent-link stop` stops it, and one whose full path is too long is refused with that reason (#54, #56).
+6. Given a request, when it is delivered to Codex or Grok, then its text names only the MCP `reply` action as the way to answer; when it is
+   delivered to Claude Code or Pi, only their native message to the sender, with the marker to start it with. Neither text shows endpoint ids or
+   generations. The markers that agent-link accepts, its MCP tools and its owner API stay as they are.
+7. Given `setup --codex-config`, when Codex has no agent-link entry, then the plan also adds one marked block to Codex's `config.toml`, after a
+   backup in the state directory: the command, its argument and its environment, and no approval; the plan says that spawned workers then stop
+   for approval. With `--approve-tools` as well, the block approves agent-link's own tools in advance, and the plan says what that allows. If
+   Codex has an entry already, none is added. If the user's own `config.json` does not say which Codex server to use, setup explains that,
+   exits with 1 and changes nothing. Uninstall takes the block out if it is unchanged, and leaves the rest of the file as it is.
+8. Given an earlier install (a checkout whose LaunchAgent, zsh function, skill links and Codex entry use this state directory, or a running
+   daemon of another install or with another Codex server than this setup means), when setup runs from the new package, then it names each with
+   the install it belongs to and what to do, and changes none of them. While a LaunchAgent, or on Linux a systemd user unit, is installed that starts
+   the daemon on this state directory, or that names agent-link or its daemon and is not in the plain form that agent-link writes, uninstall names it, its
+   file and the commands that remove it, exits with 1 and changes nothing, also if it never starts the daemon, like a job that only copies
+   `daemon.js`. (replaces #4, 2026-12-26)
 
 ## Constraints
-- The generated zsh launcher keeps behaving as it does today for the people who use it: the shared rules decide what is linked and
-  with which arguments, but it gets no new message and no new refusal (its `-p` included).
-- The owner's live daemon, mailbox, Codex background server, `config.toml` and sign-in files are never changed, joined or restarted.
-- Codex's trust and approval choices stay with the user. No approval default that only tests used reaches a user's session.
-- Never open an unlinked session after a link failure. Never stop a server or daemon that a session uses, unless the user says so with
-  `agent-link stop --force`, which names what it cuts off.
-- agent-link only kills or removes what it can prove is its own, at the moment it acts. What it cannot prove, it leaves alone and says so.
-  The one limit of this rule (owner, 2026-12-26, D8): a program of the same user that replaces agent-link's own freshly created file within
-  the instant of its creation. No operation of Node excludes that.
-- The launcher does not assume macOS. The existing machine API keeps its shape; additions only.
-- Live checks: few model turns, isolated agent-link state, and nothing left running.
-- Authorized: push `build/rel-3-launcher` and open its pull request against `main` (the owner's standing rule for build branches).
-- Authorized: push and open that pull request with narrow review findings open, each filed as a GitHub issue and listed in the pull request;
-  this is the last review round ("Accept F10, cap it"). What he was offered: fix F5; refuse socket paths that close to the system's limit, which
-  settles F4 and F11; run the one review that is due; real breaks get fixed; narrow leftovers are filed as issues; then sign-in, push, PR.
+- Setup and uninstall change or remove only what the manifest says agent-link wrote and what is still identical to that. Everything else is left
+  alone and reported. The code that enforces this is in one small module.
+- The limit accepted for step 3 holds here too: a program of the same user that changes a file within the instant between the last look
+  and the change is not excluded.
+- Never: overwrite a user's file, add a second TOML entry, approve tools unless `--approve-tools` was typed, make Claude accept messages, or call `launchctl`.
+- The owner's home, daemon, LaunchAgents and configuration are never written or restarted; tests use homes under the worktree and fail on a write
+  outside them. No live model turns.
+- Works on macOS and Ubuntu.
+- Authorized: push `build/rel-4-setup` and open its pull request (the owner's standing rule for build branches).
+- Authorized: push and open that pull request with narrow review findings open, each filed as a GitHub issue and listed there; real breaks are fixed
+  first, and this is the last round ("1, accept cap").
 
 ## Exclusions
-- `setup` and `uninstall` (step 4), `doctor` and restart policy (step 5), moving spawned workers to the owned server, publishing.
+- `doctor`, `status` changes, `logs`, `restart`, `test` (step 5), the README rewrite, the Codex keeper, version compatibility, Linux workers.
+- Whether spawned workers work: this step only offers the entry that they need.
 
 ## Open assumptions
-- Real sessions are checked on macOS only. Linux is covered with a stand-in Codex until step 7.
-- #11, "lets running work finish": running work is a turn that runs; one that waits for a person is not, since nobody can answer it any
-  more. The limit is 10 minutes. The "about a minute" is counted from the end of the old server: without a running turn a window is back in
-  seconds, and behind a long turn it waits for that turn. Codex gives up reconnecting after about 100 s and then needs one Enter. A limit
-  of one minute would avoid that and cut off every longer turn; the owner can choose it (`LINGER_MS` in `src/app-server.ts`).
+- An existing agent-link link or Codex entry that setup did not make is never taken over, also when it already points to this package.
+- uninstall leaves the state directory with the messages, logs and whatever the user put there.
 
 ## Decisions
-- D9 (2026-12-26, rev 8): owner — "Accept F10, cap it", passed on by the orchestrating session. The second part caps the reviews: see the
-  authorization under Constraints. A real break, which an ordinary user can hit with ordinary paths and settings, is still fixed first.
-- D8 (2026-12-26, rev 8): owner — "Accept F10, cap it". The first part: the rule about proof does not have to hold against a program of the same
-  user that races agent-link within the instant in which it creates a file. The constraint now says so.
-- D7 (2026-12-26, rev 7): owner — "accept as limitation", passed on by the orchestrating session. The question: #10 promises that an open
-  window comes back after a daemon restart, which fails when Codex was replaced in place by an unverified release meanwhile, because
-  agent-link does not start a server on it. The alternative was to run the unverified Codex for that window. #11 replaces #10: all of
-  #10, with only this exception added. His answer resumes the build with a fresh repair budget.
-- D6 (2026-12-26, rev 6): orchestrating session's direction — the pull request goes to `main`, since #43 is merged. Nothing else changed.
-- D1 (2026-12-26, rev 2): orchestrating session's direction for this step ("must keep behaving as it does today"), which the builder
-  had left out: the zsh launcher constraint. The new notes and refusals belong to `agent-link codex`.
-- D5 (2026-12-26, rev 5): owner — "okay, 1, simplify", passed on by the orchestrating session, choosing between three options. Option 1, as
-  he read it: each Codex server gets a small keeper process as its parent; if the daemon dies, the keeper lets running work finish and
-  then ends the server; this removes the record file, the handover, the lock and the process matching; the cost is that after a daemon
-  crash or restart an open window may wait up to about a minute before its session resumes. #10 replaces #4: all of #4 except that a
-  server survives its daemon. He was told that this grants a fresh repair budget.
-- D4 (2026-12-26, rev 4): owner — "for step 3 question, yes", passed on by the orchestrating session. The question: may `agent-link codex`
-  create its own files in the home, namely its state and its entries in Claude's session list, with no existing file changed; the
-  alternative would stop Claude from discovering Codex sessions. #9 replaces #1: all of #1, with only the clause about the home changed.
-- D3 (2026-12-26, rev 3): orchestrating session's direction — the rule about proof, and an explicit `--force` for `agent-link stop`, with
-  refusal as the default.
-- D2 (2026-12-26, rev 2): builder — example 8 added, implied by #1. No example was edited.
+- D1 (2026-12-26, rev 2): owner, "1, accept cap", passed on by the orchestrating session. "1", simplify: uninstall rules a service out only in the plain form
+  that agent-link writes (a direct command, one literal state directory, no HOME of its own); anything else that names the daemon stops it, and it
+  says which and why; the shell reader goes; only the copies that the plan listed are deleted, and an unreadable one counts as changed; the tests' guard
+  follows links. The cost he was told: a hand-edited LaunchAgent or unit has to be removed by its owner first. `--delete-mailbox` stays.
+- D2 (2026-12-26, rev 2): owner, "accept": a job that only refers to the daemon stops uninstall (F19). #8 replaces #4: all of #4, with this added.
+- D3 (2026-12-26, rev 2): owner, "cap": see the authorization under Constraints.
 
 ## Working notes
-- Directions for this step come from the orchestrating session, acting on the owner's words above.
-- The experiment and a first version came before this brief was committed; no code was committed before it.
-- The default for an owned server has no pre-approval of agent-link's tools: `live-peers.mjs` is the only place that sets it, and the plan
-  says not to copy it. Codex asks natively instead. The owner may want to reverse this in step 4.
-- Review 1 blocked with nine findings. F1, F5-F9 were real and are fixed. F2 came from the wording of #1 (see 8), F3 and F4 from the
-  missing constraint (see D1). The second full review is due because the intent changed and the fixes added the reaper and stable names.
-- Review 2 (full, on revision 2) blocked with eight findings, all fixed: a stop that could not tell now refuses and has no override (F1, F2),
-  a server that does not answer is left alone and on record (F3, F4), a server has to answer before Codex opens (F5), socket paths with
-  spaces connect (F6), the helper ends with the last server (F7), and only recorded leftovers are removed (F8).
-- Its verify left six open, two of them new. Their common causes were fixed by structure: the daemon itself decides about stopping with
-  new windows held off (F1); it knows its windows by process, since the launcher becomes Codex; a server's record goes only when its end
-  is certain (F4, F9, F10); one probe through the proxy covers every kind of server (F5); the live script ends only recorded processes (F11).
-- Resumed 2026-12-26 with one more repair budget. The orchestrating session gave the direction first; the owner confirmed it afterwards,
-  having read that step 3 was incomplete, in words the orchestrating session passed on: "cool, keep going, use more sub agents if needed".
-  Scope: F12, F13, F14, F15, F16, F1. If it is spent with blockers open: stop, and it goes to the owner.
-- Basis for example 8: the owner's plan itself puts agent-link's state in the home (`agent-link-release-plan.md`, step 1: "the existing
-  default `~/.local/state/agent-link`"). Example 8 follows from that; it gives no permission that the plan does not.
-- Paused for a decision about the wording of example 1; the owner answered (D4). Review 3's F2, F9 and F10 were fixed before the pause.
-- `main` moved meanwhile: #42, #43 and #46 (the #36 fix) are merged, so this branch takes a merge of `origin/main` and its PR targets
-  `main`. The changed intent and the merged upstream work both rule out `--verify`: a full review is due.
-- Resumed 2026-12-26 on the owner's choice (D5): replace, not extend, what kept a server alive across daemons. Keeper rules: started by the
-  daemon, one per server, parent of that Codex; watches one pipe from the daemon; on "end" it ends its child now; when the pipe closes it
-  waits while a turn runs (one that waits for a person does not count), 10 minutes at most, and ends it; it signals only its child's
-  handle and removes only an empty folder it made. If the keeper is killed, the server goes on, is used while it answers, and is reported,
-  never signalled. What stays on disk is the list of open windows, so that a restarted daemon offers them their proxy again.
-- Done on the resumed build: the merge of `main` with #47 (its help line "On this machine" had been dropped and is back), the keeper
-  (`src/codex-keeper.ts`, `src/app-server.ts`), F1, F13 and F17, docs, tests, live checks. Gone with the design: the record file, the
-  handover, the lock around it, the reaper, matching by `ps`, and with them F2, F9, F11, F14, F15 and F16.
-- Found live, and the reason for `earlierEnded` in `src/codex-server.ts`: a window that reconnects to a second server while the first one
-  still holds its session is told "This conversation is unavailable" for good. So a new daemon lets nobody in before the old server is over.
-- Resumed 2026-12-26 on D7. Done: the four fixes of the finish before, each with a test; the merge of `main` with #48 (one refusal text,
-  `codexRefusal()`; one version question to a server, `serverVersion()` in `src/app-server.ts`); the limit of #11 said in `agent-link candidates`, the log
-  and the pages; all checks; a full review and two repairs.
-- Last round, on D8 and D9. Order: F5; F4 and F11 by refusing such paths; all checks; one full review (the intent changed); real breaks fixed and at
-  most one verify; narrow leftovers filed as issues; `sign-in` once; Finish, push, pull request, CI, connector (two rounds).
-- The last review's findings, sorted by the coordinating session's test (a real break: an ordinary user, ordinary paths and settings, no other
-  program working against them, no kill timed to an instant):
-  F1, #51, leftover: needs a kill between creating and writing `daemon.json`. No work is lost; the file has to be removed by hand.
-  F2, #52, leftover: needs another program to replace a socket of agent-link's. Older than this build.
-  F3, #53, leftover: needs another program to do that between two operations during a shutdown.
-  F4, #54, leftover: needs no other program and no kill, but a relative `AGENT_LINK_SOCKET` in a folder so deep that the full path is over the
-  limit, which is no ordinary setting. `stop` fails with an error; nothing is lost, ended or deleted.
-  So nothing was fixed after the review, and no verify was needed.
-- `sign-in` ran once on the reviewed code, with one turn instead of the script's three, as directed. The check's command is the script itself, in
-  `checks.log`, so the code did not change after the review.
-- Issue #36 was fixed elsewhere (#46). Steps 4 to 6 build on this one side by side:
-  what they need from the launcher is an exported function or an owner-API call, listed in `docs/launcher.md`.
-- Found live: a launcher that becomes Codex must not be the daemon's parent, or a dead daemon stays a zombie and looks alive.
+- The previous brief (`b-20261226-one-launcher-for-linked-af17`, step 3) has the outcome `incomplete` and was closed by the owner's cap. It was
+  archived unchanged with the step in `CLAUDE.md`, on the orchestrating session's direction, because `build-lane start --archive-open` refuses a
+  git-ignored archive folder. It is also in git at `6ecc94c`.
+- Design: `src/owned.ts` (manifest + the only code that creates, replaces or removes), `src/setup.ts` (checks, plan, apply), `src/found.ts`
+  (what another install left), `src/uninstall.ts`. `readManifest(stateDir)` is for step 5; shape in `docs/setup.md`.
+- Seam with step 5: the two lines in `src/paths.ts` byte for byte; the `toolSocket` line stays untouched (a change there conflicts), so the
+  setting is made absolute above it. New commands are own `else if` branches; help lines are printed after the chain.
+- Checked with the real Codex 0.180 in an isolated home: it reads a linked skill in `~/.agents/skills`, whatever `CODEX_HOME` says.
+- PR #55 is merged (`8a54cb4`), and `main` holds nothing that this branch lacks: the pull request targets `main`, without a merge first.
+- Found with the real Codex: `codex mcp add` puts a new table before a comment at the end of the file, so the block has no closing line; and a
+  lone `[mcp_servers.agent-link.tools.…]` table keeps Codex from starting, so the block stays when a setting for the entry stands beside it.
+- Done: paths and homes, setup, uninstall, the manifest, request texts, instructions, README, `docs/setup.md`, packed test. Each example has its
+  `exN` check.
+- Stopped once with the repair budget spent and F4, F10, F15-F18 open. Resumed 2026-12-26 with one more repair budget, on the orchestrating
+  session's direction (its rule: one extension per step; a second spent budget goes to the owner). These are not the owner's words. Blocking
+  findings are fixed, not filed. If this budget is spent with blockers open: stop, push nothing, report.
+- Direction for F15-F17: decide by what a unit refers to, one small function per service manager with a table of cases as its test, and "cannot
+  tell" counts as "would restart" for a unit that mentions agent-link (`src/services.ts`). F4, F10: one comparison for the preview, for the last look under
+  the daemon's lock and for the final report. F18: no limit. Also: no test may use Claude's shared socket folder in /tmp (`test/sockets.cjs`).
+- Incident, found by `test/sockets.cjs` and ended by it: with `CODEX_HOME` set in the builder's shell, `87e1eda` made one worker test's daemon use the owner's
+  real Codex background server. Four full runs (15:49, 15:56, 16:12 and 16:23 on 2026-12-26) each opened one real session there with one model turn
+  ("READY", about 21,000 tokens, no tool used). They are in `~/.codex/sessions/2026/12/26` with a working folder under `.build/runtime/sp-…`; nothing was
+  deleted. Tests now drop such settings, and refuse any connection to or write in the real agents' folders.
+- Stopped again 2026-12-26: the one extra round (one repair, one verification) is spent with F4 and F19-F24 open. Not pushed. This goes to the owner.
+  Proposal, which removes code instead of adding cases: (1) uninstall deletes only the copies that its plan listed, and one that cannot be read counts as
+  changed (F4, F24); (2) a service is ruled out only in the plain form that agent-link generates (a direct command, one literal state directory, no HOME of
+  its own); anything else that names the daemon is "cannot tell", so the shell parser goes (F21, F22); the last systemd setting counts (F20);
+  (3) the guard resolves links as `test/guard.mjs` does (F23). F19 is the direction for F15-F17 taken literally (a job that only copies the daemon's file refers to it):
+  the owner accepts it, or example 4 has to say so.
+- Resumed on D1-D3, last round. Stages: services, copies, guard, checks, full review, sort its findings, Finish, push, pull request, CI, connector.
+  Done: services (`src/services.ts`), copies, guard (`test/real.cjs`, `test/codex-home.mjs`). `ex8` replaces `ex4`. All checks pass and are current. During that full run no session file with a working folder in this
+  worktree appeared under `~/.codex/sessions` (read only). Then the full review: 12 findings.
+- Sorted by the orchestrating session's test (a real break: normal use, ordinary paths and settings, files that agent-link writes, nothing timed).
+  Real, fixed: F5 (every uninstall after `--codex-config` deleted setup's copies of `config.toml` without listing them; D1 says that the plan lists them).
+  Narrow, filed: F1 (a character reference such as `&#97;` typed into the job by hand; agent-link writes none), F2 (a job in Apple's binary form whose file name
+  is not its label), F3 (a `setup.lock` that something else made), F4 (a note typed into `setup.json`), F6 (a link changed back within the removal), F7 (an own
+  `codex.backend` that is too long; the launcher refuses it by name), F8 (`AGENT_LINK_SOCKET` in a folder others can read; the daemon refuses it by name), F9 (`mcp_servers`
+  written as dotted keys; refused with what to do), F10 (an entry of the user's and no server choice: nothing is added and it says so; which sentence of #7 comes first is
+  open), F11 and F12 (gaps of the tests' guards; no user meets them, and no run touched a real folder). No narrow one loses anything with files that agent-link wrote.
+  A systemd unit that sets the state directory twice is "not plain", as the orchestrating session listed it; so "the last setting counts" has no case left.
 
 ## Earlier finish: incomplete (2026-12-26)
 **Outcome**: incomplete
-**Candidate**: 08d021abdc4d
-**Intent**: c36bcaca0bd5 (revision 2)
-**Run**: `node scripts/live-launcher.mjs`
+**Candidate**: affc933498fe
+**Intent**: 03783856f8f6 (revision 1)
+**Run**: `agent-link setup --dry-run`
 
 ### Examples
 | # | Example (short) | Result | Evidence |
 |---|---|---|---|
-| 1 | Linked Codex from bash and zsh, in the folder, with its exit status | pass | `ex1` |
-| 2 | Same rules for the command and the zsh launcher | pass | `ex2` |
-| 3 | What cannot be linked is an error, and Codex is not opened | pass, with F14 open | `ex3`; F14 is a case it does not cover |
-| 4 | One server, never ended while used, nothing left | pass, with F12, F13 and F16 open | `ex4`; the findings are cases it does not cover |
-| 5 | Parity with evidence and a verdict | pass (inspected) | `ex5`: 14 live checks with the real Codex and a stand-in model. I read the findings document against that output: each parity item has a result and how it was checked, and the differences and unverified items are named |
-| 6 | An install that is set up stays on Codex's own server | pass | `ex6`, with a stand-in Codex |
-| 7 | README: `agent-link codex` first, zsh setup optional | pass | `ex7` |
-| 8 | Own settings unchanged, new files only where stated | pass | `ex8` |
+| 1 | A new home: checks, plan, yes, and only what it names | pass | `ex1` |
+| 2 | What keeps agent-link from working is named, nothing changes | pass | `ex2` |
+| 3 | Twice, upgrade, uninstall: only unchanged additions go | check passes; F4 and F10 open | `ex3`, `package` |
+| 4 | An earlier install is named and left; a service stops uninstall | check passes; F15, F16 and F17 open | `ex4` |
+| 5 | CODEX_HOME, CLAUDE_CONFIG_DIR, relative socket setting | pass | `ex5` |
+| 6 | One way to answer per recipient | pass | `ex6` |
+| 7 | `--codex-config` and `--approve-tools` | check passes; F18 open | `ex7`, which includes the real Codex 0.180.0 |
 
 ### Checks
 | Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
 |---|---|---|---|---|---|---|---|
-| build | pass | 0 | 2026-12-26T02:27:49Z | 2 | 6 | current | `npm run build` |
-| ex1 | pass | 0 | 2026-12-26T02:27:51Z | 4 | 6 | current | `node --test --test-name-pattern=from\ bash\ and\ zsh\ it\ opens\\|a\ lone\ SIGTERM\\|finds\ Codex\ past test/launch.test.mjs` |
-| ex2 | pass | 0 | 2026-12-26T02:27:55Z | 2 | 6 | current | `bash -c node\ --test\ test/codex-args.test.mjs\ \&\&\ node\ --test\ --test-name-pattern=\'not\ a\ linked\ session\'\ test/launch.test.mjs` |
-| ex3 | pass | 0 | 2026-12-26T02:27:57Z | 3 | 6 | current | `node --test --test-name-pattern=cannot\ be\ linked\\|too\ long\ for\ a\ socket test/launch.test.mjs` |
-| ex4 | pass | 0 | 2026-12-26T02:28:00Z | 61 | 6 | current | `node --test --test-name-pattern=owned\ Codex\ server\\|share\ one\ server\\|agent-link\ stop\\|agent-link\ ensure test/launch.test.mjs` |
-| ex6 | pass | 0 | 2026-12-26T02:29:01Z | 29 | 6 | current | `bash -c node\ --test\ --test-name-pattern=\'stays\ on\ it\'\ test/launch.test.mjs\ \&\&\ node\ --test\ test/install.test.mjs` |
-| ex7 | pass | 0 | 2026-12-26T02:29:31Z | 3 | 6 | current | `node --test test/readme.test.mjs test/skill.test.mjs` |
-| package | pass | 0 | 2026-12-26T02:29:33Z | 13 | 6 | current | `npm run test:package` |
-| ex5 | pass | 0 | 2026-12-26T02:29:46Z | 138 | 6 | current | `bash -c node\ scripts/live-launcher.mjs\ \&\&\ grep\ -c\ \"\^\\|\ \"\ docs/findings-2026-12-26-owned-codex-server.md` |
-| tests | pass | 0 | 2026-12-26T02:32:06Z | 153 | 5 | current | `npm test` |
-| ex8 | pass | 0 | 2026-12-26T02:32:05Z | 1 | 5 | current | `node --test --test-name-pattern=settings\ of\ its\ own test/launch.test.mjs` |
-| sign-in | pass | 0 | 2026-12-26T01:34:44Z | 23 | 1 | STALE 2508de22d32c | `node scripts/live-launcher.mjs --sign-in` |
-| stop | pass | 0 | 2026-12-26T02:32:04Z | 1 | 1 | current | `node --test test/cli.test.mjs test/daemon-settings.test.mjs` |
+| package | pass | 0 | 2026-12-26T10:56:30Z | 15 | 4 | current | `npm run test:package` |
+| build | pass | 0 | 2026-12-26T11:01:12Z | 1 | 2 | current | `npm run build` |
+| ex1 | pass | 0 | 2026-12-26T10:52:47Z | 6 | 3 | current | `node --test --test-name-pattern=\^setup:\ a\ new\ home\\|\^setup:\ the\ question\\|\^setup:\ Grok\ is\\|\^setup:\ two\ agents\\|\^setup\ and\ uninstall\ do\ only test/setup.test.mjs` |
+| ex2 | pass | 0 | 2026-12-26T10:52:53Z | 4 | 3 | current | `node --test --test-name-pattern=\^setup:\ what\ would\ keep\\|\^setup:\ with\ one\ agent test/setup.test.mjs` |
+| ex3 | pass | 0 | 2026-12-26T10:52:57Z | 7 | 3 | current | `node --test --test-name-pattern=\^setup\ twice\\|\^uninstall:\ \\|\^the\ manifest\\|\^setup:\ one\ at\ a\ time\\|\^setup\ and\ uninstall\ do\ only\\|\^the\ write\ guard test/setup.test.mjs` |
+| ex4 | pass | 0 | 2026-12-26T10:53:04Z | 4 | 3 | current | `node --test --test-name-pattern=\^setup\ from\ a\ new\ package\\|\^setup:\ a\ checkout\ install test/setup.test.mjs` |
+| ex5 | pass | 0 | 2026-12-26T10:53:08Z | 3 | 3 | current | `bash -c node\ --test\ --test-name-pattern=\'#54\\|its\ defaults\'\ test/launch.test.mjs\ \&\&\ node\ --test\ --test-name-pattern=\'follow\ CODEX_HOME\'\ test/setup.test.mjs` |
+| ex6 | pass | 0 | 2026-12-26T10:53:12Z | 12 | 3 | current | `node --test test/router.test.mjs test/owner-api.test.mjs test/mcp.test.mjs test/stubs.test.mjs test/messaging.test.mjs` |
+| ex7 | pass | 0 | 2026-12-26T10:53:23Z | 14 | 3 | current | `bash -c node\ --test\ --test-name-pattern=\"codex-config\"\ test/setup.test.mjs\ \&\&\ PATH=\"\$HOME/.local/bin:\$PATH\"\ node\ scripts/check-codex-entry.mjs` |
+| tests | pass | 0 | 2026-12-26T10:53:37Z | 172 | 3 | current | `bash -c npm\ run\ build\ \&\&\ npm\ test` |
 
-Source: .build/builds/b-20261226-one-launcher-for-linked-af17/checks.log — 13 check name(s) ran, 0 listed but not run, 1 stale. Current candidate: 08d021abdc4d.
-Latest output per check: ~/Projects/agent-link/.git/worktrees/rel/build-lane/builds/b-20261226-one-launcher-for-linked-af17/output/<name>.log (outside the working tree, never committed).
+Source: .build/builds/b-20261226-reversible-setup-and-one-5352/checks.log — 10 check name(s) ran, 0 listed but not run, 0 stale. Current candidate: affc933498fe.
+Latest output per check: /Users/tanujsharma/Projects/agent-link/.git/worktrees/su/build-lane/builds/b-20261226-reversible-setup-and-one-5352/output/<name>.log (outside the working tree, never committed).
 
 ### Tests
-- Added `test/codex-args.test.mjs`: every command line runs through the TypeScript rules and the generated zsh launcher.
-- Added `test/launch.test.mjs` with `test/fixtures/codex/codex`, a stand-in Codex: launch, refusals, discovery, server life, stop.
-- Added `scripts/live-launcher.mjs` and `scripts/terminal.py`: the real Codex in plain terminals.
-- Extended the CLI, README, skill, package and packed-install tests.
+- `test/setup.test.mjs` (new): setup and uninstall as programs, each on a home of its own, with stand-ins for Codex, Claude, launchctl, systemctl and npm.
+- `test/guard.mjs`, `test/setup-home.mjs` (new): every write outside the test's folder is refused and fails the test.
+- `test/toml.test.mjs` (new): the TOML reader. `scripts/check-codex-entry.mjs` (new): the entry with the real Codex, no model turn.
+- `test/launch.test.mjs`, `test/router.test.mjs`, `test/readme.test.mjs`, `test/packed.mjs`: extended for the homes and the relative socket (#54, #56), the
+  request texts, the README's new steps, and both commands from the packed install.
 
 ### Intent changes since the brief
-- D1 (rev 2): the zsh launcher keeps today's behaviour, from the orchestrating session's direction.
-- D2 (rev 2): example 8 added, implied by #1.
+none
 
 ### Limitations
-- **Open blocker F12**: ending a recorded server can signal an unrelated process group if that server's pid was reused.
-- **Open blocker F16**: two Codex homes whose seven-digit names collide would share a server, so possibly an account.
-- **Open blocker F14**: a changed `codex.backend` is ignored while a running daemon still uses the old one.
-- **Open blocker F13**: a dangling link that someone puts at a cleared socket path can be removed.
-- **Open blocker F15**: `codex.serve` now needs `pid` and no longer returns the server's. It was never released.
-- **Open blocker F1**: `agent-link stop` on a daemon from before this version cannot see a window that has no session yet.
-- `sign-in` passed on an earlier commit of this build and is stale. It uses the owner's account, so it runs again on the final code.
-- Not verified: Linux and WSL2 with a real Codex, Codex from npm or Homebrew, and `agent-link codex` on Codex's own server with a real Codex.
+- Open findings, all blocking by the review's rule, none seen with ordinary paths and nothing else writing at the same moment:
+  - F4 (broken-example): a changed copy of `config.toml` that is changed back while uninstall takes the daemon's lock is deleted although the preview said that it stays.
+  - F10 (broken-example): a copy that is changed in that same moment stays without being named.
+  - F15 (broken-example): a service that runs `agent-linkd` behind another program such as `nice` is not recognised, so uninstall goes on.
+  - F16 (regression): a LaunchAgent for another state directory whose path has a `%` counts as this one, so uninstall refuses.
+  - F17 (broken-example): a systemd unit with an unquoted `&` in the state directory is not recognised, so uninstall goes on.
+  - F18 (broken-example): `--codex-config` refuses a configuration with a bare key of more than 1,000 characters.
+- Not tried: setup by a person with the real Claude Code; that Claude Code reads its session list and skills under `CLAUDE_CONFIG_DIR` (from its documentation); Linux (CI has not run).
+- Someone who runs `agent-link codex` without setup keeps Grok discovery on, as today.
 
 ### Review
-**Open blockers**: 3 boundary (F1, F12, F13), 3 regression (F14, F15, F16)
-**Non-blocking limitations**: 2 (the review did not rerun tests; `sign-in` is stale)
-- Full review 1: `Review: BLOCK — 9 blocking finding(s)`. Fixed, or answered by D1 and D2.
-- Full review 2, due after the intent change: `Review: BLOCK — 8 blocking finding(s)`
-- `Review verify: BLOCK — 6 unresolved (3 not fixed, 3 new from the fixes; 3 broken-example, 1 regression, 2 boundary; ids: F1, F4, F5, F9, F10, F11; 1 limitation(s))`
-- `Review verify: BLOCK — 6 unresolved (1 not fixed, 5 new from the fixes; 0 broken-example, 3 regression, 3 boundary; ids: F1, F12, F13, F14, F15, F16; 2 limitation(s))`
+**Open blockers**: 6: broken-example F4, F10, F15, F17, F18; regression F16; boundary none
+**Non-blocking limitations**: 1: the reviewer read and probed the code in memory and did not run the suite itself
+Review: BLOCK — 11 blocking finding(s) (codex, base 047d9a4)
+Review verify: BLOCK — 8 unresolved (5 not fixed, 3 new from the fixes; ids: F1, F4, F8, F10, F11, F12, F13, F14; latest fixes a32fd71..6c6c6c8)
+Review verify: BLOCK — 6 unresolved (2 not fixed, 4 new from the fixes; ids: F4, F10, F15, F16, F17, F18; latest fixes 6c6c6c8..4fd134d)
+Fixed: F1, F8, F9, F13 (a TOML reader decides), F2 (what is on disk counts), F3, F14 (services), F5, F6, F7 (refused before a change), F11 (test guard), F12 (exact undo).
 
-## Earlier finish: incomplete (2026-12-26, before the keeper)
+## Earlier finish: incomplete (2026-12-26, second stop)
 **Outcome**: incomplete
-**Candidate**: 5513aebfeef3
-**Intent**: 674a4fad8dd2 (revision 4)
-**Run**: `node scripts/live-launcher.mjs`
+**Candidate**: a3f841a4fda0
+**Intent**: 03783856f8f6 (revision 1)
+**Run**: `agent-link setup --dry-run`
 
 ### Examples
 | # | Example (short) | Result | Evidence |
 |---|---|---|---|
-| 1 | Linked Codex, no file in the home changes | superseded → #9 | owner, 2026-12-26 |
-| 2 | Same rules for the command and the zsh launcher | pass | `ex2` |
-| 3 | What cannot be linked is an error, and Codex is not opened | pass | `ex3` |
-| 4 | One server, never ended while used, nothing left | FAIL | `ex4` passes, but F14 and F17 are cases of this example that it does not cover |
-| 5 | Parity with evidence and a verdict | pass (inspected) | `ex5`: 14 live checks with the real Codex and a stand-in model; the findings document names each item, its result, how it was checked, and what was not |
-| 6 | An install that is set up stays on Codex's own server | pass | `ex6`, with a stand-in Codex |
-| 7 | README: `agent-link codex` first, zsh setup optional | pass | `ex7` |
-| 8 | Own settings unchanged, new files only where stated | FAIL | `ex8` passes, but F13: a temporary folder is made beside the state directory, not in it |
-| 9 | Linked Codex from bash and zsh; only agent-link's own files are new | pass, with F13 open | `ex9` |
+| 1 | A new home: checks, plan, yes, and only what it names | pass | `ex1` |
+| 2 | What keeps agent-link from working is named, nothing changes | pass | `ex2` |
+| 3 | Twice, upgrade, uninstall: only unchanged additions go | check passes; F4 and F24 open | `ex3`, `package` |
+| 4 | An earlier install is named and left; a service stops uninstall | check passes; F19, F20, F21 and F22 open | `ex4` |
+| 5 | CODEX_HOME, CLAUDE_CONFIG_DIR, relative socket setting | pass | `ex5` |
+| 6 | One way to answer per recipient | pass | `ex6` |
+| 7 | `--codex-config` and `--approve-tools` | pass | `ex7`, which includes the real Codex 0.180.0 |
 
 ### Checks
 | Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
 |---|---|---|---|---|---|---|---|
-| build | pass | 0 | 2026-12-26T05:21:24Z | 1 | 14 | current | `npm run build` |
-| ex1 | pass | 0 | 2026-12-26T05:21:25Z | 4 | 14 | current | `node --test --test-name-pattern=from\ bash\ and\ zsh\ it\ opens\\|a\ lone\ SIGTERM\\|finds\ Codex\ past test/launch.test.mjs` |
-| ex2 | pass | 0 | 2026-12-26T05:21:33Z | 2 | 14 | current | `bash -c node\ --test\ test/codex-args.test.mjs\ \&\&\ node\ --test\ --test-name-pattern=\'not\ a\ linked\ session\'\ test/launch.test.mjs` |
-| ex3 | pass | 0 | 2026-12-26T05:21:35Z | 3 | 14 | current | `node --test --test-name-pattern=cannot\ be\ linked\\|too\ long\ for\ a\ socket\\|changed\ under\ a\ running test/launch.test.mjs` |
-| ex4 | pass | 0 | 2026-12-26T05:21:38Z | 99 | 14 | current | `node --test --test-name-pattern=owned\ Codex\ server\\|only\ its\ own\\|share\ one\ server\\|agent-link\ stop\\|agent-link\ ensure\\|codex.serve test/launch.test.mjs` |
-| ex6 | pass | 0 | 2026-12-26T05:23:18Z | 31 | 14 | current | `bash -c node\ --test\ --test-name-pattern=\'stays\ on\ it\\|chooseServer\'\ test/launch.test.mjs\ \&\&\ node\ --test\ test/install.test.mjs` |
-| ex7 | pass | 0 | 2026-12-26T05:23:49Z | 3 | 14 | current | `node --test test/readme.test.mjs test/skill.test.mjs` |
-| package | pass | 0 | 2026-12-26T05:23:52Z | 11 | 14 | current | `npm run test:package` |
-| ex5 | pass | 0 | 2026-12-26T05:24:03Z | 164 | 14 | current | `bash -c node\ scripts/live-launcher.mjs\ \&\&\ grep\ -c\ \"\^\\|\ \"\ docs/findings-2026-12-26-owned-codex-server.md` |
-| tests | pass | 0 | 2026-12-26T05:26:50Z | 159 | 13 | current | `npm test` |
-| ex8 | pass | 0 | 2026-12-26T05:26:49Z | 1 | 13 | current | `node --test --test-name-pattern=settings\ of\ its\ own test/launch.test.mjs` |
-| sign-in | pass | 0 | 2026-12-26T03:31:51Z | 21 | 2 | STALE 91ce80c56250 | `node scripts/live-launcher.mjs --sign-in` |
-| stop | pass | 0 | 2026-12-26T05:26:48Z | 2 | 9 | current | `node --test test/cli.test.mjs test/daemon-settings.test.mjs` |
-| ex9 | pass | 0 | 2026-12-26T05:21:29Z | 3 | 4 | current | `node --test --test-name-pattern=from\ bash\ and\ zsh\ it\ opens\\|a\ lone\ SIGTERM\\|finds\ Codex\ past\\|settings\ of\ its\ own test/launch.test.mjs` |
-| answers | pass | 0 | 2026-12-26T05:21:33Z | 1 | 4 | current | `node --test test/codex-answer.test.mjs test/grok-answer.test.mjs test/router.test.mjs` |
+| package | pass | 0 | 2026-12-26T11:22:06Z | 12 | 5 | current | `npm run test:package` |
+| build | pass | 0 | 2026-12-26T11:26:22Z | 1 | 3 | current | `npm run build` |
+| ex1 | pass | 0 | 2026-12-26T11:18:36Z | 5 | 4 | current | `node --test --test-name-pattern=\^setup:\ a\ new\ home\\|\^setup:\ the\ question\\|\^setup:\ Grok\ is\\|\^setup:\ two\ agents\\|\^setup\ and\ uninstall\ do\ only test/setup.test.mjs` |
+| ex2 | pass | 0 | 2026-12-26T11:18:41Z | 4 | 4 | current | `node --test --test-name-pattern=\^setup:\ what\ would\ keep\\|\^setup:\ with\ one\ agent test/setup.test.mjs` |
+| ex3 | pass | 0 | 2026-12-26T11:18:45Z | 8 | 4 | current | `node --test --test-name-pattern=\^setup\ twice\\|\^uninstall:\ \\|\^the\ manifest\\|\^setup:\ one\ at\ a\ time\\|\^setup\ and\ uninstall\ do\ only\\|\^the\ write\ guard test/setup.test.mjs` |
+| ex4 | pass | 0 | 2026-12-26T11:18:53Z | 3 | 4 | current | `node --test --test-name-pattern=\^setup\ from\ a\ new\ package\\|\^setup:\ a\ checkout\ install\\|\^uninstall:\ --delete\\|\^launchd\\|\^systemd\\|\^shell\ words test/setup.test.mjs test/services.test.mjs` |
+| ex5 | pass | 0 | 2026-12-26T11:18:56Z | 3 | 4 | current | `bash -c node\ --test\ --test-name-pattern=\'#54\\|its\ defaults\'\ test/launch.test.mjs\ \&\&\ node\ --test\ --test-name-pattern=\'follow\ CODEX_HOME\'\ test/setup.test.mjs` |
+| ex6 | pass | 0 | 2026-12-26T11:18:59Z | 11 | 4 | current | `node --test test/router.test.mjs test/owner-api.test.mjs test/mcp.test.mjs test/stubs.test.mjs test/messaging.test.mjs` |
+| ex7 | pass | 0 | 2026-12-26T11:19:10Z | 15 | 4 | current | `bash -c node\ --test\ --test-name-pattern=\"codex-config\"\ test/setup.test.mjs\ \&\&\ PATH=\"\$HOME/.local/bin:\$PATH\"\ node\ scripts/check-codex-entry.mjs` |
+| tests | pass | 0 | 2026-12-26T11:19:26Z | 160 | 4 | current | `bash -c npm\ run\ build\ \&\&\ npm\ test` |
 
-Source: .build/builds/b-20261226-one-launcher-for-linked-af17/checks.log — 15 check name(s) ran, 0 listed but not run, 1 stale. Current candidate: 5513aebfeef3.
-Latest output per check: ~/Projects/agent-link/.git/worktrees/rel/build-lane/builds/b-20261226-one-launcher-for-linked-af17/output/<name>.log (outside the working tree, never committed).
+Source: .build/builds/b-20261226-reversible-setup-and-one-5352/checks.log — 10 check name(s) ran, 0 listed but not run, 0 stale. Current candidate: a3f841a4fda0.
+Latest output per check: /Users/tanujsharma/Projects/agent-link/.git/worktrees/su/build-lane/builds/b-20261226-reversible-setup-and-one-5352/output/<name>.log (outside the working tree, never committed).
 
 ### Tests
-- Added: `test/codex-args.test.mjs`, `test/launch.test.mjs`, `test/own.mjs`, the stand-in `test/fixtures/codex/codex`, `scripts/live-launcher.mjs`.
-- Extended: the CLI, settings, README, skill, package and packed-install tests. #46's answer tests run unchanged on the merged code (`answers`).
+- As in the earlier finish, and: `test/services.test.mjs` (new), a table per service manager; `test/sockets.cjs` (new), which every test file loads first, with
+  its own test in `test/ci.test.mjs`; the reviewer's exact cases for F4, F10 and F15-F18 in `test/setup.test.mjs`, `test/services.test.mjs` and `test/toml.test.mjs`.
 
 ### Intent changes since the brief
-- D1 to D4: today's zsh launcher is kept; example 8; the rule about proof and `--force`; example 9 replaces 1 on the owner's word.
+none
 
 ### Limitations
-- **Real and small**: F13 (temporary folder beside the state directory), F17 (two reconnects at once can start two servers), F14 (a refused
-  `stop` can end the helper that would clean up later), F15 (`stop` reports success when it could not tell).
-- **Narrow**: F1 and F2 need another program to act within an instant, at a random private name or between two file operations. F9 needs
-  one that quotes a random path of ours. F16 needs a wrapper that reorders Codex's arguments. F11 is about a record format that only
-  existed between two commits of this branch.
-- `sign-in` passed before the merge of `main` and is stale. Real Linux, WSL2 and Codex's own server with a real Codex are not verified.
+- Open findings:
+  - F4 (broken-example): a changed copy of `config.toml` that is changed back during the removal itself, or one that was missing and comes back while uninstall takes the lock, is deleted without having been named.
+  - F19 (regression): a LaunchAgent that only copies agent-link's `daemon.js` stops uninstall.
+  - F20 (regression): a systemd unit that sets the state directory twice counts for both, so uninstall can refuse for the one that is not used.
+  - F21 (broken-example): a LaunchAgent that sets its own HOME and uses `$HOME` in a shell command is read with the wrong state directory, so uninstall goes on.
+  - F22 (broken-example): a state directory named in a shell comment of a LaunchAgent is taken for the real one, so uninstall goes on.
+  - F23 (boundary): the tests' guard does not see a connection to Claude's shared folder through a symbolic link.
+  - F24 (regression): a copy of `config.toml` that cannot be read stops uninstall with an error.
+- The incident with the owner's real Codex server (Working notes): four sessions, one model turn each.
+- Not tried: setup by a person with the real Claude Code; that Claude Code reads its session list and skills under `CLAUDE_CONFIG_DIR`; Linux (CI has not run).
 
 ### Review
-**Open blockers**: 3 broken-example (F13, F14, F17), 3 regression (F11, F15, F16), 3 boundary (F1, F2, F9)
-**Non-blocking limitations**: 3, among them that a first reconnect while a proxy is being set up can fail once
-- A full review was due, not `--verify`: the intent changed (D4) and `main` was merged.
-- `Review: BLOCK — 8 blocking finding(s)`
-- `Review verify: BLOCK — 7 unresolved (3 not fixed, 4 new from the fixes; 3 broken-example, 1 regression, 3 boundary; ids: F1, F2, F4, F9, F10, F11, F12; 2 limitation(s))`
-- `Review verify: BLOCK — 9 unresolved (4 not fixed, 5 new from the fixes; 3 broken-example, 3 regression, 3 boundary; ids: F1, F2, F9, F11, F13, F14, F15, F16, F17; 3 limitation(s))`
-
-## Earlier finish: incomplete (2026-12-26, the keeper's first review)
-**Outcome**: incomplete
-**Candidate**: df30c08bf2be
-**Intent**: ef5721e7c548 (revision 6)
-**Run**: `node scripts/live-launcher.mjs`
-
-### Examples
-| # | Example (short) | Result | Evidence |
-|---|---|---|---|
-| 1 | Linked Codex, no file in the home changes | superseded → #9 | owner, 2026-12-26 |
-| 2 | Same rules for the command and the zsh launcher | pass | `ex2` |
-| 3 | What cannot be linked is an error, and Codex is not opened | pass, with F14 open | `ex3`; F14: after a server that does not answer, the next launch fails too |
-| 4 | One server, handed from daemon to daemon | superseded → #10 | owner, 2026-12-26 |
-| 5 | Parity with evidence and a verdict | pass (inspected) | `ex5`: 15 live checks with the real Codex 0.180.0 and a stand-in model; the findings document names each item, its result and how it was checked |
-| 6 | An install that is set up stays on Codex's own server | pass | `ex6`, with a stand-in Codex |
-| 7 | README: `agent-link codex` first, zsh setup optional | pass | `ex7` |
-| 8 | Own settings unchanged, new files only where stated | pass | `ex8` |
-| 9 | Linked Codex from bash and zsh; only agent-link's own files are new | pass | `ex9` |
-| 10 | One server while used; a daemon restart lets work finish, and windows come back | FAIL | `ex10` and the live restart checks pass, but F3 and F6 are cases in which a window does not come back |
-
-### Checks
-| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
-|---|---|---|---|---|---|---|---|
-| build | pass | 0 | 2026-12-26T07:43:38Z | 2 | 17 | current | `npm run build` |
-| ex2 | pass | 0 | 2026-12-26T07:43:40Z | 2 | 17 | current | `bash -c node\ --test\ test/codex-args.test.mjs\ \&\&\ node\ --test\ --test-name-pattern=\'not\ a\ linked\ session\'\ test/launch.test.mjs` |
-| ex3 | pass | 0 | 2026-12-26T07:43:42Z | 3 | 17 | current | `node --test --test-name-pattern=cannot\ be\ linked\\|too\ long\ for\ a\ socket\\|changed\ under\ a\ running test/launch.test.mjs` |
-| ex6 | pass | 0 | 2026-12-26T07:43:45Z | 30 | 17 | current | `bash -c node\ --test\ --test-name-pattern=\'stays\ on\ it\\|chooseServer\'\ test/launch.test.mjs\ \&\&\ node\ --test\ test/install.test.mjs` |
-| ex7 | pass | 0 | 2026-12-26T07:44:16Z | 4 | 17 | current | `node --test test/readme.test.mjs test/skill.test.mjs` |
-| package | pass | 0 | 2026-12-26T07:45:51Z | 8 | 17 | current | `npm run test:package` |
-| ex5 | pass | 0 | 2026-12-26T07:48:32Z | 105 | 21 | current | `bash -c node\ scripts/live-launcher.mjs\ \&\&\ grep\ -c\ \"\^\\|\ \"\ docs/findings-2026-12-26-owned-codex-server.md` |
-| tests | pass | 0 | 2026-12-26T07:45:59Z | 153 | 18 | current | `npm test` |
-| ex8 | pass | 0 | 2026-12-26T07:44:19Z | 0 | 16 | current | `node --test --test-name-pattern=settings\ of\ its\ own\\|no\ more\ than\ a\ state\ directory test/launch.test.mjs` |
-| sign-in | pass | 0 | 2026-12-26T03:31:51Z | 21 | 2 | STALE 91ce80c56250 | `node scripts/live-launcher.mjs --sign-in` |
-| stop | pass | 0 | 2026-12-26T07:45:49Z | 1 | 12 | current | `node --test test/cli.test.mjs test/daemon-settings.test.mjs` |
-| ex9 | pass | 0 | 2026-12-26T07:44:20Z | 5 | 7 | current | `node --test --test-name-pattern=from\ bash\ and\ zsh\ it\ opens\\|a\ lone\ SIGTERM\\|finds\ Codex\ past\\|settings\ of\ its\ own test/launch.test.mjs` |
-| answers | pass | 0 | 2026-12-26T07:45:50Z | 1 | 7 | current | `node --test test/codex-answer.test.mjs test/grok-answer.test.mjs test/router.test.mjs` |
-| ex10 | pass | 0 | 2026-12-26T07:44:24Z | 85 | 3 | current | `node --test --test-name-pattern=owned\ Codex\ server\\|daemon\ restart\\|only\ its\ own\\|share\ one\ server\\|agent-link\ stop\\|agent-link\ ensure\\|codex.serve test/launch.test.mjs` |
-
-Source: .build/builds/b-20261226-one-launcher-for-linked-af17/checks.log — 18 check name(s) ran, 0 listed but not run, 5 stale. Current candidate: df30c08bf2be.
-Latest output per check: ~/Projects/agent-link/.git/worktrees/rel/build-lane/builds/b-20261226-one-launcher-for-linked-af17/output/<name>.log (outside the working tree, never committed).
-
-### Tests
-- Rewritten: the server tests in `test/launch.test.mjs`, for the keeper: a restart during a turn, without one, while starting, at the time
-  limit; a killed keeper; wrappers; three windows that reconnect at once. The tests of the record, handover and matching went with them.
-- Added there: one or more for each of F1 to F13 except F9 and F13. The launcher tests also ran on Linux in a container (Node 24), by hand and
-  on an earlier candidate of this build: 35 passed, 2 were skipped with a reason.
-- `scripts/live-launcher.mjs`: a killed daemon, a daemon restarted during a turn, and one that nobody replaces.
-
-### Intent changes since the brief
-- D1 to D6. New since the last finish: D5 (the owner chose the keeper; #10 replaces #4) and D6 (the pull request goes to `main`).
-
-### Limitations
-- **F6 needs the owner.** #10 promises that a window comes back after a restart. If Codex was overwritten in place meanwhile by a release that
-  agent-link was not tested with, no tested server can be started for it, and #3 and "never open an unlinked session" forbid the rest. Codex's own
-  installer keeps the old release, and there the window does come back. Recommended: accept this as a limit, with a replacement for #10 that says so.
-- **F3**: a crashed daemon does not start again if `AGENT_LINK_SOCKET` goes through `..` behind a link. Usual absolute and relative paths work.
-- **F7**: `daemon.json` replaced by another program between two file operations of the daemon can be written over.
-- **F13**: a script named `codex` that reports a tested version and runs an untested one lets a reconnecting window in without joining it.
-- **F14**: a server that starts and never answers stays, and later launches for the same Codex fail until `agent-link stop --force`.
-- `main` has moved to `3e1d4bb` (#48) and is not merged here. Nothing is pushed, and there is no pull request.
-- `sign-in` is stale: it is meant to run once, on the final code. Real Codex on Linux or WSL2, from npm or Homebrew, and `agent-link codex` on
-  Codex's own server with a real Codex are not verified.
-- A turn longer than about 100 s after a restart: Codex stops reconnecting, and the window needs one Enter on "Try again" (seen live once, 137 s).
-
-### Review
-**Open blockers**: 2 broken-example (F3, F6), 1 regression (F14), 2 boundary (F7, F13)
-**Non-blocking limitations**: 1 (no live Codex session in the review)
-- A full review was due, not `--verify`: the intent changed (D5, D6), the design was replaced, and `main` (#47) was merged.
-- `Review: BLOCK — 9 blocking finding(s) (codex, base 8f5d08d)`. Fixed: F1, F2, F4, F5, F8, F9.
-- `Review verify: BLOCK — 6 unresolved (3 not fixed, 3 new from the fixes; 4 broken-example, 0 regression, 2 boundary; ids: F3, F6, F7, F10, F11, F12; 1 limitation(s); codex, latest fixes 25421d4..9a2ed3d)`. Fixed: F10, F11, F12.
-- `Review verify: BLOCK — 5 unresolved (3 not fixed, 2 new from the fixes; 2 broken-example, 1 regression, 2 boundary; ids: F3, F6, F7, F13, F14; 1 limitation(s); codex, latest fixes 9a2ed3d..4d64b12)`. The budget is spent.
-- The ids are this review's own. The F1, F13 and F17 of the finish before are fixed (proxy close, folder inside the state directory, one start at
-  a time); its F2, F9, F11, F14, F15 and F16 went with the design.
-
-## Earlier finish: incomplete (2026-12-26, before the cap)
-**Outcome**: incomplete
-**Candidate**: c44ae30a0799
-**Intent**: 1803f9aa5f17 (revision 7)
-**Run**: `node scripts/live-launcher.mjs`
-
-### Examples
-| # | Example (short) | Result | Evidence |
-|---|---|---|---|
-| 1 | Linked Codex, no file in the home changes | superseded → #9 | owner, 2026-12-26 |
-| 2 | Same rules for the command and the zsh launcher | pass | `ex2` |
-| 3 | What cannot be linked is an error, and Codex is not opened | pass | `ex3` |
-| 4 | One server, handed from daemon to daemon | superseded → #10 | owner, 2026-12-26 |
-| 5 | Parity with evidence and a verdict | pass (inspected) | `ex5`: 15 live checks with the real Codex 0.180.0 and a stand-in model; the findings document names each item, its result and how it was checked |
-| 6 | An install that is set up stays on Codex's own server | pass | `ex6`, with a stand-in Codex |
-| 7 | README: `agent-link codex` first, zsh setup optional | pass | `ex7` |
-| 8 | Own settings unchanged, new files only where stated | pass | `ex8` |
-| 9 | Linked Codex from bash and zsh; only agent-link's own files are new | pass | `ex9` |
-| 10 | As #11, without the exception | superseded → #11 | owner, 2026-12-26: "accept as limitation" |
-| 11 | One server while used; a daemon restart lets work finish, and windows come back | FAIL | `ex11` and the live restart checks pass, but F4 and F11 are cases in which a daemon cannot start again |
-
-### Checks
-| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
-|---|---|---|---|---|---|---|---|
-| build | pass | 0 | 2026-12-26T09:16:03Z | 2 | 20 | current | `npm run build` |
-| ex2 | pass | 0 | 2026-12-26T09:16:04Z | 2 | 20 | current | `bash -c node\ --test\ test/codex-args.test.mjs\ \&\&\ node\ --test\ --test-name-pattern=\'not\ a\ linked\ session\'\ test/launch.test.mjs` |
-| ex3 | pass | 0 | 2026-12-26T09:16:06Z | 13 | 20 | current | `node --test --test-name-pattern=cannot\ be\ linked\\|too\ long\ for\ a\ socket\\|changed\ under\ a\ running\\|does\ not\ answer\ is\ said test/launch.test.mjs` |
-| ex6 | pass | 0 | 2026-12-26T09:16:19Z | 30 | 20 | current | `bash -c node\ --test\ --test-name-pattern=\'stays\ on\ it\\|chooseServer\'\ test/launch.test.mjs\ \&\&\ node\ --test\ test/install.test.mjs` |
-| ex7 | pass | 0 | 2026-12-26T09:16:49Z | 3 | 20 | current | `node --test test/readme.test.mjs test/skill.test.mjs` |
-| package | pass | 0 | 2026-12-26T09:18:39Z | 11 | 20 | current | `npm run test:package` |
-| ex5 | pass | 0 | 2026-12-26T09:21:26Z | 106 | 24 | current | `bash -c node\ scripts/live-launcher.mjs\ \&\&\ grep\ -c\ \"\^\\|\ \"\ docs/findings-2026-12-26-owned-codex-server.md` |
-| tests | pass | 0 | 2026-12-26T09:18:50Z | 156 | 21 | current | `npm test` |
-| ex8 | pass | 0 | 2026-12-26T09:16:52Z | 1 | 19 | current | `node --test --test-name-pattern=settings\ of\ its\ own\\|no\ more\ than\ a\ state\ directory test/launch.test.mjs` |
-| sign-in | pass | 0 | 2026-12-26T03:31:51Z | 21 | 2 | STALE 91ce80c56250 | `node scripts/live-launcher.mjs --sign-in` |
-| stop | pass | 0 | 2026-12-26T09:18:36Z | 2 | 15 | current | `node --test test/cli.test.mjs test/daemon-settings.test.mjs` |
-| ex9 | pass | 0 | 2026-12-26T09:16:53Z | 4 | 10 | current | `node --test --test-name-pattern=from\ bash\ and\ zsh\ it\ opens\\|a\ lone\ SIGTERM\\|finds\ Codex\ past\\|settings\ of\ its\ own test/launch.test.mjs` |
-| answers | pass | 0 | 2026-12-26T09:18:38Z | 1 | 10 | current | `node --test test/codex-answer.test.mjs test/grok-answer.test.mjs test/router.test.mjs` |
-| ex11 | pass | 0 | 2026-12-26T09:16:57Z | 91 | 3 | current | `node --test --test-name-pattern=owned\ Codex\ server\\|daemon\ restart\\|only\ its\ own\\|share\ one\ server\\|agent-link\ stop\\|agent-link\ ensure\\|codex.serve test/launch.test.mjs` |
-| compat | pass | 0 | 2026-12-26T09:18:28Z | 8 | 3 | current | `node --test test/compatibility.test.mjs test/ci.test.mjs test/codex-proxy.test.mjs` |
-
-Source: .build/builds/b-20261226-one-launcher-for-linked-af17/checks.log — 20 check name(s) ran, 0 listed but not run, 6 stale. Current candidate: c44ae30a0799.
-Latest output per check: ~/Projects/agent-link/.git/worktrees/rel/build-lane/builds/b-20261226-one-launcher-for-linked-af17/output/<name>.log (outside the working tree, never committed).
-
-### Tests
-- Added in `test/launch.test.mjs`: a server that never answers, a script that names one release and runs another, a replaced Codex and its row in
-  `candidates`, socket settings (relative, behind a link, as long as allowed), the daemon's socket (recorded first, replaced, kept by `stop --force`), a
-  window beside a connected one, no contact with another server, a server path that is too long. Two command lines in `test/codex-args.test.mjs`.
-- The tests of the first four fixes were also run on the code before them, and failed there.
-
-### Intent changes since the brief
-- D1 to D7. New since the last finish: D7, the owner's "accept as limitation"; #11 replaces #10.
-
-### Limitations
-- **F5**: if a linked Codex window was started from inside another one, and only the outer one is disconnected, `stop` names one window instead of two.
-- **F4, F11**: only with an `AGENT_LINK_SOCKET` within 8 bytes of the system's limit: a daemon killed in the instant in which it makes that socket
-  (F4: with a name such as `A`; F11: 16 times) can leave the next one unable to start.
-- **F10**: a program of the same user that replaces a new socket within the instant in which it is made, in a private folder with a random name,
-  can have its file taken for the socket. Node offers no operation that excludes this.
-- By the owner's decision: a window does not come back if Codex was replaced in place by an unverified release (#11). The window shows only
-  Codex's own words, so `agent-link candidates` gives the reason (seen live).
-- `sign-in` is stale: it is meant to run once, on the final code. Nothing is pushed, and there is no pull request.
-- Real Codex on Linux or WSL2, from npm or Homebrew, and `agent-link codex` on Codex's own server with a real Codex are not verified. On Linux the
-  launcher tests last ran before #48 was merged.
-- A turn longer than about 100 s after a restart: Codex stops reconnecting, and the window needs one Enter on "Try again" (seen live once, 137 s).
-
-### Review
-**Open blockers**: 2 broken-example (F4, F11), 2 boundary (F5, F10)
-**Non-blocking limitations**: 1 (no Linux or live check in the review)
-- A full review was due, not `--verify`: the intent changed (D7), and `main` (#48) was merged.
-- `Review: BLOCK — 7 blocking finding(s) (codex, base 8f5d08d; .build/builds/b-20261226-one-launcher-for-linked-af17/review.md)`. Fixed: F1, F2, F3, F6, F7.
-- `Review verify: BLOCK — 3 unresolved (0 not fixed, 3 new from the fixes; 0 broken-example, 2 regression, 1 boundary; ids: F8, F9, F10; 1 limitation(s); codex, latest fixes 89d7fe0..334503b; .build/builds/b-20261226-one-launcher-for-linked-af17/review-verify.md)`. Fixed: F8, F9. F4 and F5 were fixed here and opened again by the next repair.
-- `Review verify: BLOCK — 4 unresolved (3 not fixed, 1 new from the fixes; 2 broken-example, 0 regression, 2 boundary; ids: F4, F5, F10, F11; 1 limitation(s); codex, latest fixes 334503b..f98abed; .build/builds/b-20261226-one-launcher-for-linked-af17/review-verify.md)`. The budget is spent.
-- The ids are this review's own. All five findings of the finish before are closed: F3, F7, F13 and F14 by fixes, F6 by the owner.
+**Open blockers**: 7: broken-example F4, F21, F22; regression F19, F20, F24; boundary F23
+**Non-blocking limitations**: 1: the reviewer read and probed the code in memory and did not run the suite itself
+Review verify: BLOCK — 7 unresolved (1 not fixed, 6 new from the fixes; 3 broken-example, 3 regression, 1 boundary; ids: F4, F19, F20, F21, F22, F23, F24; latest fixes 4fd134d..2561962)
+Fixed in this round: F10, F15, F16, F17, F18.
 
 ## Finish
 **Outcome**: incomplete
-**Candidate**: d9081e7aaa15
-**Intent**: 570de2bc993b (revision 8)
-**Run**: `node scripts/live-launcher.mjs`
+**Candidate**: 67f4e0ed6494
+**Intent**: 7c08ff488f93 (revision 2)
+**Run**: `agent-link setup --dry-run`
 
-"Incomplete" is the lane's word for a review with blocking findings open. The owner authorized pushing and opening the pull request in this state
-(D9: "Accept F10, cap it"). Every check passes, and each open finding is a GitHub issue.
+By the lane's rule the outcome is `incomplete`, because the reviewer counts 11 findings as blocking. By the owner's cap ("1, accept cap") they are filed as
+issues and the pull request is opened with them listed.
 
 ### Examples
 | # | Example (short) | Result | Evidence |
 |---|---|---|---|
-| 1 | Linked Codex, no file in the home changes | superseded → #9 | owner, 2026-12-26 |
-| 2 | Same rules for the command and the zsh launcher | pass | `ex2` |
-| 3 | What cannot be linked is an error, and Codex is not opened | pass | `ex3` |
-| 4 | One server, handed from daemon to daemon | superseded → #10 | owner, 2026-12-26 |
-| 5 | Parity with evidence and a verdict | pass (inspected) | `ex5`: 15 live checks with the real Codex 0.180.0 and a stand-in model, and `sign-in`; the findings document names each item, its result and how it was checked |
-| 6 | An install that is set up stays on Codex's own server | pass | `ex6`, with a stand-in Codex |
-| 7 | README: `agent-link codex` first, zsh setup optional | pass | `ex7` |
-| 8 | Own settings unchanged, new files only where stated | pass | `ex8`; `sign-in` for the owner's `config.toml` |
-| 9 | Linked Codex from bash and zsh; only agent-link's own files are new | pass | `ex9` |
-| 10 | As #11, without the exception | superseded → #11 | owner, 2026-12-26: "accept as limitation" |
-| 11 | One server while used; a daemon restart lets work finish, and windows come back | FAIL in one narrow case | `ex11` and the live restart checks pass; F1 (#51) is a case in which the daemon does not start again |
+| 1 | A new home: checks, plan, yes, and only what it names | pass | `ex1` |
+| 2 | What keeps agent-link from working is named, nothing changes | check passes; F7 #71, F8 #72 open | `ex2` |
+| 3 | Twice, upgrade, uninstall: only unchanged additions go | check passes; F6 #70 open | `ex3`, `package` |
+| 4 | An earlier install is named and left | superseded → #8 | owner, 2026-12-26 |
+| 5 | CODEX_HOME, CLAUDE_CONFIG_DIR, relative socket setting | pass | `ex5` |
+| 6 | One way to answer per recipient | pass | `ex6` |
+| 7 | `--codex-config` and `--approve-tools` | check passes; F9 #73, F10 #74 open | `ex7`, which includes the real Codex 0.180.0 |
+| 8 | #4, and any unit that is not plain stops uninstall | check passes; F1 #66, F2 #67 open | `ex8` |
 
 ### Checks
 | Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
 |---|---|---|---|---|---|---|---|
-| build | pass | 0 | 2026-12-26T09:38:02Z | 2 | 21 | current | `npm run build` |
-| ex2 | pass | 0 | 2026-12-26T09:38:03Z | 2 | 21 | current | `bash -c node\ --test\ test/codex-args.test.mjs\ \&\&\ node\ --test\ --test-name-pattern=\'not\ a\ linked\ session\'\ test/launch.test.mjs` |
-| ex3 | pass | 0 | 2026-12-26T09:38:05Z | 13 | 21 | current | `node --test --test-name-pattern=cannot\ be\ linked\\|too\ long\ for\ a\ socket\\|changed\ under\ a\ running\\|does\ not\ answer\ is\ said test/launch.test.mjs` |
-| ex6 | pass | 0 | 2026-12-26T09:38:18Z | 29 | 21 | current | `bash -c node\ --test\ --test-name-pattern=\'stays\ on\ it\\|chooseServer\'\ test/launch.test.mjs\ \&\&\ node\ --test\ test/install.test.mjs` |
-| ex7 | pass | 0 | 2026-12-26T09:38:47Z | 3 | 21 | current | `node --test test/readme.test.mjs test/skill.test.mjs` |
-| package | pass | 0 | 2026-12-26T09:40:36Z | 11 | 21 | current | `npm run test:package` |
-| ex5 | pass | 0 | 2026-12-26T09:43:22Z | 106 | 25 | current | `bash -c node\ scripts/live-launcher.mjs\ \&\&\ grep\ -c\ \"\^\\|\ \"\ docs/findings-2026-12-26-owned-codex-server.md` |
-| tests | pass | 0 | 2026-12-26T09:40:47Z | 155 | 22 | current | `npm test` |
-| ex8 | pass | 0 | 2026-12-26T09:38:50Z | 1 | 20 | current | `node --test --test-name-pattern=settings\ of\ its\ own\\|no\ more\ than\ a\ state\ directory test/launch.test.mjs` |
-| sign-in | pass | 0 | 2026-12-26T09:51:13Z | 21 | 3 | current | `node --input-type=module -e <one-turn script>` (shortened here; in full in `checks.log`) |
-| stop | pass | 0 | 2026-12-26T09:40:34Z | 1 | 16 | current | `node --test test/cli.test.mjs test/daemon-settings.test.mjs` |
-| ex9 | pass | 0 | 2026-12-26T09:38:51Z | 4 | 11 | current | `node --test --test-name-pattern=from\ bash\ and\ zsh\ it\ opens\\|a\ lone\ SIGTERM\\|finds\ Codex\ past\\|settings\ of\ its\ own test/launch.test.mjs` |
-| answers | pass | 0 | 2026-12-26T09:40:36Z | 1 | 11 | current | `node --test test/codex-answer.test.mjs test/grok-answer.test.mjs test/router.test.mjs` |
-| ex11 | pass | 0 | 2026-12-26T09:38:55Z | 91 | 4 | current | `node --test --test-name-pattern=owned\ Codex\ server\\|daemon\ restart\\|only\ its\ own\\|share\ one\ server\\|agent-link\ stop\\|agent-link\ ensure\\|codex.serve test/launch.test.mjs` |
-| compat | pass | 0 | 2026-12-26T09:40:26Z | 8 | 4 | current | `node --test test/compatibility.test.mjs test/ci.test.mjs test/codex-proxy.test.mjs` |
+| package | pass | 0 | 2026-12-26T11:48:16Z | 17 | 7 | current | `npm run test:package` |
+| build | pass | 0 | 2026-12-26T11:50:30Z | 3 | 4 | current | `npm run build` |
+| ex1 | pass | 0 | 2026-12-26T11:44:25Z | 8 | 6 | current | `node --test --test-name-pattern=\^setup:\ a\ new\ home\\|\^setup:\ the\ question\\|\^setup:\ Grok\ is\\|\^setup:\ two\ agents\\|\^setup\ and\ uninstall\ do\ only test/setup.test.mjs` |
+| ex2 | pass | 0 | 2026-12-26T11:44:33Z | 5 | 6 | current | `node --test --test-name-pattern=\^setup:\ what\ would\ keep\\|\^setup:\ with\ one\ agent test/setup.test.mjs` |
+| ex3 | pass | 0 | 2026-12-26T11:44:38Z | 11 | 6 | current | `node --test --test-name-pattern=\^setup\ twice\\|\^uninstall:\ \\|\^the\ manifest\\|\^setup:\ one\ at\ a\ time\\|\^setup\ and\ uninstall\ do\ only\\|\^the\ write\ guard test/setup.test.mjs` |
+| ex4 | pass | 0 | 2026-12-26T11:18:53Z | 3 | 4 | STALE a3f841a4fda0 | `node --test --test-name-pattern=\^setup\ from\ a\ new\ package\\|\^setup:\ a\ checkout\ install\\|\^uninstall:\ --delete\\|\^launchd\\|\^systemd\\|\^shell\ words test/setup.test.mjs test/services.test.mjs` |
+| ex5 | pass | 0 | 2026-12-26T11:44:53Z | 5 | 6 | current | `bash -c node\ --test\ --test-name-pattern=\'#54\\|its\ defaults\'\ test/launch.test.mjs\ \&\&\ node\ --test\ --test-name-pattern=\'follow\ CODEX_HOME\'\ test/setup.test.mjs` |
+| ex6 | pass | 0 | 2026-12-26T11:44:57Z | 11 | 6 | current | `node --test test/router.test.mjs test/owner-api.test.mjs test/mcp.test.mjs test/stubs.test.mjs test/messaging.test.mjs` |
+| ex7 | pass | 0 | 2026-12-26T11:45:08Z | 18 | 6 | current | `bash -c node\ --test\ --test-name-pattern=\"codex-config\"\ test/setup.test.mjs\ \&\&\ PATH=\"\$HOME/.local/bin:\$PATH\"\ node\ scripts/check-codex-entry.mjs` |
+| tests | pass | 0 | 2026-12-26T11:45:27Z | 169 | 6 | current | `bash -c npm\ run\ build\ \&\&\ npm\ test` |
+| ex8 | pass | 0 | 2026-12-26T11:44:49Z | 3 | 2 | current | `node --test --test-name-pattern=\^setup\ from\ a\ new\ package\\|\^setup:\ a\ checkout\ install\\|\^uninstall:\ --delete\\|\^launchd\\|\^systemd test/setup.test.mjs test/services.test.mjs` |
 
-Source: .build/builds/b-20261226-one-launcher-for-linked-af17/checks.log — 20 check name(s) ran, 0 listed but not run, 5 stale. Current candidate: d9081e7aaa15.
-Latest output per check: ~/Projects/agent-link/.git/worktrees/rel/build-lane/builds/b-20261226-one-launcher-for-linked-af17/output/<name>.log (outside the working tree, never committed).
+Source: .build/builds/b-20261226-reversible-setup-and-one-5352/checks.log — 11 check name(s) ran, 0 listed but not run, 1 stale. Current candidate: 67f4e0ed6494.
+Latest output per check: /Users/tanujsharma/Projects/agent-link/.git/worktrees/su/build-lane/builds/b-20261226-reversible-setup-and-one-5352/output/<name>.log (outside the working tree, never committed).
 
 ### Tests
-- Added in this round: a window that was started from inside another one; socket settings just inside and just outside the new limit, on both systems.
-- The earlier rounds' tests are listed in the finishes above.
+- `test/setup.test.mjs` (new): both commands as programs on homes of their own, with stand-ins for Codex, Claude, launchctl, systemctl and npm. `test/services.test.mjs`,
+  `test/toml.test.mjs` (new): the forms of a service, the reading of `config.toml`. `scripts/check-codex-entry.mjs` (new): the entry with the real Codex, no model turn.
+- `test/guard.mjs`, `test/sockets.cjs`, `test/codex-home.mjs` (new): no test writes outside its folder or reaches a real Codex or Claude folder; `test/ci.test.mjs` checks that they are loaded.
+- `test/launch.test.mjs`, `test/router.test.mjs`, `test/readme.test.mjs`, `test/packed.mjs`: extended for the homes and the relative socket (#54, #56), the request texts, the
+  README's new steps, and both commands from the packed install.
 
 ### Intent changes since the brief
-- D1 to D9. New since the last finish: D8 (the limit of the rule about proof) and D9 (the cap), both on the owner's "Accept F10, cap it".
+D1, D2, D3 (see Decisions): the owner's "1, accept cap". #8 replaces #4.
 
 ### Limitations
-- Open findings, each narrow, filed and not fixed: F1 #51, F2 #52, F3 #53, F4 #54 (the reasoning is in Working notes). F4 is a regression of this build.
-- By the owner's decisions: a window does not come back if Codex was replaced in place by an unverified release (#11), and the rule about proof does
-  not cover a program of the same user that races agent-link within the instant in which it creates a file.
-- A socket setting (`AGENT_LINK_SOCKET`) needs a folder of at most 93 bytes on macOS and 97 on Linux. Every default path fits.
-- A turn longer than about 100 s after a restart: Codex stops reconnecting, and the window needs one Enter on "Try again" (seen live once, 137 s).
-- Not verified: a real Codex on Linux or WSL2, from npm or Homebrew, and `agent-link codex` on Codex's own server with a real Codex.
+- Open, by the owner's cap, each with an issue: F1 #66, F2 #67, F3 #68, F4 #69, F6 #70, F7 #71, F8 #72, F9 #73, F10 #74, F11 #75, F12 #76. F1 can delete messages, but only for a LaunchAgent that somebody edited by hand with a numeric character reference in its path.
+- The incident with the owner's real Codex server (Working notes): four sessions, one model turn each. No such session has appeared since.
+- A hand-edited service has to be removed by its owner before uninstall goes on, also one that never starts the daemon.
+- Not tried: setup by a person with the real Claude Code; that Claude Code reads its session list and skills under `CLAUDE_CONFIG_DIR`.
 
 ### Review
-**Open blockers**: 1 broken-example (F1), 1 regression (F4), 2 boundary (F2, F3)
-**Non-blocking limitations**: 2 (sign-in was stale then and has run since; no Linux check in the review)
-- One full review, not `--verify`, because the intent changed (D8, D9). It is the last round, by the owner's cap.
-- `Review: BLOCK — 4 blocking finding(s) (codex, base 8f5d08d; .build/builds/b-20261226-one-launcher-for-linked-af17/review.md)`
-- No repair followed, so there was nothing to verify. The review before this one is closed: F5, F4 and F11 by fixes, F10 by the owner.
+**Open blockers**: 11, filed as issues: broken-example F1, F2, F6, F7, F8, F9, F10; boundary F3, F4, F11, F12; regression none
+**Non-blocking limitations**: 1: the reviewer read and probed the code in memory and did not run the suite itself
+Review: BLOCK — 12 blocking finding(s) (codex, base 047d9a4)
+Review verify: BLOCK — 11 unresolved (11 not fixed, 0 new from the fixes; 7 broken-example, 0 regression, 4 boundary; ids: F1, F2, F3, F4, F6, F7, F8, F9, F10, F11, F12; latest fixes e408ae8..e513df2)
+F5 is fixed: the plan of uninstall lists the copies of `config.toml` that it deletes. The full review was due because the intent changed; the earlier rounds are in the earlier finishes.

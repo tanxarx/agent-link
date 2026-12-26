@@ -1,5 +1,6 @@
 // Boundary owner: scripts/compare-codex.mjs's verdict on union definitions where agent-link uses one variant
 // (UserInput text sent, ThreadItem agentMessage read), on synthetic saved surfaces (no Codex binary).
+import './sockets.cjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';

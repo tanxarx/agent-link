@@ -2,6 +2,8 @@
 // function, and the scheduler step a test can run. Catches: two daemons sharing state through process.env, a tool
 // call attributed to the wrong endpoint, a step that does not expire while paused, and an advertised method list that
 // drifts from the handlers. Never sets process.env; never sleeps for a step.
+import './sockets.cjs';
+import './codex-home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';

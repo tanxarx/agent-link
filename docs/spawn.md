@@ -15,6 +15,8 @@ node dist/cli.js kill w1 --json
 **macOS only for now.** On other systems `spawn` prints `{"state": "unsupported", "code": "WORKERS_UNSUPPORTED", …}` and exits 1
 before it starts a daemon, reserves a name or creates anything ([why](platforms.md#what-is-different-on-linux)). Messaging is unaffected.
 
+Workers need agent-link's entry in Codex's configuration: [`agent-link setup --codex-config`](setup.md#the-entry-in-codexs-configuration-optional) adds it.
+
 ## spawn
 
 ```

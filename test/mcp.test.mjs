@@ -1,5 +1,7 @@
 // Protocol owner: real SDK stdio client -> production MCP server -> real daemon identity gate.
 // Sender claims inside model arguments must never become native transport metadata.
+import './sockets.cjs';
+import './codex-home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
