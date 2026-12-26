@@ -160,7 +160,9 @@ cat ~/.local/state/agent-link/daemon.log
 
 **Expect** that `agent-link ensure` started the daemon without any clean-up by hand, that the four earlier messages are still there, and
 that the log shows no repeating error. A `stub socket collision` that does not come back is harmless: process numbers start again
-after a shutdown. Repeat step 5 with `PONG-44` and `PONG-45`, and step 6.
+after a shutdown. Repeat step 5 with `PONG-44` and
+`PONG-45`: `agent-link trace` now shows **eight** messages, the four earlier ones and four new ones, with all four requests answered.
+Then repeat step 6.
 
 ## 8. Take it out
 
