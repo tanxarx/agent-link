@@ -62,4 +62,75 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
 - Its verify left six open, two of them new. Their common causes were fixed by structure: the daemon itself decides about stopping with
   new windows held off (F1); it knows its windows by process, since the launcher becomes Codex; a server's record goes only when its end
   is certain (F4, F9, F10); one probe through the proxy covers every kind of server (F5); the live script ends only recorded processes (F11).
+- State: the repair budget is spent with F1, F12, F13, F14, F15 and F16 open. Nothing is pushed and no PR is open.
+- Next, on the go-ahead, each small and local: F12 send no signal at all when the recorded process is already gone (first: it can hit
+  a stranger); F16 compare program, version and home, not only the short name; F14 compare `codex.backend` in config.json with the
+  backend the daemon really uses; F13 forget the claim on a path once it was cleared; F15 make `pid` optional and return the server's
+  pid again; F1 refuse to stop a daemon too old to say whether a window is open. Then checks, `sign-in`, `build-review --verify`, PR.
 - Found live: a launcher that becomes Codex must not be the daemon's parent, or a dead daemon stays a zombie and looks alive.
+
+## Finish
+**Outcome**: incomplete
+**Candidate**: 08d021abdc4d
+**Intent**: c36bcaca0bd5 (revision 2)
+**Run**: `node scripts/live-launcher.mjs`
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | Linked Codex from bash and zsh, in the folder, with its exit status | pass | `ex1` |
+| 2 | Same rules for the command and the zsh launcher | pass | `ex2` |
+| 3 | What cannot be linked is an error, and Codex is not opened | pass, with F14 open | `ex3`; F14 is a case it does not cover |
+| 4 | One server, never ended while used, nothing left | pass, with F12, F13 and F16 open | `ex4`; the findings are cases it does not cover |
+| 5 | Parity with evidence and a verdict | pass (inspected) | `ex5`: 14 live checks with the real Codex and a stand-in model. I read the findings document against that output: each parity item has a result and how it was checked, and the differences and unverified items are named |
+| 6 | An install that is set up stays on Codex's own server | pass | `ex6`, with a stand-in Codex |
+| 7 | README: `agent-link codex` first, zsh setup optional | pass | `ex7` |
+| 8 | Own settings unchanged, new files only where stated | pass | `ex8` |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| build | pass | 0 | 2026-12-26T02:27:49Z | 2 | 6 | current | `npm run build` |
+| ex1 | pass | 0 | 2026-12-26T02:27:51Z | 4 | 6 | current | `node --test --test-name-pattern=from\ bash\ and\ zsh\ it\ opens\\|a\ lone\ SIGTERM\\|finds\ Codex\ past test/launch.test.mjs` |
+| ex2 | pass | 0 | 2026-12-26T02:27:55Z | 2 | 6 | current | `bash -c node\ --test\ test/codex-args.test.mjs\ \&\&\ node\ --test\ --test-name-pattern=\'not\ a\ linked\ session\'\ test/launch.test.mjs` |
+| ex3 | pass | 0 | 2026-12-26T02:27:57Z | 3 | 6 | current | `node --test --test-name-pattern=cannot\ be\ linked\\|too\ long\ for\ a\ socket test/launch.test.mjs` |
+| ex4 | pass | 0 | 2026-12-26T02:28:00Z | 61 | 6 | current | `node --test --test-name-pattern=owned\ Codex\ server\\|share\ one\ server\\|agent-link\ stop\\|agent-link\ ensure test/launch.test.mjs` |
+| ex6 | pass | 0 | 2026-12-26T02:29:01Z | 29 | 6 | current | `bash -c node\ --test\ --test-name-pattern=\'stays\ on\ it\'\ test/launch.test.mjs\ \&\&\ node\ --test\ test/install.test.mjs` |
+| ex7 | pass | 0 | 2026-12-26T02:29:31Z | 3 | 6 | current | `node --test test/readme.test.mjs test/skill.test.mjs` |
+| package | pass | 0 | 2026-12-26T02:29:33Z | 13 | 6 | current | `npm run test:package` |
+| ex5 | pass | 0 | 2026-12-26T02:29:46Z | 138 | 6 | current | `bash -c node\ scripts/live-launcher.mjs\ \&\&\ grep\ -c\ \"\^\\|\ \"\ docs/findings-2026-12-26-owned-codex-server.md` |
+| tests | pass | 0 | 2026-12-26T02:32:06Z | 153 | 5 | current | `npm test` |
+| ex8 | pass | 0 | 2026-12-26T02:32:05Z | 1 | 5 | current | `node --test --test-name-pattern=settings\ of\ its\ own test/launch.test.mjs` |
+| sign-in | pass | 0 | 2026-12-26T01:34:44Z | 23 | 1 | STALE 2508de22d32c | `node scripts/live-launcher.mjs --sign-in` |
+| stop | pass | 0 | 2026-12-26T02:32:04Z | 1 | 1 | current | `node --test test/cli.test.mjs test/daemon-settings.test.mjs` |
+
+Source: .build/builds/b-20261226-one-launcher-for-linked-af17/checks.log — 13 check name(s) ran, 0 listed but not run, 1 stale. Current candidate: 08d021abdc4d.
+Latest output per check: ~/Projects/agent-link/.git/worktrees/rel/build-lane/builds/b-20261226-one-launcher-for-linked-af17/output/<name>.log (outside the working tree, never committed).
+
+### Tests
+- Added `test/codex-args.test.mjs`: every command line runs through the TypeScript rules and the generated zsh launcher.
+- Added `test/launch.test.mjs` with `test/fixtures/codex/codex`, a stand-in Codex: launch, refusals, discovery, server life, stop.
+- Added `scripts/live-launcher.mjs` and `scripts/terminal.py`: the real Codex in plain terminals.
+- Extended the CLI, README, skill, package and packed-install tests.
+
+### Intent changes since the brief
+- D1 (rev 2): the zsh launcher keeps today's behaviour, from the orchestrating session's direction.
+- D2 (rev 2): example 8 added, implied by #1.
+
+### Limitations
+- **Open blocker F12**: ending a recorded server can signal an unrelated process group if that server's pid was reused.
+- **Open blocker F16**: two Codex homes whose seven-digit names collide would share a server, so possibly an account.
+- **Open blocker F14**: a changed `codex.backend` is ignored while a running daemon still uses the old one.
+- **Open blocker F13**: a dangling link that someone puts at a cleared socket path can be removed.
+- **Open blocker F15**: `codex.serve` now needs `pid` and no longer returns the server's. It was never released.
+- **Open blocker F1**: `agent-link stop` on a daemon from before this version cannot see a window that has no session yet.
+- `sign-in` passed on an earlier commit of this build and is stale. It uses the owner's account, so it runs again on the final code.
+- Not verified: Linux and WSL2 with a real Codex, Codex from npm or Homebrew, and `agent-link codex` on Codex's own server with a real Codex.
+
+### Review
+**Open blockers**: 3 boundary (F1, F12, F13), 3 regression (F14, F15, F16)
+**Non-blocking limitations**: 2 (the review did not rerun tests; `sign-in` is stale)
+- Full review 1: `Review: BLOCK — 9 blocking finding(s)`. Fixed, or answered by D1 and D2.
+- Full review 2, due after the intent change: `Review: BLOCK — 8 blocking finding(s)`
+- `Review verify: BLOCK — 6 unresolved (3 not fixed, 3 new from the fixes; 3 broken-example, 1 regression, 2 boundary; ids: F1, F4, F5, F9, F10, F11; 1 limitation(s))`
+- `Review verify: BLOCK — 6 unresolved (1 not fixed, 5 new from the fixes; 0 broken-example, 3 regression, 3 boundary; ids: F1, F12, F13, F14, F15, F16; 2 limitation(s))`
