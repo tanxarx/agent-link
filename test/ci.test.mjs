@@ -31,15 +31,17 @@ test('CI: partitions cover new and repeated cases exactly once, and ordinary imp
   for (const bad of ['1/1', '-1/2', '0/0', 'wrong']) assert.throws(() => register(bad));
 });
 
-/** The workflow's own test step in a folder with these test files. `log()` is what has come out so far. */
+/** The workflow's own test step for this job (`packed`: the package jobs) in a folder with these test files. `log()` is what has come out so far. */
 function step(t, part, files, env = {}) {
   mkdirSync('.build/runtime', { recursive: true, mode: 0o700 });
   const dir = mkdtempSync(resolve('.build/runtime/ci-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
   cpSync('.github', join(dir, '.github'), { recursive: true }); mkdirSync(join(dir, 'test'));
-  for (const [file, body] of Object.entries(files)) writeFileSync(join(dir, `test/${file}.test.mjs`), `import { test } from 'node:test'; ${body}`);
-  const script = /- name: Test\n +shell: bash\n +run: \|\n((?: {10}.*\n|\n)+)/.exec(readFileSync('.github/workflows/ci.yml', 'utf8'))[1].replaceAll('${{ matrix.part }}', part);
+  for (const [file, body] of Object.entries(files)) writeFileSync(join(dir, `test/${part === 'packed' ? file : file + '.test'}.mjs`), `import { test } from 'node:test'; ${body}`);
+  writeFileSync(join(dir, 'tanxarx-agent-link-0.0.0.tgz'), '');
+  const named = part === 'packed' ? 'Install and exercise the package' : 'Test', workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
+  const script = new RegExp(`- name: ${named}\\n(?: +env:\\n(?: {10}.*\\n)+)? +shell: bash\\n +run: \\|\\n((?: {10}.*\\n|\\n)+)`).exec(workflow)[1].replaceAll('${{ matrix.part }}', part);
   const { NODE_TEST_CONTEXT, ...rest } = process.env; // this process's own runner
-  const run = spawn('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], { cwd: dir, detached: true, env: { ...rest, ...env }, stdio: ['ignore', 'pipe', 'inherit'] });
+  const run = spawn('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], { cwd: dir, detached: true, env: { ...rest, RUNNER_TEMP: dir, ...env }, stdio: ['ignore', 'pipe', 'inherit'] });
   t.after(() => { try { process.kill(-run.pid, 'SIGKILL'); } catch {} });
   let log = ''; run.stdout.on('data', d => { log += d; });
   return { run, log: () => log, exit: new Promise(done => run.once('close', done)) };
@@ -54,6 +56,17 @@ for (const part of ['other', 'linux']) test(`CI: a test that hangs is named in t
   // Read while everything still runs, so nothing here was flushed by an exit.
   assert.equal(run.exitCode, null); assert.ok(named('b.test.mjs: first hang') && named('c.test.mjs: second hang'), log());
   assert.match(log(), /^ok 1 - quick$/m); assert.doesNotMatch(log(), /running after \d+ s: a\.test/);
+});
+
+test('CI: a package job names the test that hangs too, and fails when one fails', async t => {
+  const { run, log } = step(t, 'packed', { packed: "test('installs', () => {}); test('daemon hangs', () => new Promise(() => setInterval(() => {}, 1000)));" }, { AGENT_LINK_CI_QUIET: '500' });
+  const named = () => /^# Still running after \d+ s: packed\.mjs: daemon hangs$/m.test(log());
+  for (const end = Date.now() + 30_000; Date.now() < end && !named(); ) await new Promise(r => setTimeout(r, 50));
+  assert.equal(run.exitCode, null); assert.ok(named(), log()); assert.match(log(), /^ok 1 - installs$/m);
+  assert.equal(await step(t, 'packed', { packed: "test('good', () => {});" }).exit, 0);
+  assert.equal(await step(t, 'packed', { packed: "test('good', () => {}); test('bad', () => { throw new Error('no'); });" }).exit, 1);
+  // Nothing else in the workflow runs tests past the two files that do this.
+  assert.doesNotMatch(readFileSync('.github/workflows/ci.yml', 'utf8'), /node --test|npm (run )?test/);
 });
 
 test('CI: a job passes only when every test passed; the Linux job may also skip one, with a printed reason', async t => {

@@ -15,12 +15,14 @@ if (process.argv[2] === 'linux') {
 mkdirSync('.build', { recursive: true });
 const scratch = mkdtempSync('.build/ci-');
 const quiet = Number(process.env.AGENT_LINK_CI_QUIET ?? 120_000);
+const said = new Map();
 const slow = setInterval(() => {
   for (const file of readdirSync(scratch).filter(f => f.endsWith('.json'))) {
     let now; try { now = JSON.parse(readFileSync(join(scratch, file), 'utf8')); } catch { continue; } // being written, or just ended
-    if (Date.now() - now.at >= quiet) console.log(`# Still running after ${Math.round((Date.now() - now.at) / 1000)} s: ${now.what}`);
+    if (Date.now() - Math.max(now.at, said.get(file) ?? 0) < quiet) continue;
+    said.set(file, Date.now()); console.log(`# Still running after ${Math.round((Date.now() - now.at) / 1000)} s: ${now.what}`);
   }
-}, quiet);
+}, quiet / 4);
 try {
   const paths = inputs.map(({ file, lane }, i) => {
     const path = join(scratch, `worker-${i}.mjs`), running = new URL('./running.mjs', import.meta.url);

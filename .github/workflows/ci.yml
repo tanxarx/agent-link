@@ -74,11 +74,13 @@ jobs:
           - { os: macos-26-intel, node: 22.13.0 }
           - { os: mini-tart, node: 24 }
     steps:
-      # The test and the README it follows; neither the source nor its dependencies.
+      # The test, what runs it, and the README it follows; neither the source nor its dependencies.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: test
+          sparse-checkout: |
+            test
+            .github
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
@@ -92,9 +94,10 @@ jobs:
         env:
           AGENT_LINK_PACK_DIR: ${{ runner.temp }}/p
           AGENT_LINK_COMMIT: ${{ github.sha }}
+        shell: bash
         run: |
           test ! -e node_modules && test ! -e src
-          AGENT_LINK_TARBALL=$(ls "$RUNNER_TEMP"/tanxarx-agent-link-*.tgz) node --test --test-reporter=tap test/packed.mjs
+          AGENT_LINK_TARBALL=$(ls "$RUNNER_TEMP"/tanxarx-agent-link-*.tgz) node .github/test.mjs packed | node .github/log.mjs packed
 
   # Prepare this binary once, in parallel with the JS build. Only spawn needs it.
   tmux:
