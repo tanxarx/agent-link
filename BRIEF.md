@@ -75,4 +75,72 @@ without losing settings or messages, and each agent that receives a request is t
 - Found with the real Codex: `codex mcp add` puts a new table before a comment at the end of the file, so the block has no closing line; and a
   lone `[mcp_servers.agent-link.tools.…]` table keeps Codex from starting, so the block stays when a setting for the entry stands beside it.
 - Done: paths and homes, setup, uninstall, the manifest, request texts, instructions, README, `docs/setup.md`, packed test. Each example has its
-  `exN` check. Next: `build-review`, repairs, Finish, push, pull request, CI and the connector.
+  `exN` check.
+- Stopped 2026-12-26 with the repair budget spent and F4, F10, F15-F18 open. Not pushed, no pull request. Proposed repairs, a few lines each: F4, F10:
+  compare again after `acquireLock` in every case, and take the final list of copies after the removal; F15: for `agent-linkd`, count every
+  position except as an argument of cp, mv, rm, ln, tar and the like; F16: expand `%` only for systemd; F17: split at `;&|` only inside a shell
+  command; F18: no limit on the length of a bare key (a sticky regular expression). Then checks, a review and a new Finish.
+
+## Finish
+**Outcome**: incomplete
+**Candidate**: affc933498fe
+**Intent**: 03783856f8f6 (revision 1)
+**Run**: `agent-link setup --dry-run`
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | A new home: checks, plan, yes, and only what it names | pass | `ex1` |
+| 2 | What keeps agent-link from working is named, nothing changes | pass | `ex2` |
+| 3 | Twice, upgrade, uninstall: only unchanged additions go | check passes; F4 and F10 open | `ex3`, `package` |
+| 4 | An earlier install is named and left; a service stops uninstall | check passes; F15, F16 and F17 open | `ex4` |
+| 5 | CODEX_HOME, CLAUDE_CONFIG_DIR, relative socket setting | pass | `ex5` |
+| 6 | One way to answer per recipient | pass | `ex6` |
+| 7 | `--codex-config` and `--approve-tools` | check passes; F18 open | `ex7`, which includes the real Codex 0.180.0 |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| package | pass | 0 | 2026-12-26T10:56:30Z | 15 | 4 | current | `npm run test:package` |
+| build | pass | 0 | 2026-12-26T11:01:12Z | 1 | 2 | current | `npm run build` |
+| ex1 | pass | 0 | 2026-12-26T10:52:47Z | 6 | 3 | current | `node --test --test-name-pattern=\^setup:\ a\ new\ home\\|\^setup:\ the\ question\\|\^setup:\ Grok\ is\\|\^setup:\ two\ agents\\|\^setup\ and\ uninstall\ do\ only test/setup.test.mjs` |
+| ex2 | pass | 0 | 2026-12-26T10:52:53Z | 4 | 3 | current | `node --test --test-name-pattern=\^setup:\ what\ would\ keep\\|\^setup:\ with\ one\ agent test/setup.test.mjs` |
+| ex3 | pass | 0 | 2026-12-26T10:52:57Z | 7 | 3 | current | `node --test --test-name-pattern=\^setup\ twice\\|\^uninstall:\ \\|\^the\ manifest\\|\^setup:\ one\ at\ a\ time\\|\^setup\ and\ uninstall\ do\ only\\|\^the\ write\ guard test/setup.test.mjs` |
+| ex4 | pass | 0 | 2026-12-26T10:53:04Z | 4 | 3 | current | `node --test --test-name-pattern=\^setup\ from\ a\ new\ package\\|\^setup:\ a\ checkout\ install test/setup.test.mjs` |
+| ex5 | pass | 0 | 2026-12-26T10:53:08Z | 3 | 3 | current | `bash -c node\ --test\ --test-name-pattern=\'#54\\|its\ defaults\'\ test/launch.test.mjs\ \&\&\ node\ --test\ --test-name-pattern=\'follow\ CODEX_HOME\'\ test/setup.test.mjs` |
+| ex6 | pass | 0 | 2026-12-26T10:53:12Z | 12 | 3 | current | `node --test test/router.test.mjs test/owner-api.test.mjs test/mcp.test.mjs test/stubs.test.mjs test/messaging.test.mjs` |
+| ex7 | pass | 0 | 2026-12-26T10:53:23Z | 14 | 3 | current | `bash -c node\ --test\ --test-name-pattern=\"codex-config\"\ test/setup.test.mjs\ \&\&\ PATH=\"\$HOME/.local/bin:\$PATH\"\ node\ scripts/check-codex-entry.mjs` |
+| tests | pass | 0 | 2026-12-26T10:53:37Z | 172 | 3 | current | `bash -c npm\ run\ build\ \&\&\ npm\ test` |
+
+Source: .build/builds/b-20261226-reversible-setup-and-one-5352/checks.log — 10 check name(s) ran, 0 listed but not run, 0 stale. Current candidate: affc933498fe.
+Latest output per check: /Users/tanujsharma/Projects/agent-link/.git/worktrees/su/build-lane/builds/b-20261226-reversible-setup-and-one-5352/output/<name>.log (outside the working tree, never committed).
+
+### Tests
+- `test/setup.test.mjs` (new): setup and uninstall as programs, each on a home of its own, with stand-ins for Codex, Claude, launchctl, systemctl and npm.
+- `test/guard.mjs`, `test/setup-home.mjs` (new): every write outside the test's folder is refused and fails the test.
+- `test/toml.test.mjs` (new): the TOML reader. `scripts/check-codex-entry.mjs` (new): the entry with the real Codex, no model turn.
+- `test/launch.test.mjs`, `test/router.test.mjs`, `test/readme.test.mjs`, `test/packed.mjs`: extended for the homes and the relative socket (#54, #56), the
+  request texts, the README's new steps, and both commands from the packed install.
+
+### Intent changes since the brief
+none
+
+### Limitations
+- Open findings, all blocking by the review's rule, none seen with ordinary paths and nothing else writing at the same moment:
+  - F4 (broken-example): a changed copy of `config.toml` that is changed back while uninstall takes the daemon's lock is deleted although the preview said that it stays.
+  - F10 (broken-example): a copy that is changed in that same moment stays without being named.
+  - F15 (broken-example): a service that runs `agent-linkd` behind another program such as `nice` is not recognised, so uninstall goes on.
+  - F16 (regression): a LaunchAgent for another state directory whose path has a `%` counts as this one, so uninstall refuses.
+  - F17 (broken-example): a systemd unit with an unquoted `&` in the state directory is not recognised, so uninstall goes on.
+  - F18 (broken-example): `--codex-config` refuses a configuration with a bare key of more than 1,000 characters.
+- Not tried: setup by a person with the real Claude Code; that Claude Code reads its session list and skills under `CLAUDE_CONFIG_DIR` (from its documentation); Linux (CI has not run).
+- Someone who runs `agent-link codex` without setup keeps Grok discovery on, as today.
+
+### Review
+**Open blockers**: 6: broken-example F4, F10, F15, F17, F18; regression F16; boundary none
+**Non-blocking limitations**: 1: the reviewer read and probed the code in memory and did not run the suite itself
+Review: BLOCK — 11 blocking finding(s) (codex, base 047d9a4)
+Review verify: BLOCK — 8 unresolved (5 not fixed, 3 new from the fixes; ids: F1, F4, F8, F10, F11, F12, F13, F14; latest fixes a32fd71..6c6c6c8)
+Review verify: BLOCK — 6 unresolved (2 not fixed, 4 new from the fixes; ids: F4, F10, F15, F16, F17, F18; latest fixes 6c6c6c8..4fd134d)
+Fixed: F1, F8, F9, F13 (a TOML reader decides), F2 (what is on disk counts), F3, F14 (services), F5, F6, F7 (refused before a change), F11 (test guard), F12 (exact undo).
+
