@@ -2,7 +2,7 @@
 **Build**: b-20261226-one-launcher-for-linked-af17
 **Format**: 1
 **Started**: 2026-12-26 · **Owner's words**: "go ahead … let it implement all of the things. Have a license which says people can use it, kind of giving them a free product."
-**Intent revision**: 1
+**Intent revision**: 2
 **Source**: ~/Projects/mac-setup/agent-link/agent-link-release-plan.md @ 6c20980e3e7678ae0441d212195e59cdacde7bfe
 
 ## Goal
@@ -24,8 +24,13 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
 6. Given an install that already has agent-link in Codex's configuration, when this version is deployed, then its zsh launcher, workers
    and `agent-link codex` stay on Codex's own server, and a setting chooses either one.
 7. Given the README, when a new reader follows it, then `agent-link codex` is how Codex is opened, and the zsh setup is optional and works.
+8. Given a home with shell startup files and Codex and Claude settings, when `agent-link codex` runs there, then none of those files
+   changes, and what is new lies in agent-link's own state directory (by default inside the home) and in Claude's session list.
+   (added 2026-12-26: says exactly what #1 means by "no file in the home changes")
 
 ## Constraints
+- The generated zsh launcher keeps behaving as it does today for the people who use it: the shared rules decide what is linked and
+  with which arguments, but it gets no new message and no new refusal (its `-p` included).
 - The owner's live daemon, mailbox, Codex background server, `config.toml` and sign-in files are never changed, joined or restarted.
 - Codex's trust and approval choices stay with the user. No approval default that only tests used reaches a user's session.
 - Never open an unlinked session after a link failure. Never stop a server or daemon that a session uses.
@@ -40,11 +45,15 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
 - Real sessions are checked on macOS only. Linux is covered with a stand-in Codex until step 7.
 
 ## Decisions
-- none
+- D1 (2026-12-26, rev 2): orchestrating session's direction for this step ("must keep behaving as it does today"), which the builder
+  had left out: the zsh launcher constraint. The new notes and refusals belong to `agent-link codex`.
+- D2 (2026-12-26, rev 2): builder — example 8 added, implied by #1. No example was edited.
 
 ## Working notes
 - Directions for this step come from the orchestrating session, acting on the owner's words above.
 - The experiment and a first version came before this brief was committed; no code was committed before it.
 - The default for an owned server has no pre-approval of agent-link's tools: `live-peers.mjs` is the only place that sets it, and the plan
   says not to copy it. Codex asks natively instead. The owner may want to reverse this in step 4.
+- Review 1 blocked with nine findings. F1, F5-F9 were real and are fixed. F2 came from the wording of #1 (see 8), F3 and F4 from the
+  missing constraint (see D1). The second full review is due because the intent changed and the fixes added the reaper and stable names.
 - Found live: a launcher that becomes Codex must not be the daemon's parent, or a dead daemon stays a zombie and looks alive.
