@@ -28,8 +28,12 @@ export function buildOf(root: string): Build {
   if (existsSync(join(root, '.git'))) return checkoutBuild(root);
   try { return JSON.parse(readFileSync(join(root, 'commit.json'), 'utf8')); } catch { return { release: false }; }
 }
+/** The folder agent-link runs from, and what it is. Asked once, the first time: a checkout can move on under a running daemon. */
+export const installRoot = fileURLToPath(new URL('../', import.meta.url));
+let started: Build | undefined;
+export const ownBuild = (): Build => started ??= buildOf(installRoot);
 /** `0.4.0` for a release; otherwise the commit too, so a report says which code it is about. */
-export function describeVersion(root = fileURLToPath(new URL('../', import.meta.url))): string {
+export function describeVersion(root = installRoot): string {
   const { release, commit, modified } = buildOf(root);
   if (release) return version;
   return `${version} (development, ${commit ? commit.slice(0, 12) : 'commit unknown'}${modified ? ', modified' : ''})`;

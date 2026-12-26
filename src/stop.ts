@@ -12,8 +12,8 @@ const LAUNCHD = '\nIf launchd runs this daemon, restart it there instead: launch
 export type Stopped = { pid?: number; servers: number; cut: string[]; kept: string[] };
 /** `agent-link stop`: stops the daemon that this state directory's own record names, which has its Codex servers ended first (one that does not answer cannot: they then end as after a crash). Without
  * `force` only if nothing uses them, and not being able to tell counts as in use. The daemon itself decides, with new
- * connections held off, so none can slip in. */
-export async function stopDaemon(dir: string, force = false, wait = 30_000): Promise<Stopped> {
+ * connections held off, so none can slip in. `mail`: queued messages count as in use too. */
+export async function stopDaemon(dir: string, force = false, wait = 30_000, mail = false): Promise<Stopped> {
   const path = join(dir, 'daemon.json');
   const file = await lstat(path).catch(e => { if (e.code === 'ENOENT') return; throw e; });
   if (file && (!file.isFile() || file.uid !== process.getuid?.())) throw new Error(`unsafe daemon ownership record: ${path}`);
@@ -24,7 +24,7 @@ export async function stopDaemon(dir: string, force = false, wait = 30_000): Pro
     // The daemon's own record says where it listens; a socket setting in this shell may be about another one.
     // The path has to be that daemon's socket still: another one may have been put there since.
     const tools = record.sockets?.[0], there = tools && await lstat(tools.path).then(f => f.isSocket() && f.ino === tools.inode && (tools.born === undefined || f.birthtimeMs === tools.born), () => false);
-    const answer = await (there ? call(tools.path, { method: 'daemon.stop', force }, wait) : Promise.reject(new Error('the socket in its record is not there any more'))).catch(error => ({ error }));
+    const answer = await (there ? call(tools.path, { method: 'daemon.stop', force, ...(mail ? { mail } : {}) }, wait) : Promise.reject(new Error('the socket in its record is not there any more'))).catch(error => ({ error }));
     if (answer.error) {
       const old = answer.error.code === 'UNKNOWN_METHOD';
       cut = [old ? `the daemon (process ${pid}) is from an older agent-link and cannot say which Codex windows are open` : `the daemon (process ${pid}) does not say what it is doing: ${answer.error.message}`];
