@@ -57,4 +57,11 @@ and how to check that it worked; `status` counts real agents; `restart`, `logs` 
   opened on his word. `build-lane start` refused to start over it, and `--archive-open` refuses a git-ignored folder, so it was archived
   unchanged with the step in `CLAUDE.md` (`mv` and `git rm --cached`), on the orchestrating session's direction. It is also in git at `6ecc94c`.
 - Seam with step 4: `src/paths.ts` gets exactly two lines after the `toolSocket` line, which itself is not touched. That file is theirs.
-- The plan, as it goes: see the commits. Next step: the interface commit (`paths.ts`, `redact.ts`, `look.ts`).
+- PR #55 is merged (`8a54cb4`, head `6ecc94c`, where this branch starts), so the PR targets `main` and no merge is needed unless `main` moves.
+- Where things are: `src/look.ts` opens everything and only reads; `src/doctor.ts` gathers `Facts` once, and `CHECKS` is a list of independent
+  functions over them; `src/redact.ts` has the one `redact` function and the `say` template, which takes no unmarked string;
+  `src/operate.ts` is `restart` and `logs`; `src/exchange.ts` is `test`; `test/stand-ins.mjs` holds the stand-ins that `messaging.test.mjs` had.
+- **After both branches are merged**, the check "what did setup install, and is it still intact" plugs in here: read the manifest through
+  step 4's read-only function in `gather` (add a field to `Facts`), and add `{ name: 'setup', run: setup }` to `CHECKS`. New codes go in
+  `docs/troubleshooting.md` (a test checks that). Nothing about their manifest is assumed here.
+- `restart` refuses while a message is queued, because a session has to join again after a restart and a queued message for it can fail then.
