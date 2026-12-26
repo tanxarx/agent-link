@@ -1,5 +1,5 @@
 // `agent-link restart` and `agent-link logs`. Stopping is src/stop.ts and starting is src/ensure.ts; nothing here signals a process.
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { known, launchdJob } from './doctor.js';
 import { ensureDaemon } from './ensure.js';
@@ -20,7 +20,7 @@ export async function restartCommand(args: string[]): Promise<number> {
   const dir = stateDir(), before = await ask('hello'), job = launchdJob();
   const record = look.json(join(dir, 'daemon.json')).value, own = record && ['same', 'unknown'].includes(look.observe({ pid: record.pid, start: record.start })) && record.sockets?.[0]?.path;
   // The stop goes by the record in the state directory, everything else by the socket: both have to be the same daemon.
-  if (own ? look.real(own) !== look.real(resolve(toolSocket())) : before)
+  if (own ? (own !== toolSocket() && !look.same(own, toolSocket())) || (before?.build && before.build.process !== record.pid) : before)
     throw new Error(`nothing was restarted: AGENT_LINK_SOCKET (${toolSocket()}) and the state directory (${dir}) belong to two different daemons. Unset one of AGENT_LINK_SOCKET and AGENT_LINK_STATE, or set both for the same daemon`);
   const queued = (await ask('status'))?.queued ?? 0;
   // The daemon looks at its queue again itself when it is asked to stop. One from before that would not.
@@ -33,6 +33,8 @@ export async function restartCommand(args: string[]): Promise<number> {
   let trouble: unknown; await ensureDaemon().catch(error => { trouble = error; });
   const now = await ask('hello'), status = await ask('status');
   if (!now) throw new Error(`${pid ? `the daemon (process ${pid}) was stopped, messages are kept in ${dir}, and ` : ''}no daemon answers: ${trouble instanceof Error ? trouble.message : 'see agent-link logs'}`);
+  const next = look.json(join(dir, 'daemon.json')).value?.pid;
+  if (now.build && next !== now.build.process) throw new Error(`${pid ? `the daemon (process ${pid}) was stopped, messages are kept in ${dir}, and ` : ''}the daemon that answers at ${toolSocket()} is not the one of that state directory. Unset AGENT_LINK_SOCKET and run agent-link ensure`);
   console.log(`${pid ? `Restarted the agent-link daemon (process ${pid} ended)` : 'No agent-link daemon was running; started one'}: version ${now.version}${now.build ? `, process ${now.build.process}` : ''}.\nMessages are kept${status?.unknown ? `; ${status.unknown} uncertain, not sent again` : ''}. Open Claude Code sessions join again by themselves within seconds.`);
   if (now.version === version && (now.build?.commit ?? undefined) === ownBuild().commit) return 0;
   console.error(`agent-link: the daemon that runs now is not this version (${describeVersion()}). agent-link doctor says who starts it.`);
@@ -51,8 +53,8 @@ export async function logsCommand(args: string[]): Promise<void> {
     // The first line of a cut file is a part of one.
     const lines = (all ?? '').split('\n').slice(all && Buffer.byteLength(all) >= 256 * 1024 ? 1 : 0).filter(l => !QUIET.test(l));
     if (!lines.length) continue;
-    any = true;
-    console.log(`<state>/${file}, last changed ${new Date(look.changed(join(dir, file)) ?? 0).toISOString()}:\n${redactLog(lines, k).slice(-count).map(l => `  ${l}`).join('\n')}`);
+    any = true; const { entries, others } = redactLog(lines, k);
+    console.log(`<state>/${file}${entries.length ? `:\n${entries.slice(-count).map(l => `  ${l}`).join('\n')}` : ''}${others ? `${entries.length ? '\n  ' : ': '}${others} line${others > 1 ? 's' : ''} not shown: an older daemon or Node wrote ${others > 1 ? 'them' : 'it'}, so where a quoted text ends cannot be told` : ''}`);
   }
   if (!any) console.log('No errors in the daemon\'s log.');
   else console.log(`\nFolders, quoted text${endpoints ? ' and the names of sessions' : ''} are left out.${endpoints ? '' : ' The daemon does not answer, so names of sessions could not be replaced.'} Read it before you share it. The files are in the state directory${process.env.AGENT_LINK_STATE ? ' (AGENT_LINK_STATE)' : ', ~/.local/state/agent-link'}.`);

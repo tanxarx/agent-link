@@ -1,7 +1,7 @@
 // How `agent-link doctor` looks at things. This is the only module of doctor that opens a file, a socket or a program, and everything here
 // only reads: no writing function is imported, the daemon is asked by a fixed list of methods that change nothing, and the programs are
 // asked for their version and their configuration.
-import { lstatSync, openSync, closeSync, readSync, fstatSync, readdirSync, realpathSync, constants } from 'node:fs';
+import { lstatSync, openSync, closeSync, readSync, fstatSync, readdirSync, realpathSync, statSync, constants } from 'node:fs';
 import { homedir, release, tmpdir, userInfo } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -46,7 +46,8 @@ export const names = (dir: string): string[] => { try { return readdirSync(dir);
 export function folder(dir: string): { directory: boolean; mine: boolean; private: boolean } | undefined {
   try { const s = lstatSync(dir); return { directory: s.isDirectory(), mine: s.uid === uid, private: !(s.mode & 0o077) }; } catch { return; }
 }
-export const changed = (file: string): number | undefined => { try { return lstatSync(file).mtimeMs; } catch { return; } };
+/** Two names of one file, as the system resolves them (`x/..` leaves the folder that a link x leads to). */
+export const same = (a: string, b: string): boolean => { try { const x = statSync(a), y = statSync(b); return x.dev === y.dev && x.ino === y.ino; } catch { return false; } };
 export const real = (file: string): string => { try { return realpathSync(file); } catch { return file; } };
 /** Every program of that name on PATH, in order. Runs none. */
 export const programs = (name: string): string[] => [...new Set((process.env.PATH ?? '').split(':').filter(d => d.startsWith('/')).map(d => join(d, name)))].filter(executable);

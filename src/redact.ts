@@ -50,6 +50,7 @@ export function redact(kind: Mark['kind'] | 'log', value: string, known: Known):
       let line = value;
       // From the first quote to the last one: what is quoted may have quotes in it.
       line = line.replace(/".*"/, '"…"').replace(/`.*`/, '`…`').replace(/(?<!\w)'.*'(?!\w)/, "'…'").replace(/"(?!…"|$).*$/, '"…');
+      line = line.replace(/ ⏎ .*$/, ' <rest left out>');
       line = line.replace(/\S+@\S+\.\S+/g, '<address>').replace(/\b[a-z]+:\/\/\S*/gi, '<link>');
       // A path may have spaces, so nothing says where it ends.
       line = line.replace(/(?<![\w…])(?:~|\/(?!\/))[^\s]*.*$/, rest => {
@@ -65,18 +66,13 @@ export function redact(kind: Mark['kind'] | 'log', value: string, known: Known):
 /** `known`: for sharing. Without it, for the user's own screen; control characters are never passed to a terminal. */
 export const render = (text: Text, known?: Known): string => text.map(part => typeof part === 'string' ? part
   : (known ? redact(part.kind, part.value, known) : part.value).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')).join('');
-/** How a line begins that the daemon itself wrote. Any other line is the rest of a text from elsewhere, whatever is in it. */
-const BEGINS = /^(?:\[?[A-Z]\w*Error\b|Error\b|agent-link[:d ]|agent-linkd\b|Codex |Grok |delivery of |stub refused|spawn |abandoned spawn |rollback after |\(node:\d+\))/;
-/** The lines of a daemon's log, for sharing. A text that spans lines is only shown where it begins. */
-export function redactLog(lines: string[], known: Known): string[] {
-  const out: string[] = []; let left = 0;
-  const skip = () => { if (left) out.push(`  … ${left} more line${left > 1 ? 's' : ''} left out`); left = 0; };
-  let open = false;
-  for (const line of lines) {
-    const quotes = line.split('"').length - 1, within = open;
-    if (quotes % 2) open = !open;
-    if (within || !BEGINS.test(line)) { left++; if (!within && quotes % 2) open = false; continue; }
-    skip(); out.push(redact('log', line.replace(/^((?:abandoned )?spawn )\S+:/, '$1<worker>:'), known).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' '));
-  }
-  skip(); return out;
+/** One entry of the daemon's log is one line with its time. So nothing that an error quotes, line breaks included, can look like the next one. */
+export const logLine = (text: string, now = new Date()) => `${now.toISOString()} ${text.replace(/\s*[\r\n\u2028\u2029]+\s*/g, ' ⏎ ')}`;
+const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z /;
+export const untimed = (line: string) => line.replace(TIME, '');
+/** Entries of the daemon's log, for sharing. A line that is not such an entry (an older daemon's, Node's own) may be the rest of anything, so
+ * those are only counted. */
+export function redactLog(lines: string[], known: Known): { entries: string[]; others: number } {
+  const own = lines.filter(l => TIME.test(l));
+  return { others: lines.length - own.length, entries: own.map(l => TIME.exec(l)![0] + redact('log', untimed(l).replace(/^((?:abandoned )?spawn )\S+:/, '$1<worker>:'), known).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')) };
 }
