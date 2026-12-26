@@ -603,7 +603,7 @@ test('agent-link codex: a relative socket setting means one place for every prog
 test('daemon: its defaults for Codex\'s background server and Claude\'s session list follow CODEX_HOME and CLAUDE_CONFIG_DIR, and config.json wins', async t => {
   const s = setup(t, { grok: false }), homes = { CODEX_HOME: join(s.dir, 'co dex'), CLAUDE_CONFIG_DIR: join(s.dir, 'cl ä') };
   const start = async () => { const r = await s.run('agent-link ensure --daemon-only', { ...homes, TMPDIR: s.dir }); assert.equal(r.status, 0, r.err); return s.status(); };
-  mkdirSync(join(homes.CLAUDE_CONFIG_DIR, 'sessions'), { recursive: true, mode: 0o700 });
+  mkdirSync(join(homes.CLAUDE_CONFIG_DIR, 'sessions'), { recursive: true, mode: 0o700 }); mkdirSync(join(s.dir, 'cc-socks'), { mode: 0o700 }); // not /tmp's
   const list = at => readdirSync(at).filter(f => f.endsWith('.json'));
   const proxy = join(s.dir, 'c'); symlinkSync(join(s.state, 'codex.sock'), proxy); // a name without a space, for the helper's URL
   let status = await start(); assert.equal(status.codex_backend, join(homes.CODEX_HOME, 'app-server-control', 'app-server-control.sock')); assert.equal(status.managed_backend, true);

@@ -22,15 +22,21 @@ const run = (file: string, args: string[], env: NodeJS.ProcessEnv, cwd?: string)
 /** The first `codex` on PATH that is Codex: it answers `--version` as Codex does. A shell function is invisible here, and a
  * script that leads back to `agent-link codex` ends at once (PROBE) and is skipped, so this cannot call itself. */
 export async function findCodex(): Promise<{ bin: string; version: string }> {
+  const { found, passed } = await firstOnPath('codex', bin => programVersion(bin, process.env));
+  if (found) return found;
+  throw new Refusal(`Codex was not found on PATH.${passed.length ? ` Passed over:\n  ${passed.join('\n  ')}` : ' Install it, then try again.'}`);
+}
+/** The first program of that name on PATH that says its version as `ask` expects it, and what was passed over before it. */
+export async function firstOnPath(name: string, ask: (bin: string) => Promise<{ version?: string; said: string }>): Promise<{ found?: { bin: string; version: string }; passed: string[] }> {
   const passed: string[] = [];
   for (const dir of new Set((process.env.PATH ?? '').split(':').map(d => resolve(d || '.')))) {
-    const bin = join(dir, 'codex');
+    const bin = join(dir, name);
     try { if (!statSync(bin).isFile()) continue; accessSync(bin, constants.X_OK); } catch { continue; }
-    const { version, said } = await programVersion(bin, process.env);
-    if (version) return { bin, version };
-    passed.push(`${bin}: ${said.split('\n')[0] || 'did not answer --version as Codex does'}`);
+    const { version, said } = await ask(bin);
+    if (version) return { found: { bin, version }, passed };
+    passed.push(`${bin}: ${said.split('\n')[0] || `did not answer --version as ${name === 'codex' ? 'Codex' : 'Claude Code'} does`}`);
   }
-  throw new Refusal(`Codex was not found on PATH.${passed.length ? ` Passed over:\n  ${passed.join('\n  ')}` : ' Install it, then try again.'}`);
+  return { passed };
 }
 
 /** The shell's name for the current folder ($PWD, symlinks kept) when it is this folder: Codex trusts folders by path. */

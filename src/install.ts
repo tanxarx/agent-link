@@ -17,7 +17,7 @@ function checked(path: string, what: string) {
   return resolve(path);
 }
 /** TOML basic string: escapes `"`, `\`, controls and DEL, which TOML forbids raw. */
-const toml = (s: string) => '"' + s.replace(/["\\\u0000-\u001f\u007f]/g, c =>
+export const toml = (s: string) => '"' + s.replace(/["\\\u0000-\u001f\u007f]/g, c =>
   c === '"' ? '\\"' : c === '\\' ? '\\\\' : '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')) + '"';
 const xml = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]!);
 /** zsh single-quoted word; a quote inside becomes '\'' . */

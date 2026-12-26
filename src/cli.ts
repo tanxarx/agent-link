@@ -15,6 +15,8 @@ import { describeVersion } from './version.js';
 import { existsSync } from 'node:fs';
 import { workerCommand } from './spawn.js';
 import { workerSupport } from './peer-pid.js';
+import { setupCommand, SETUP_USAGE } from './setup.js';
+import { uninstallCommand, UNINSTALL_USAGE } from './uninstall.js';
 const workers = workerSupport();
 const [command = 'help', id, action, ...flags] = process.argv.slice(2);
 async function ensure() {
@@ -31,6 +33,8 @@ try {
   else if (command === 'ensure') await ensure();
   // Everything after `codex` is Codex's, options included.
   else if (command === 'codex') process.exitCode = await codexCommand(process.argv.slice(3));
+  else if (command === 'setup') process.exitCode = await setupCommand(process.argv.slice(3));
+  else if (command === 'uninstall') process.exitCode = await uninstallCommand(process.argv.slice(3));
   else if (command === 'stop') {
     if (id !== undefined && id !== '--force') throw new Error(`unknown stop option: ${id}`);
     const { pid, servers, cut, kept } = await stopDaemon(stateDir(), id === '--force');
@@ -75,4 +79,5 @@ try {
   else if (['status', 'list', 'pause', 'resume', 'trace'].includes(command))
     console.log(JSON.stringify(await call(toolSocket(), { method: command, id }), null, 2));
   else throw new Error(`unknown command: ${command}`);
+  if (command === 'help' || command === '--help') console.log(`First and last:\n  ${SETUP_USAGE}\n  ${UNINSTALL_USAGE}`);
 } catch (error) { console.error(String(error)); process.exitCode = 1; }

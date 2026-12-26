@@ -1,0 +1,239 @@
+// Boundary owner: `agent-link setup` and `agent-link uninstall`, run as programs on a home of their own (test/setup-home.mjs).
+// Catches: a change before the plan is shown or without a yes, a user's file that is replaced or lost, a second run that changes something,
+// an upgrade or an uninstall that touches what setup did not make or what was changed since, a second Codex entry, tools approved
+// without being asked for, messages lost, and another install on the same state directory that nobody is told about.
+// Codex and Claude are stand-ins that say their version; Codex's own reading of the entry is checked by scripts/check-codex-entry.mjs.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { templates } from '../dist/install.js';
+import { Owned, readManifest } from '../dist/owned.js';
+import { Store } from '../dist/store.js';
+import { linux } from './platform.mjs';
+import { makeHome, tree } from './setup-home.mjs';
+
+const root = resolve('.'), skill = join(root, 'skills', 'agent-link');
+const ok = r => { assert.equal(r.status, 0, r.all); return r; };
+const refused = (r, why) => { assert.equal(r.status, 1, r.all); assert.match(r.all, why); return r; };
+const claudeLink = h => join(h.home, '.claude', 'skills', 'agent-link'), codexLink = h => join(h.home, '.agents', 'skills', 'agent-link');
+const config = h => join(h.state, 'config.json'), toml = h => join(h.home, '.codex', 'config.toml');
+const join_ = (store, native, harness) => store.join({ native, harness, name: native, cwd: '/', binding: native, seen: Date.now() });
+/** A mailbox with one message in it, from sessions of these agents. */
+function mailbox(h, ...harnesses) {
+  mkdirSync(h.state, { recursive: true, mode: 0o700 }); const store = new Store(join(h.state, 'mail.sqlite'));
+  for (const x of harnesses) join_(store, `${x}-1`, x);
+  store.close();
+}
+const sessions = h => { const store = new Store(join(h.state, 'mail.sqlite')); try { return store.endpoints().map(e => e.native).sort(); } finally { store.close(); } };
+const CODEX = '# mine\nmodel = "o3" # kept\r\n\n[mcp_servers.other]\ncommand = "x"\n\n[projects."/a b"]\ntrust_level = "trusted"';
+
+test('setup: a new home gets the state directory, the instructions for both agents and nothing else, after a yes to the plan', async t => {
+  const h = makeHome(t); h.put(join(h.home, '.zshrc'), 'export A=1\n'); h.put(join(h.home, '.claude', 'settings.json'), '{}\n'); h.put(toml(h), CODEX, 0o600);
+  const before = h.tree();
+  const dry = ok(await h.run(['setup', '--dry-run'])); assert.deepEqual(h.tree(), before);
+  for (const said of [/Codex 0\.180\.0/, /Claude Code 2\.1\.358/, /with SQLite/, /State directory .*\(new\)/, /Plan\n/, /config\.json: Grok off/, /link ~\/\.claude\/skills\/agent-link to /, /link ~\/\.agents\/skills\/agent-link to /]) assert.match(dry.out, said);
+  refused(await h.run(['setup']), /Nothing was changed: this is not a terminal/); assert.deepEqual(h.tree(), before);
+  const done = ok(await h.run(['setup', '--yes'])); assert.ok(done.out.indexOf('Plan') < done.out.indexOf('Done'));
+  const after = h.tree(), added = Object.keys(after).filter(k => !(k in before)), at = h.state.slice(h.home.length + 1);
+  for (const k of Object.keys(before)) assert.equal(after[k], before[k], k);
+  const folders = at.split('/').map((_, i, all) => all.slice(0, i + 1).join('/'));
+  assert.deepEqual(added.sort(), [...folders, `${at}/config.json`, `${at}/setup.json`, '.agents', '.agents/skills', '.agents/skills/agent-link', '.claude/skills', '.claude/skills/agent-link'].sort());
+  assert.equal(statSync(h.state).mode & 0o777, 0o700); assert.deepEqual(JSON.parse(h.read(config(h))), { grok: false });
+  for (const link of [claudeLink(h), codexLink(h)]) { assert.equal(readlinkSync(link), skill); assert.match(h.read(join(link, 'SKILL.md')), /^name: agent-link$/m); }
+});
+
+test('setup: the question on a terminal is answered with yes or no', async t => {
+  const h = makeHome(t), type = text => new Promise(done => {
+    const cmd = [process.execPath, resolve('dist/cli.js'), 'setup'], quoted = cmd.map(c => `'${c}'`).join(' ');
+    // `script` gives it a terminal. It does not take the socket that Node would hand it as input, hence cat.
+    const p = spawn('/bin/sh', ['-c', 'cat | script "$@"', 'sh', ...(linux ? ['-qec', quoted, '/dev/null'] : ['-q', '/dev/null', ...cmd])], { cwd: h.home, env: h.env, stdio: ['pipe', 'pipe', 'ignore'] });
+    let out = '', sent = false; p.stdout.on('data', d => { out += d; if (!sent && out.includes('[y/N]')) { sent = true; p.stdin.end(text); } }); p.on('exit', () => done(out)); p.stdin.on('error', () => {});
+  });
+  assert.match(await type('\n'), /Nothing was changed/); assert.match(await type('no\n'), /Nothing was changed/); assert.match(await type('\x04'), /Nothing was changed/); assert.deepEqual(h.tree(), {});
+  assert.match(await type('y\n'), /Done\./); assert.ok(existsSync(claudeLink(h)));
+});
+
+test('setup: what would keep agent-link from working is named with what to do, and nothing is changed', async t => {
+  const cases = [
+    ['a state directory others can read', h => { mkdirSync(join(h.home, 'st')); chmodSync(join(h.home, 'st'), 0o755); return { AGENT_LINK_STATE: join(h.home, 'st') }; }, /can be read by others\. Make it private: chmod 700/],
+    ['a state directory that is a file', h => ({ AGENT_LINK_STATE: h.put(join(h.home, 'st'), 'x') }), /is not a folder/],
+    ['a state directory that cannot be made', h => { mkdirSync(join(h.home, 'ro')); chmodSync(join(h.home, 'ro'), 0o500); return { AGENT_LINK_STATE: join(h.home, 'ro', 'st') }; }, /cannot be made: check/],
+    ['a socket path that is too long', h => ({ AGENT_LINK_STATE: join(h.home, 'd'.repeat(100)) }), /Socket path is \d+ bytes and this system allows \d+/],
+    ['settings that are not JSON', h => { mkdirSync(join(h.home, 'st'), { mode: 0o700 }); h.put(join(h.home, 'st', 'config.json'), '{ grok: no }'); return { AGENT_LINK_STATE: join(h.home, 'st') }; }, /config\.json cannot be read .*Correct it, or move it away/],
+    ['a record that setup did not write', h => { mkdirSync(join(h.home, 'st'), { mode: 0o700 }); h.put(join(h.home, 'st', 'setup.json'), '{"entries":1}'); return { AGENT_LINK_STATE: join(h.home, 'st') }; }, /is not the record that agent-link setup writes/],
+    ['a record of a newer agent-link', h => { mkdirSync(join(h.home, 'st'), { mode: 0o700 }); h.put(join(h.home, 'st', 'setup.json'), '{"format":2}'); return { AGENT_LINK_STATE: join(h.home, 'st') }; }, /written by a newer agent-link/],
+    ['a Codex home that is a file', h => ({ CODEX_HOME: h.put(join(h.home, 'cx'), 'x') }), /where Codex keeps its settings, is not a folder/],
+  ];
+  for (const [name, make, why] of cases) {
+    const h = makeHome(t), env = make(h), before = h.tree();
+    refused(await h.run(['setup', '--yes'], env), why); assert.deepEqual(h.tree(), before, name);
+  }
+  const none = makeHome(t, { agents: [] }); none.script('claude', 'echo "2.1.358 (Something else)"');
+  const r = refused(await none.run(['setup', '--yes']), /Codex was not found on PATH/); assert.match(r.out, /Claude Code was not found on PATH\. Passed over:\s+\S.*claude: did not answer/); assert.deepEqual(none.tree(), {});
+  refused(await none.run(['setup', '--approve-tools']), /belongs to --codex-config/); refused(await none.run(['setup', '--force']), /unknown option: --force/); assert.deepEqual(none.tree(), {});
+});
+
+test('setup: with one agent it prepares that one and says what is missing; old and untested versions are named', async t => {
+  const h = makeHome(t, { agents: ['claude'] }), r = ok(await h.run(['setup', '--yes'], { FAKE_CLAUDE: '2.1.100' }));
+  assert.match(r.out, /Codex was not found on PATH/); assert.match(r.out, /Claude Code 2\.1\.100 .* is too old/); assert.ok(existsSync(claudeLink(h))); assert.equal(existsSync(join(h.home, '.agents')), false);
+  const c = makeHome(t, { agents: ['codex'] }); assert.match(ok(await c.run(['setup', '--yes', '--no-codex-instructions'], { FAKE_CODEX: '0.179.0' })).out, /Codex 0\.179\.0 is outside the tested/);
+  assert.equal(existsSync(join(c.home, '.agents')), false); assert.equal(existsSync(join(c.home, '.claude')), false);
+});
+
+test('setup: Grok is turned off for a new install, and nothing changes for one whose settings or sessions say otherwise', async t => {
+  const used = makeHome(t); mailbox(used, 'codex', 'grok'); const kept = tree(used.state);
+  assert.match(ok(await used.run(['setup', '--yes'])).out, /Grok stays on: a Grok session has used this mailbox before/);
+  assert.deepEqual(tree(used.state, ['setup.json']), kept, 'not one file more beside the mailbox');
+  const reused = makeHome(t); mailbox(reused, 'codex'); ok(await reused.run(['setup', '--yes'])); assert.deepEqual(JSON.parse(reused.read(config(reused))), { grok: false });
+  const own = makeHome(t); mkdirSync(own.state, { recursive: true, mode: 0o700 }); own.put(config(own), '{"codex":{"steer":true}}');
+  assert.match(ok(await own.run(['setup', '--yes'])).out, /your settings\. It does not mention Grok, so Grok stays on/); assert.equal(own.read(config(own)), '{"codex":{"steer":true}}');
+  ok(await own.run(['uninstall', '--yes'])); assert.equal(own.read(config(own)), '{"codex":{"steer":true}}');
+});
+
+test('setup twice, an upgrade and uninstall: a user\'s own skill, Codex entry, settings and messages stay as they are', async t => {
+  const h = makeHome(t), old = h.install('one/node_modules/@tanxarx/agent-link'), now = h.install('two/node_modules/@tanxarx/agent-link');
+  h.put(join(claudeLink(h), 'SKILL.md'), 'my own\n'); h.put(toml(h), `${CODEX}\n\n[mcp_servers.agent-link]\ncommand = "mine"\nargs = []\n`, 0o600); mailbox(h, 'codex', 'claude');
+  const before = h.tree(), at = h.state.slice(h.home.length + 1), same = () => { const all = h.tree(); for (const k of Object.keys(before)) if (!/mail\.sqlite/.test(k)) assert.equal(all[k], before[k], k); };
+  const first = ok(await h.run(['setup', '--yes', '--codex-config'], { root: old })); same();
+  assert.match(first.out, /skills\/agent-link: a folder of yours\. Claude Code uses that/); assert.match(first.out, /no second entry is added/); assert.equal(readlinkSync(codexLink(h)), join(old, 'skills', 'agent-link'));
+  const once = h.tree(); assert.match(ok(await h.run(['setup', '--yes', '--codex-config'], { root: old })).out, /Nothing to change/); assert.deepEqual(h.tree(), once, 'a second run changes nothing');
+  assert.match(ok(await h.run(['setup', '--yes'], { root: now })).out, /point ~\/\.agents\/skills\/agent-link, which setup made, to /); same();
+  assert.equal(readlinkSync(codexLink(h)), join(now, 'skills', 'agent-link')); assert.equal(readManifest(h.state).root, now);
+  assert.deepEqual(Object.keys(h.tree()), Object.keys(once));
+  const twice = h.tree(); assert.match(ok(await h.run(['setup', '--yes'], { root: now })).out, /Nothing to change/); assert.deepEqual(h.tree(), twice);
+  const dry = ok(await h.run(['uninstall', '--dry-run'], { root: now })); assert.deepEqual(h.tree(), twice); assert.match(dry.out, /remove the link ~\/\.agents\/skills\/agent-link/); assert.match(dry.out, /your messages, in/);
+  refused(await h.run(['uninstall'], { root: now }), /not a terminal/); assert.deepEqual(h.tree(), twice);
+  const gone = ok(await h.run(['uninstall', '--yes'], { root: now })); same(); assert.match(gone.out, /npm uninstall -g @tanxarx\/agent-link/);
+  assert.deepEqual(Object.keys(h.tree()).sort(), Object.keys(before).sort()); assert.deepEqual(sessions(h), ['claude-1', 'codex-1']);
+  assert.match(ok(await h.run(['uninstall', '--yes'], { root: now })).out, /has not made anything/); assert.deepEqual(sessions(h), ['claude-1', 'codex-1']);
+  ok(await h.run(['uninstall', '--yes', '--delete-mailbox'], { root: now })); assert.deepEqual(Object.keys(h.tree()).filter(k => k.includes('mail')), []); assert.ok(h.tree()[at], 'a folder that was there before stays');
+});
+
+test('uninstall: what was changed since setup is left, named, and still on record; it goes once it is as setup made it', async t => {
+  const h = makeHome(t); ok(await h.run(['setup', '--yes'])); const text = h.read(config(h));
+  writeFileSync(config(h), '{"grok":true}'); unlinkSync(claudeLink(h)); symlinkSync('/elsewhere', claudeLink(h)); h.put(join(h.home, '.agents', 'skills', 'mine', 'SKILL.md'), 'x');
+  assert.match(ok(await h.run(['setup', '--yes'])).out, /a link to \/elsewhere, which does not exist/); assert.equal(h.read(config(h)), '{"grok":true}');
+  const r = ok(await h.run(['uninstall', '--yes'])); assert.match(r.out, /config\.json: it is not as setup left it/); assert.match(r.out, /\.claude\/skills\/agent-link: it is not as setup left it/); assert.match(r.out, /\.agents\/skills: something of yours is in it/);
+  assert.equal(h.read(config(h)), '{"grok":true}'); assert.equal(readlinkSync(claudeLink(h)), '/elsewhere'); assert.equal(h.read(join(h.home, '.agents', 'skills', 'mine', 'SKILL.md')), 'x'); assert.equal(existsSync(codexLink(h)), false);
+  assert.deepEqual(readManifest(h.state).entries.filter(e => e.kind !== 'directory').map(e => e.path), [config(h), claudeLink(h)]);
+  writeFileSync(config(h), text); unlinkSync(claudeLink(h)); symlinkSync(skill, claudeLink(h)); ok(await h.run(['uninstall', '--yes']));
+  assert.deepEqual(Object.keys(h.tree()), ['.agents', '.agents/skills', '.agents/skills/mine', '.agents/skills/mine/SKILL.md']);
+});
+
+test('uninstall: stops this install\'s daemon first, and not one that is in use', async t => {
+  const h = makeHome(t); ok(await h.run(['setup', '--yes'])); ok(await h.run(['ensure', '--daemon-only'])); const { pid } = h.daemon();
+  assert.match(ok(await h.run(['setup', '--yes'])).out, /Nothing to change/);
+  const r = ok(await h.run(['uninstall', '--yes'])); assert.match(r.out, new RegExp(`Stopped the daemon \\(process ${pid}\\)`)); assert.equal(h.daemon(), undefined); assert.ok(existsSync(join(h.state, 'mail.sqlite'))); assert.equal(existsSync(config(h)), false);
+});
+
+/** A checkout install as this project's README and templates made it: LaunchAgent, zsh launcher, skill links, Codex entry. */
+function checkout(h, state = h.state) {
+  const at = h.install("src/agent link"), files = templates(at, state), zsh = h.put(join(at, '.build', 'install', 'agent-link-codex.zsh'), files['agent-link-codex.zsh']);
+  const plist = h.put(join(h.home, 'Library', 'LaunchAgents', 'local.agent-link.daemon.plist'), files['local.agent-link.daemon.plist']);
+  h.put(join(h.home, '.zshrc'), `alias ll='ls -l'\n# source /old/agent-link-codex.zsh\n[ -f "${zsh}" ] && source "${zsh}"\n`); h.put(toml(h), `${CODEX}\n\n${files['codex-mcp.toml']}`);
+  for (const link of [claudeLink(h), codexLink(h)]) mkdirSync(dirname(link), { recursive: true });
+  symlinkSync(join(at, 'skills', 'agent-link'), claudeLink(h)); symlinkSync(claudeLink(h), codexLink(h)); mkdirSync(h.state, { recursive: true, mode: 0o700 }); h.put(config(h), '{ "grok": false }\n');
+  return { at, plist, zsh };
+}
+test('setup from a new package names every part of a checkout install on the same state directory, and changes none', async t => {
+  const h = makeHome(t), { at, plist } = checkout(h), pkg = h.install('npm/node_modules/@tanxarx/agent-link'), other = join(h.home, 'other codex');
+  // Its daemon runs, and was started for another Codex home.
+  ok(await h.run(['ensure', '--daemon-only'], { root: at, CODEX_HOME: other })); symlinkSync(join(at, 'dist', 'cli.js'), join(h.dir, 'bin', 'agent-link'));
+  const quiet = ['mail', 'daemon', 'codex.sock', 'tools.sock'].map(f => `${h.state.slice(h.home.length + 1)}/${f}`), keep = all => Object.fromEntries(Object.entries(all).filter(([k]) => !quiet.some(q => k.startsWith(q))));
+  const before = keep(h.tree()), r = ok(await h.run(['setup', '--yes'], { root: pkg })), pid = h.daemon().pid, where = at.replace(/[.\\+*?[^\]$(){}=!<>|:\-/]/g, '\\$&');
+  assert.deepEqual(keep(h.tree()), before); assert.match(r.out, /Nothing to change/);
+  for (const said of [`local\\.agent-link\\.daemon starts the daemon of the install in ${where} by itself, on this state directory`, 'launchctl bootout gui/\\$\\(id -u\\)/local\\.agent-link\\.daemon\\s+rm ', `\\.zshrc, line 3, gives a typed codex another meaning: it opens Codex through the install in ${where}, on this state directory`,
+    `Codex has an agent-link entry already .*: of the install in ${where}\\. It stays as it is`, `The daemon that runs on this state directory \\(process ${pid}\\) is of the install in ${where}, not of this one`, 'uses another background server of Codex \\(.*other codex/app-server-control',
+    `\\.claude/skills/agent-link: a link to the instructions of the install in ${where}\\. Claude Code uses that`, `\\.agents/skills/agent-link: a link to the instructions of the install in ${where}`, `is the agent-link command of another install \\(${where}\\)`]) assert.match(r.out, new RegExp(said));
+  assert.equal((r.out.match(/zshrc/g) ?? []).length, 1, 'a commented line is not one');
+  // The service would start the daemon again: that has to go first.
+  const no = refused(await h.run(['uninstall', '--yes'], { root: pkg }), /This has to go first/); assert.match(no.out, /local\.agent-link\.daemon, in .*local\.agent-link\.daemon\.plist/); assert.match(no.out, /launchctl bootout gui\/\$\(id -u\)\/local\.agent-link\.daemon\s+rm .*\.plist/); assert.match(no.out, /run agent-link uninstall again/);
+  assert.deepEqual(keep(h.tree()), before); assert.equal(h.daemon().pid, pid, 'the daemon runs on');
+  // Without it, the other install's daemon still is not this one's to stop, and its mailbox not this one's to delete.
+  unlinkSync(plist); refused(await h.run(['uninstall', '--yes', '--delete-mailbox'], { root: pkg }), /uses the mailbox\. Stop it with that install's agent-link stop first/);
+  assert.match(ok(await h.run(['uninstall', '--yes'], { root: pkg })).out, /the daemon of the install in/); assert.equal(h.daemon().pid, pid);
+});
+
+test('setup: a checkout install on another state directory is told apart; a systemd unit counts like a LaunchAgent', async t => {
+  const h = makeHome(t), far = join(h.home, 'far'), { at } = checkout(h, far), r = ok(await h.run(['setup', '--dry-run']));
+  assert.match(r.out, /by itself, on another state directory, .*far, whose sessions do not see the ones here/); assert.match(r.out, /\.zshrc, line 3, .*, on another state directory, .*far/); assert.match(r.out, /Codex has an agent-link entry already .*, on another state directory, .*far/);
+  ok(await h.run(['uninstall', '--dry-run'])); // that service does not start a daemon here
+  const u = makeHome(t), unit = u.put(join(u.home, '.config', 'systemd', 'user', 'agent-link.service'), `[Service]\nEnvironment="AGENT_LINK_STATE=${u.state.replace(u.home, '%h')}"\nExecStart=/usr/bin/node ${join(at, 'dist', 'daemon.js')}\nRestart=always\n`);
+  ok(await u.run(['setup', '--yes'])); const before = u.tree(), no = refused(await u.run(['uninstall', '--yes']), /This has to go first/); assert.deepEqual(u.tree(), before);
+  assert.match(no.out, /systemctl --user disable --now agent-link\.service\s+rm .*agent-link\.service/); unlinkSync(unit); ok(await u.run(['uninstall', '--yes']));
+});
+
+test('setup and uninstall follow CODEX_HOME and CLAUDE_CONFIG_DIR, and uninstall finds what it made without them', async t => {
+  const h = makeHome(t), at = { CODEX_HOME: join(h.home, 'co dex'), CLAUDE_CONFIG_DIR: join(h.home, 'cl ä') }; h.put(join(at.CODEX_HOME, 'config.toml'), CODEX, 0o600); mkdirSync(at.CLAUDE_CONFIG_DIR); const before = h.tree();
+  ok(await h.run(['setup', '--yes', '--codex-config'], at));
+  assert.equal(readlinkSync(join(at.CLAUDE_CONFIG_DIR, 'skills', 'agent-link')), skill); assert.match(h.read(join(at.CODEX_HOME, 'config.toml')), /mcp_servers\.agent-link/); for (const usual of ['.codex', '.claude']) assert.equal(existsSync(join(h.home, usual)), false);
+  const once = h.tree(); assert.match(ok(await h.run(['setup', '--yes'], at)).out, /Nothing to change/); assert.deepEqual(h.tree(), once);
+  ok(await h.run(['uninstall', '--yes'])); assert.deepEqual(h.tree(), before);
+});
+
+test('setup --codex-config: one marked block without approval, approval only when typed, and out again without a trace', async t => {
+  const h = makeHome(t); h.put(toml(h), CODEX, 0o600); const before = h.tree(), added = () => h.read(toml(h)).slice(CODEX.length);
+  assert.doesNotMatch(ok(await h.run(['setup', '--dry-run'])).out, /config\.toml/);
+  const plan = ok(await h.run(['setup', '--dry-run', '--codex-config'])); assert.deepEqual(h.tree(), before); assert.match(plan.out, /It approves nothing: .*a spawned worker stops there until you approve.*add --approve-tools/);
+  ok(await h.run(['setup', '--yes', '--codex-config'])); assert.ok(h.read(toml(h)).startsWith(CODEX), 'what was there stays, byte for byte'); assert.equal(statSync(toml(h)).mode & 0o777, 0o600);
+  const block = added(); assert.match(block, /^\n\n# agent-link setup made this entry .*\n\[mcp_servers/); assert.doesNotMatch(block, /approv/);
+  assert.deepEqual(block.match(/^[\[\w].*/gm), ['[mcp_servers.agent-link]', `command = ${JSON.stringify(process.execPath)}`, `args = [${JSON.stringify(join(root, 'dist', 'mcp.js'))}]`, '[mcp_servers.agent-link.env]', `AGENT_LINK_STATE = ${JSON.stringify(h.state)}`]);
+  assert.deepEqual(JSON.parse(h.read(config(h))), { grok: false, codex: { server: 'own' } }, 'agent-link codex stays on its own server');
+  const [{ backups: [copy] }] = readManifest(h.state).entries.filter(e => e.kind === 'block'); assert.equal(h.read(copy.path), CODEX); assert.equal(statSync(copy.path).mode & 0o777, 0o600);
+  const once = h.tree(); for (const again of [['--codex-config'], []]) { assert.match(ok(await h.run(['setup', '--yes', ...again])).out, /Nothing to change/); assert.deepEqual(h.tree(), once); }
+  const more = ok(await h.run(['setup', '--yes', '--codex-config', '--approve-tools'])); assert.match(more.out, /It approves agent-link's own tools in advance .*Spawned workers need that to reply unattended\. No other tool is approved/);
+  assert.equal((added().match(/^default_tools_approval_mode = "approve"$/gm) ?? []).length, 1); assert.equal((h.read(toml(h)).match(/^\[mcp_servers\.agent-link\]$/gm) ?? []).length, 1);
+  const approved = h.tree(); assert.match(ok(await h.run(['setup', '--yes'])).out, /Nothing to change/); assert.deepEqual(h.tree(), approved, 'a plain run leaves the choice as it was made');
+  // Codex and the user write in that file too: only the block goes.
+  writeFileSync(toml(h), h.read(toml(h)).replace('"o3"', '"o4"') + '\n[projects."/new"]\ntrust_level = "trusted"\n');
+  ok(await h.run(['uninstall', '--yes'])); assert.equal(h.read(toml(h)), CODEX.replace('"o3"', '"o4"') + '\n[projects."/new"]\ntrust_level = "trusted"\n'); assert.deepEqual(Object.keys(h.tree()), Object.keys(before));
+});
+
+test('setup --codex-config: refused where it would change more than it says, and a changed block is left', async t => {
+  const own = makeHome(t); own.put(toml(own), CODEX); mkdirSync(own.state, { recursive: true, mode: 0o700 }); own.put(config(own), '{"grok":false}'); let before = own.tree();
+  refused(await own.run(['setup', '--yes', '--codex-config']), /is yours and does not say which Codex server agent-link codex uses\. .*"server": "own"/); assert.deepEqual(own.tree(), before);
+  own.put(config(own), '{"grok":false,"codex":{"server":"managed"}}'); ok(await own.run(['setup', '--yes', '--codex-config'])); assert.equal(own.read(config(own)), '{"grok":false,"codex":{"server":"managed"}}');
+  const changed = own.read(toml(own)).replace('[mcp_servers.agent-link]\ncommand = ', '[mcp_servers.agent-link]\ncommand = "other" # '); writeFileSync(toml(own), changed);
+  assert.match(ok(await own.run(['uninstall', '--yes'])).out, /config\.toml: it is not as setup left it/); assert.equal(own.read(toml(own)), changed);
+  // Codex writes a tool that is always allowed beside the entry, and does not start with that alone. A line after the block belongs to its last table.
+  for (const more of ['\n[mcp_servers.agent-link.tools.send]\napproval_mode = "approve"\n', 'MINE = "1"\n']) {
+    const b = makeHome(t); b.put(toml(b), CODEX); ok(await b.run(['setup', '--yes', '--codex-config'])); const both = b.read(toml(b)) + more; writeFileSync(toml(b), both);
+    assert.match(ok(await b.run(['uninstall', '--dry-run'])).out, /config\.toml: it is not as setup left it any more\. If you do not need .* take out every table/); ok(await b.run(['uninstall', '--yes'])); assert.equal(b.read(toml(b)), both);
+  }
+  const [copy] = readManifest(own.state).entries.find(e => e.kind === 'block').backups; assert.equal(own.read(copy.path), CODEX, 'the copy stays with it');
+  const inline = makeHome(t); inline.put(toml(inline), 'mcp_servers = { x = { command = "y" } }\n'); before = inline.tree(); refused(await inline.run(['setup', '--yes', '--codex-config']), /no block can be added safely/); assert.deepEqual(inline.tree(), before);
+  // Codex says no afterwards: the block goes out again.
+  const no = makeHome(t); no.put(toml(no), CODEX); refused(await no.run(['setup', '--yes', '--codex-config'], { FAKE_REFUSES: '1' }), /Codex did not accept the entry, so it was taken out again/); assert.equal(no.read(toml(no)), CODEX);
+  const fresh = makeHome(t); mkdirSync(join(fresh.home, '.codex')); before = fresh.tree(); ok(await fresh.run(['setup', '--yes', '--codex-config'])); assert.equal(statSync(toml(fresh)).mode & 0o777, 0o600); ok(await fresh.run(['uninstall', '--yes'])); assert.deepEqual(fresh.tree(), before);
+  // A configuration kept elsewhere through a link stays there.
+  const dot = makeHome(t), kept = dot.put(join(dot.home, 'dotfiles', 'config.toml'), CODEX); mkdirSync(join(dot.home, '.codex')); symlinkSync(kept, toml(dot)); before = dot.tree();
+  ok(await dot.run(['setup', '--yes', '--codex-config'])); assert.ok(lstatSync(toml(dot)).isSymbolicLink()); assert.match(dot.read(kept), /mcp_servers\.agent-link/); ok(await dot.run(['uninstall', '--yes'])); assert.deepEqual(dot.tree(), before);
+});
+
+test('setup: two agents that share one skills folder get one link', async t => {
+  const h = makeHome(t); mkdirSync(join(h.home, '.claude', 'skills'), { recursive: true }); mkdirSync(join(h.home, '.agents')); symlinkSync('../.claude/skills', join(h.home, '.agents', 'skills')); const before = h.tree();
+  ok(await h.run(['setup', '--yes'])); assert.ok(existsSync(codexLink(h))); const once = h.tree(); assert.match(ok(await h.run(['setup', '--yes'])).out, /Nothing to change/); assert.deepEqual(h.tree(), once);
+  ok(await h.run(['uninstall', '--yes'])); assert.deepEqual(h.tree(), before);
+});
+
+test('the manifest: every change is on record before it is made, and a change that was cut short is taken up again', t => {
+  const h = makeHome(t); mkdirSync(h.state, { recursive: true, mode: 0o700 }); const a = join(h.home, 'a'), l = join(h.home, 'l'), fresh = () => new Owned(h.state, '1', '/r');
+  assert.equal(readManifest(h.state), null);
+  let o = fresh(); o.make({ kind: 'file', path: a, text: 'one' }); o.make({ kind: 'link', path: l, text: '/x' });
+  assert.throws(() => o.make({ kind: 'file', path: a, text: 'two' }), /EEXIST/); assert.equal(h.read(a), 'one'); assert.equal(readManifest(h.state).entries.length, 2);
+  // Killed between the record and the change, or between the change and the last note.
+  const record = join(h.state, 'setup.json'), cut = () => { const m = JSON.parse(h.read(record)); for (const e of m.entries) { e.before = e.text; e.text = e.kind === 'file' ? 'two' : '/y'; } writeFileSync(record, JSON.stringify(m)); };
+  cut(); o = fresh(); for (const e of [...o.entries]) o.update(e, e.text); assert.equal(h.read(a), 'two'); assert.equal(readlinkSync(l), '/y'); assert.equal(readManifest(h.state).entries.some(e => e.before), false);
+  writeFileSync(a, 'user'); assert.equal(o.remove(o.entries.find(e => e.path === a)), 'changed'); assert.equal(h.read(a), 'user'); assert.throws(() => o.update(o.entries.find(e => e.path === a), 'three'), /was changed just now/); assert.equal(h.read(a), 'user');
+  unlinkSync(a); mkdirSync(a); assert.equal(o.remove(o.entries.find(e => e.path === a)), 'changed'); assert.ok(existsSync(a));
+  renameSync(l, join(h.home, 'l2')); assert.equal(o.remove(o.entries.find(e => e.path === l)), 'gone'); assert.ok(lstatSync(join(h.home, 'l2')));
+  rmSync(a, { recursive: true }); o.remove(o.entries[0]); o.close(); assert.equal(existsSync(record), false);
+});
+
+test('setup: one at a time in a state directory; one that was killed does not count', async t => {
+  const h = makeHome(t); mkdirSync(h.state, { recursive: true, mode: 0o700 }); const { readStart } = await import('../dist/identity.js'), lock = join(h.state, 'setup.lock');
+  writeFileSync(lock, JSON.stringify({ pid: process.pid, start: readStart(process.pid) }), { mode: 0o600 }); refused(await h.run(['setup', '--yes']), /another agent-link setup or uninstall is running/); assert.equal(existsSync(claudeLink(h)), false);
+  writeFileSync(lock, JSON.stringify({ pid: 99999999, start: readStart(process.pid) })); ok(await h.run(['setup', '--yes'])); assert.equal(existsSync(lock), false);
+});
