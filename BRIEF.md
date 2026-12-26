@@ -131,6 +131,16 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
   and the pages; all checks; a full review and two repairs.
 - Last round, on D8 and D9. Order: F5; F4 and F11 by refusing such paths; all checks; one full review (the intent changed); real breaks fixed and at
   most one verify; narrow leftovers filed as issues; `sign-in` once; Finish, push, pull request, CI, connector (two rounds).
+- The last review's findings, sorted by the coordinating session's test (a real break: an ordinary user, ordinary paths and settings, no other
+  program working against them, no kill timed to an instant):
+  F1, #51, leftover: needs a kill between creating and writing `daemon.json`. No work is lost; the file has to be removed by hand.
+  F2, #52, leftover: needs another program to replace a socket of agent-link's. Older than this build.
+  F3, #53, leftover: needs another program to do that between two operations during a shutdown.
+  F4, #54, leftover: needs no other program and no kill, but a relative `AGENT_LINK_SOCKET` in a folder so deep that the full path is over the
+  limit, which is no ordinary setting. `stop` fails with an error; nothing is lost, ended or deleted.
+  So nothing was fixed after the review, and no verify was needed.
+- `sign-in` ran once on the reviewed code, with one turn instead of the script's three, as directed. The check's command is the script itself, in
+  `checks.log`, so the code did not change after the review.
 - Issue #36 was fixed elsewhere (#46). Steps 4 to 6 build on this one side by side:
   what they need from the launcher is an exported function or an owner-API call, listed in `docs/launcher.md`.
 - Found live: a launcher that becomes Codex must not be the daemon's parent, or a dead daemon stays a zombie and looks alive.
@@ -412,3 +422,71 @@ Latest output per check: ~/Projects/agent-link/.git/worktrees/rel/build-lane/bui
 - `Review verify: BLOCK — 3 unresolved (0 not fixed, 3 new from the fixes; 0 broken-example, 2 regression, 1 boundary; ids: F8, F9, F10; 1 limitation(s); codex, latest fixes 89d7fe0..334503b; .build/builds/b-20261226-one-launcher-for-linked-af17/review-verify.md)`. Fixed: F8, F9. F4 and F5 were fixed here and opened again by the next repair.
 - `Review verify: BLOCK — 4 unresolved (3 not fixed, 1 new from the fixes; 2 broken-example, 0 regression, 2 boundary; ids: F4, F5, F10, F11; 1 limitation(s); codex, latest fixes 334503b..f98abed; .build/builds/b-20261226-one-launcher-for-linked-af17/review-verify.md)`. The budget is spent.
 - The ids are this review's own. All five findings of the finish before are closed: F3, F7, F13 and F14 by fixes, F6 by the owner.
+
+## Finish
+**Outcome**: incomplete
+**Candidate**: d9081e7aaa15
+**Intent**: 570de2bc993b (revision 8)
+**Run**: `node scripts/live-launcher.mjs`
+
+"Incomplete" is the lane's word for a review with blocking findings open. The owner authorized pushing and opening the pull request in this state
+(D9: "Accept F10, cap it"). Every check passes, and each open finding is a GitHub issue.
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | Linked Codex, no file in the home changes | superseded → #9 | owner, 2026-12-26 |
+| 2 | Same rules for the command and the zsh launcher | pass | `ex2` |
+| 3 | What cannot be linked is an error, and Codex is not opened | pass | `ex3` |
+| 4 | One server, handed from daemon to daemon | superseded → #10 | owner, 2026-12-26 |
+| 5 | Parity with evidence and a verdict | pass (inspected) | `ex5`: 15 live checks with the real Codex 0.180.0 and a stand-in model, and `sign-in`; the findings document names each item, its result and how it was checked |
+| 6 | An install that is set up stays on Codex's own server | pass | `ex6`, with a stand-in Codex |
+| 7 | README: `agent-link codex` first, zsh setup optional | pass | `ex7` |
+| 8 | Own settings unchanged, new files only where stated | pass | `ex8`; `sign-in` for the owner's `config.toml` |
+| 9 | Linked Codex from bash and zsh; only agent-link's own files are new | pass | `ex9` |
+| 10 | As #11, without the exception | superseded → #11 | owner, 2026-12-26: "accept as limitation" |
+| 11 | One server while used; a daemon restart lets work finish, and windows come back | FAIL in one narrow case | `ex11` and the live restart checks pass; F1 (#51) is a case in which the daemon does not start again |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| build | pass | 0 | 2026-12-26T09:38:02Z | 2 | 21 | current | `npm run build` |
+| ex2 | pass | 0 | 2026-12-26T09:38:03Z | 2 | 21 | current | `bash -c node\ --test\ test/codex-args.test.mjs\ \&\&\ node\ --test\ --test-name-pattern=\'not\ a\ linked\ session\'\ test/launch.test.mjs` |
+| ex3 | pass | 0 | 2026-12-26T09:38:05Z | 13 | 21 | current | `node --test --test-name-pattern=cannot\ be\ linked\\|too\ long\ for\ a\ socket\\|changed\ under\ a\ running\\|does\ not\ answer\ is\ said test/launch.test.mjs` |
+| ex6 | pass | 0 | 2026-12-26T09:38:18Z | 29 | 21 | current | `bash -c node\ --test\ --test-name-pattern=\'stays\ on\ it\\|chooseServer\'\ test/launch.test.mjs\ \&\&\ node\ --test\ test/install.test.mjs` |
+| ex7 | pass | 0 | 2026-12-26T09:38:47Z | 3 | 21 | current | `node --test test/readme.test.mjs test/skill.test.mjs` |
+| package | pass | 0 | 2026-12-26T09:40:36Z | 11 | 21 | current | `npm run test:package` |
+| ex5 | pass | 0 | 2026-12-26T09:43:22Z | 106 | 25 | current | `bash -c node\ scripts/live-launcher.mjs\ \&\&\ grep\ -c\ \"\^\\|\ \"\ docs/findings-2026-12-26-owned-codex-server.md` |
+| tests | pass | 0 | 2026-12-26T09:40:47Z | 155 | 22 | current | `npm test` |
+| ex8 | pass | 0 | 2026-12-26T09:38:50Z | 1 | 20 | current | `node --test --test-name-pattern=settings\ of\ its\ own\\|no\ more\ than\ a\ state\ directory test/launch.test.mjs` |
+| sign-in | pass | 0 | 2026-12-26T09:51:13Z | 21 | 3 | current | `node --input-type=module -e <one-turn script>` (shortened here; in full in `checks.log`) |
+| stop | pass | 0 | 2026-12-26T09:40:34Z | 1 | 16 | current | `node --test test/cli.test.mjs test/daemon-settings.test.mjs` |
+| ex9 | pass | 0 | 2026-12-26T09:38:51Z | 4 | 11 | current | `node --test --test-name-pattern=from\ bash\ and\ zsh\ it\ opens\\|a\ lone\ SIGTERM\\|finds\ Codex\ past\\|settings\ of\ its\ own test/launch.test.mjs` |
+| answers | pass | 0 | 2026-12-26T09:40:36Z | 1 | 11 | current | `node --test test/codex-answer.test.mjs test/grok-answer.test.mjs test/router.test.mjs` |
+| ex11 | pass | 0 | 2026-12-26T09:38:55Z | 91 | 4 | current | `node --test --test-name-pattern=owned\ Codex\ server\\|daemon\ restart\\|only\ its\ own\\|share\ one\ server\\|agent-link\ stop\\|agent-link\ ensure\\|codex.serve test/launch.test.mjs` |
+| compat | pass | 0 | 2026-12-26T09:40:26Z | 8 | 4 | current | `node --test test/compatibility.test.mjs test/ci.test.mjs test/codex-proxy.test.mjs` |
+
+Source: .build/builds/b-20261226-one-launcher-for-linked-af17/checks.log — 20 check name(s) ran, 0 listed but not run, 5 stale. Current candidate: d9081e7aaa15.
+Latest output per check: ~/Projects/agent-link/.git/worktrees/rel/build-lane/builds/b-20261226-one-launcher-for-linked-af17/output/<name>.log (outside the working tree, never committed).
+
+### Tests
+- Added in this round: a window that was started from inside another one; socket settings just inside and just outside the new limit, on both systems.
+- The earlier rounds' tests are listed in the finishes above.
+
+### Intent changes since the brief
+- D1 to D9. New since the last finish: D8 (the limit of the rule about proof) and D9 (the cap), both on the owner's "Accept F10, cap it".
+
+### Limitations
+- Open findings, each narrow, filed and not fixed: F1 #51, F2 #52, F3 #53, F4 #54 (the reasoning is in Working notes). F4 is a regression of this build.
+- By the owner's decisions: a window does not come back if Codex was replaced in place by an unverified release (#11), and the rule about proof does
+  not cover a program of the same user that races agent-link within the instant in which it creates a file.
+- A socket setting (`AGENT_LINK_SOCKET`) needs a folder of at most 93 bytes on macOS and 97 on Linux. Every default path fits.
+- A turn longer than about 100 s after a restart: Codex stops reconnecting, and the window needs one Enter on "Try again" (seen live once, 137 s).
+- Not verified: a real Codex on Linux or WSL2, from npm or Homebrew, and `agent-link codex` on Codex's own server with a real Codex.
+
+### Review
+**Open blockers**: 1 broken-example (F1), 1 regression (F4), 2 boundary (F2, F3)
+**Non-blocking limitations**: 2 (sign-in was stale then and has run since; no Linux check in the review)
+- One full review, not `--verify`, because the intent changed (D8, D9). It is the last round, by the owner's cap.
+- `Review: BLOCK — 4 blocking finding(s) (codex, base 8f5d08d; .build/builds/b-20261226-one-launcher-for-linked-af17/review.md)`
+- No repair followed, so there was nothing to verify. The review before this one is closed: F5, F4 and F11 by fixes, F10 by the owner.
