@@ -4,7 +4,7 @@ Notes for earlier versions are on the [releases page](https://github.com/tanxarx
 
 ## 0.4.0
 
-Not released yet.
+Released on 2026-12-26.
 
 ### New
 
