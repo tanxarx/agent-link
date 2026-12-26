@@ -29,7 +29,7 @@ test('package: ships the runtime, instructions, notices and user documents, and 
   // Each file by name: a folder or a pattern would also ship whatever else lies there when someone packs.
   for (const entry of pkg.files) assert.match(entry, /^[\w./-]+\.(js|md|json)$/, entry);
   assert.deepEqual(shipped, [...runtime, 'CHANGELOG.md', 'LICENSE', 'README.md', 'THIRD_PARTY.md', 'package.json',
-    'docs/launcher.md', 'docs/owner-api.md', 'docs/spawn.md', 'skills/agent-link/SKILL.md'].sort());
+    'docs/launcher.md', 'docs/owner-api.md', 'docs/platforms.md', 'docs/spawn.md', 'docs/wsl2-check.md', 'skills/agent-link/SKILL.md'].sort());
 });
 
 test('package: is public, licensed, and runs nothing when it is installed', () => {
