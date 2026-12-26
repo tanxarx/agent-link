@@ -84,6 +84,10 @@ and how to check that it worked; `status` counts real agents; `restart`, `logs` 
   writes its entries to a file of its own, `<state>/errors.log` (`src/log.ts`), and the old files are only counted.
 - Principle for F2, F4, F16: a check that could not be made is a result of its own (level `unknown`), with the reason. Never a clean result.
 
+- Repaired in this round: F14, F8 and F17 (`src/log.ts`), F2, F4, F15, F16. Undoing F2, F4 or F16 in the built file fails its test. `build-review --verify`
+  is the right review: the intent has not changed, no upstream was merged, and doctor's design is the same; only where `logs` reads from is new.
+  Next step: the checks, that verify, `## Finish`, push, pull request to `main`.
+
 ## Earlier finish: incomplete (2026-12-26)
 **Outcome**: incomplete
 **Candidate**: 728db8dc81f1
