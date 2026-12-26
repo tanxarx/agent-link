@@ -2,7 +2,7 @@
 **Build**: b-20261226-make-failure-actionable-af45
 **Format**: 1
 **Started**: 2026-12-26 · **Owner's words**: "go ahead … let it implement all of the things" and "keep going, use more sub agents if needed"
-**Intent revision**: 1
+**Intent revision**: 2
 **Source**: ~/Projects/mac-setup/agent-link/agent-link-release-plan.md @ 6c20980e3e7678ae0441d212195e59cdacde7bfe
 
 ## Goal
@@ -39,10 +39,14 @@ and how to check that it worked; `status` counts real agents; `restart`, `logs` 
 - The refusal text for a Codex version is the existing one (`codexRefusal`), and its version comes from `serverVersion`.
 - Evidence is offline, with stand-in sessions and isolated state. The owner's daemon, mailbox and settings are never written or restarted.
 - Authorized: push `build/rel-5-doctor` and open its pull request (the owner's standing rule for build branches).
+- Authorized: push and open that pull request with narrow review findings open, each filed as a GitHub issue and listed in the pull request; this is
+  the last review round ("cap"). What he was offered: real breaks from this review get fixed, narrow leftovers are filed as issues, and the pull
+  request opens with them listed.
 
 ## Exclusions
 - `setup` and `uninstall` (step 4, another branch), the first-page README rewrite, the launcher's keeper, the lists of verified versions, worker
   spawning on Linux, issues #54 and #56.
+- `logs` does not read, count or interpret lines written by a version before this one; it names that file. (owner, 2026-12-26, D1)
 
 ## Open assumptions
 - "Read-only" is about what agent-link does. Doctor asks the user's own Codex for its version and its agent-link entry, and that program may
@@ -50,7 +54,11 @@ and how to check that it worked; `status` counts real agents; `restart`, `logs` 
 - `doctor --json` is always the redacted form; the human form is for the user's own screen and shows names and folders.
 
 ## Decisions
-- none
+- D1 (2026-12-26, rev 2): owner — "1 cap", passed on by the orchestrating session. "1": `logs` covers only this version's errors and always names the
+  older log file, without counting or interpreting it; to read errors from before the upgrade he opens that file himself. The alternative was to
+  leave `logs` out of this pull request. This replaces the orchestrating session's two earlier directions about old lines. Example 4 does not speak
+  of them and is unchanged. He was told that this grants one more repair round and one more full review.
+- D2 (2026-12-26, rev 2): owner — "1 cap". "cap": see the authorization under Constraints. A real break is still fixed first.
 
 ## Working notes
 - The previous brief (step 3, `b-20261226-one-launcher-for-linked-af17`) had the outcome `incomplete` and was closed by the owner's cap; PR #55 was
@@ -92,6 +100,9 @@ and how to check that it worked; `status` counts real agents; `restart`, `logs` 
 - F17, refined by the orchestrating session (its direction, replacing its own "does not print them"; not the owner's words): an earlier line that is
   exactly one of the fixed messages in `src/log.ts` is told in agent-link's own words; every other one is counted, and nothing is copied from it.
   F18, also its direction: files are named `~/.local/state/agent-link/…` or `$AGENT_LINK_STATE/…` in `logs` and in reports. Example 4 agrees with both.
+
+- Resumed 2026-12-26 on the owner's decisions D1 and D2: the last round. The changed intent calls for a full review. Then: real breaks are fixed, the
+  rest becomes issues, `## Finish`, push, pull request to `main`, CI, connector.
 
 ## Earlier finish: incomplete (2026-12-26)
 **Outcome**: incomplete
@@ -156,7 +167,7 @@ Latest output per check: ~/Projects/agent-link/.git/worktrees/dr/build-lane/buil
 - `Review verify: BLOCK — 7 unresolved (3 not fixed, 4 new from the fixes; 3 broken-example, 3 regression, 1 boundary; ids: F2, F4, F8, F14, F15, F16, F17; 1 limitation(s); codex, latest fixes 005878f..ee881e0; .build/builds/b-20261226-make-failure-actionable-af45/review-verify.md)`
 - Verify 1 left F2, F4, F5, F7, F8 and added F12, F13. Verify 2 (the line above) closed F5, F7, F12 and F13. Closed over both: F1, F3, F5, F6, F7, F9 to F13.
 
-## Finish
+## Earlier finish: incomplete (2026-12-26, second)
 **Outcome**: incomplete
 **Candidate**: fb86c3f4bbb2
 **Intent**: c97fe7f9725a (revision 1)
