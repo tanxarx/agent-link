@@ -67,3 +67,7 @@ and how to check that it worked; `status` counts real agents; `restart`, `logs` 
 - `restart` refuses while a message is queued, because a session has to join again after a restart and a queued message for it can fail then.
 - Review 1 blocked with F1 to F11. All were right and are fixed, each with a regression case in `test/doctor.test.mjs`. For F10 (two Claude sessions
   in `test`) the example stays as it is: they get the warning and both texts, and the result is "not verified", because agent-link is not on their way.
+- Its verify left F2, F4, F5, F7, F8 and found F12, F13. F8 and F12 contradict each other as long as a log line may hold line breaks from elsewhere, so
+  the daemon now writes one line with a time per entry (`logLine`), and `logs` shows only such entries. The others got exact rules: the socket is
+  compared as the system resolves it and with the process that answers; the program of an MCP entry decides; each Claude Code session is judged
+  by its own config directory, and Pi by none.
