@@ -45,21 +45,22 @@ that is not cryptographic authentication.
 
 ## First setup on macOS
 
-Two things are required: agent-link's entry in Codex's configuration, and the Codex launcher. The launcher starts the
-agent-link daemon when it is not running, so there is no service to install. You do **not** need a foreground daemon, launchd,
-Superset or tmux.
+One command opens a linked Codex: `agent-link codex`. It needs nothing in your shell startup files or in Codex's
+configuration, and no service, launchd, Superset or tmux. Use Terminal with zsh or bash.
 
-Use Terminal with zsh, the macOS default (from bash, type `zsh` first). The steps assume the default folders `~/.codex` and
-`~/.claude`, and [the default state directory](#optional-daemon-configuration-and-environment).
-
-**1. Get it and build it.** Any folder works. Keep the checkout where it is afterwards: the generated files contain its path.
+**1. Get it, build it and install the command.** The package is **not on the npm registry yet**, so make it from a checkout:
 
 ```sh
 git clone https://github.com/tanxarx/agent-link.git
 cd agent-link
 npm ci
-npm run build
+npm pack
+npm install -g ./tanxarx-agent-link-0.4.0.tgz
+agent-link --version
 ```
+
+Once it is published, `npm install -g @tanxarx/agent-link` will replace all of this. That command does not work today.
+Installing changes no settings and starts nothing. The checkout is no longer needed afterwards.
 
 **2. Leave Grok off.** This writes a small settings file, unless you already have one. Claude Code and Codex stay on.
 
@@ -68,37 +69,18 @@ mkdir -p -m 700 ~/.local/state/agent-link
 [ -e ~/.local/state/agent-link/config.json ] || echo '{ "grok": false }' > ~/.local/state/agent-link/config.json
 ```
 
-**3. Tell Codex about agent-link.** These commands write files into this checkout and print the entry that Codex needs:
+**3. Open Codex, linked,** in your own project (here `~/Projects/my-app`):
 
 ```sh
-node dist/cli.js templates .build/install
-cat .build/install/codex-mcp.toml
-```
-
-Paste what the second command printed at the end of `~/.codex/config.toml` (create the file if you have none). If the file already
-has an agent-link entry, replace that one instead. The entry runs `dist/mcp.js` and pre-approves agent-link's own five tools
-(`send`, `reply`, `list_agents`, `message_status`, `inbox`) and nothing else. Codex should now list `agent-link` as enabled. If it prints an error instead, take the pasted lines out again:
-something else in the file clashes with them.
-
-```sh
-codex mcp list
-```
-
-**4. Open Codex through the launcher.** Still in the checkout, load the launcher, go to your own project (here
-`~/Projects/my-app`) and start Codex:
-
-```zsh
-source .build/install/agent-link-codex.zsh
 cd ~/Projects/my-app
-codex
+agent-link codex
 ```
 
-**Loading that file redefines `codex` in this one shell**: here, `codex` now means "Codex, joined to agent-link". Other
-terminals keep the ordinary `codex`. In this shell, `command codex` still runs the ordinary one, and `unfunction codex` gives the
-name back and leaves `agent_link_codex` as the way to open a joined session. If agent-link cannot connect, the launcher says why
-and does not open an unlinked session. Codex may ask whether you trust the folder; that question is yours to answer.
+It is the Codex you know, with your sign-in, settings, hooks and sessions, and it asks its own questions about trust and
+approvals. The first time it uses one of agent-link's tools, Codex asks you to allow it. Plain `codex` is not changed. If the
+session cannot be linked, you get the reason and Codex does not open.
 
-**5. Open Claude Code** as usual, in a second terminal. A name makes it easy to address:
+**4. Open Claude Code** as usual, in a second terminal. A name makes it easy to address:
 
 ```sh
 claude --name reviewer
@@ -131,94 +113,116 @@ incoming message until you approve it. agent-link does not change either setting
 
 ### When a session is missing
 
-In Claude, `/list-agents` shows the sessions it can reach. From the checkout:
+In Claude, `/list-agents` shows the sessions it can reach. In a shell:
 
 ```sh
-node dist/cli.js list
-node dist/cli.js candidates
+agent-link list
+agent-link candidates
 ```
 
 `list` shows who has joined, plus the internal `agent-link` service. `candidates` shows sessions that were found but refused,
-each with a `code` and a `reason`; `[]` means none were. A Codex session in neither list was most likely opened without the
-launcher. If Codex has joined but says it has no agent-link tools, its background server was started before step 3: when no
-Codex work is running, run [`agent_link_codex_restart`](docs/launcher.md#restart-the-shared-codex-daemon) in the shell from
-step 4.
+each with a `code` and a `reason`; `[]` means none were. A Codex session in neither list was most likely opened with plain
+`codex`.
+
+### Good to know about `agent-link codex`
+
+Everything after `codex` goes to Codex: a prompt, options, `resume`, `fork`, `-C <folder>`.
+
+- **Not linked on purpose:** other subcommands (`exec`, `login`, `mcp` and so on), `--remote`, `--no-daemon` and `--cloud` run as
+  typed. It says so.
+- **Profiles:** Codex ignores `-p <profile>` in a linked session, so agent-link stops and tells you. Give the settings as options
+  (`-m`, `-s`, `-a`, `-c`) instead.
+- **One session, one place:** after you close a session, Codex keeps it for about a minute. Until then, opening it with plain
+  `codex` (or the other way round) says that it is open in another app; press R to retry.
+- **To come back to a session** use `agent-link codex resume`. The `codex --remote …` line that Codex prints when you leave works
+  only while agent-link's server is running.
+- **Environment:** linked terminals share one Codex server, which has the environment of the terminal that started it. It ends
+  by itself about a minute after you close the last one.
+
+How it works, and how to use Codex's own background server instead: [launcher](docs/launcher.md).
 
 ### Later sessions, updates and undoing it
 
-For a new terminal or after a reboot, load the launcher again by its full path, or add that `source` line to your `~/.zshrc`.
-In `~/.zshrc` it redefines `codex` in **every** interactive zsh.
+After a reboot, run `agent-link codex` again. It starts what it needs.
 
-After updating or rebuilding, stop the daemon from the checkout while no joined session is working. The next launch starts the
-new one. A Codex session that was open may need to be reopened:
-
-```sh
-node dist/cli.js stop
-```
-
-To undo the setup: stop the daemon that way, remove the `[mcp_servers.agent-link]` and `[mcp_servers.agent-link.env]` tables from
-`~/.codex/config.toml`, remove the `source` line if you added one, and remove the [skill links](#the-agent-link-skill-for-agents)
-if you made them. Your messages stay in `~/.local/state/agent-link`.
-
-## Install the command
-
-The setup above runs agent-link from its checkout. You can install it as a command instead, so that nothing depends on where
-the checkout is. The package is **not on the npm registry yet**, so make it from the checkout, after `npm ci`:
+To update, install the new package, then stop the running daemon while no linked session is working. This also ends the Codex
+server that agent-link started; your sessions are kept, and `agent-link codex resume` opens them again:
 
 ```sh
-npm pack
-npm install -g ./tanxarx-agent-link-0.4.0.tgz
-agent-link --version
+agent-link stop
 ```
 
-Once it is published, `npm install -g @tanxarx/agent-link` will replace the first two lines. That command does not work today.
-Installing changes no settings and starts nothing.
+To undo the setup, run that, remove the [skill links](#the-agent-link-skill-for-agents) if you made them, and run
+`npm uninstall -g @tanxarx/agent-link`. Your messages stay in `~/.local/state/agent-link`.
 
-Then follow steps 2 to 5 above, with `agent-link` in place of `node dist/cli.js`, and put the generated files in a folder of your
-own. Use one install or the other: both would serve the same messages.
+## Run from the checkout, with the zsh launcher (optional)
+
+This is the earlier setup. It still works, and an install that has it keeps it. Linked sessions then run on Codex's own background
+server, together with your other Codex sessions, and `codex` itself opens a linked one. [Spawned workers](#spawned-codex-workers)
+need it too. You do **not** need any of it for `agent-link codex`.
+
+Build in the checkout, and keep it where it is afterwards: the generated files contain its path.
 
 ```sh
-agent-link templates ~/.config/agent-link/install
-cat ~/.config/agent-link/install/codex-mcp.toml
+npm ci
+npm run build
+node dist/cli.js templates .build/install
+cat .build/install/codex-mcp.toml
 ```
 
-Load the launcher in step 4 with `source ~/.config/agent-link/install/agent-link-codex.zsh`. Generated files contain the paths of
-the install and of Node, so make them again, in a new folder, if either moves. A Node version manager keeps separate global
-packages for each Node version.
-
-To give your agents the [skill](#the-agent-link-skill-for-agents) from the installed package:
+Paste what the last command printed at the end of `~/.codex/config.toml` (create the file if you have none). If the file already
+has an agent-link entry, replace that one instead. The entry runs `dist/mcp.js` and pre-approves agent-link's own five tools
+(`send`, `reply`, `list_agents`, `message_status`, `inbox`) and nothing else. Codex should now list `agent-link` as enabled. If
+it prints an error instead, take the pasted lines out again: something else in the file clashes with them.
 
 ```sh
-mkdir -p ~/.claude/skills ~/.agents/skills
-[ -e ~/.claude/skills/agent-link ] || [ -L ~/.claude/skills/agent-link ] || ln -s "$(npm root -g)/@tanxarx/agent-link/skills/agent-link" ~/.claude/skills/agent-link
-[ -e ~/.agents/skills/agent-link ] || [ -L ~/.agents/skills/agent-link ] || ln -s "$(npm root -g)/@tanxarx/agent-link/skills/agent-link" ~/.agents/skills/agent-link
+codex mcp list
 ```
 
-To update, install the new package and run `agent-link stop`. To remove it, [undo the setup](#later-sessions-updates-and-undoing-it),
-then run `npm uninstall -g @tanxarx/agent-link`.
+Then, in a zsh, load the launcher, go to your own project and start Codex:
+
+```zsh
+source .build/install/agent-link-codex.zsh
+cd ~/Projects/my-app
+codex
+```
+
+**Loading that file redefines `codex` in this one shell**: here, `codex` now means "Codex, joined to agent-link". Other
+terminals keep the ordinary `codex`. In this shell, `command codex` still runs the ordinary one, and `unfunction codex` gives the
+name back and leaves `agent_link_codex` as the way to open a joined session. In `~/.zshrc`, that `source` line (with its full
+path) redefines `codex` in **every** interactive zsh.
+
+If Codex has joined but says it has no agent-link tools, its background server was started before the entry was there: when no
+Codex work is running, run [`agent_link_codex_restart`](docs/launcher.md#restart-the-shared-codex-daemon) in that shell.
+
+With this entry in place, `agent-link codex` uses Codex's own server as well. To go back, remove the
+`[mcp_servers.agent-link]` and `[mcp_servers.agent-link.env]` tables from `~/.codex/config.toml` and the `source` line.
+[`codex.server`](#optional-daemon-configuration-and-environment) decides it either way. In a checkout, write `node dist/cli.js` for
+`agent-link`. Use one install or the other, the checkout or the package: both would serve the same messages.
 
 ## Generate and explicitly install templates
 
-`node dist/cli.js templates .build/install` (step 3 above) generates checkout-, Node-binary- and state-specific files, **not
-installed configuration**. It never overwrites an existing output file (use a fresh output directory to regenerate). Regenerate
-if the checkout or Node path changes. Review [`docs/launcher.md`](docs/launcher.md) and each file
+`agent-link templates <folder>` generates install-, Node-binary- and state-specific files, **not installed configuration**.
+None of them is needed for `agent-link codex`. It never overwrites an existing output file (use a fresh output directory to regenerate). Regenerate
+if the install or Node path changes. A Node version manager keeps separate global packages for each Node version. Review [`docs/launcher.md`](docs/launcher.md) and each file
 before installing; merge existing TOML sections rather than duplicating them.
 
-| Generated file | Needed? | Owner's explicit action |
+| Generated file | For | Owner's explicit action |
 |---|---|---|
-| `codex-mcp.toml` | **Required** | Merge into `~/.codex/config.toml`. It runs `dist/mcp.js` with the chosen state and pre-approves only this server's `send`, `reply`, `list_agents`, `message_status`, `inbox` tools. Apply it before starting the shared Codex app-server; an already-running server may need an owner-managed restart. |
-| `agent-link-codex.zsh` | **Required** | Source the reviewed file in an interactive zsh; optionally add its absolute `source` path to your own `~/.zshrc`. It defines `agent_link_codex`, `codex` and [`agent_link_codex_restart`](docs/launcher.md#restart-the-shared-codex-daemon). |
-| `local.agent-link.daemon.plist` | Optional | Install/load the service yourself, to keep the daemon running from login instead of from the first Codex launch. Create the chosen state directory with mode 0700 **before** loading: launchd opens its logs first. |
-| `superset-preset.json` | Optional | Create a Superset split-pane script running `agent_link_codex`, as described in `docs/launcher.md`. The shell must source the launcher first. |
-| `grok-config.toml` | Optional | Merge `[cli] use_leader = true` into `~/.grok/config.toml`. Review the Grok risk below first; the template does not remove a sandbox profile or change `permission_mode`. |
-| `local.agent-link.codex-watch.plist` | Optional | Install/load the Codex watcher ([`docs/codex-watch.md`](docs/codex-watch.md)): when Codex updates, and every 3 hours, it compares the new release with an admitted one and runs live checks in Superset. It admits the release if both pass, and notifies you otherwise. |
+| `codex-mcp.toml` | Codex's own server, workers | Merge into `~/.codex/config.toml`. It runs `dist/mcp.js` with the chosen state and pre-approves only this server's `send`, `reply`, `list_agents`, `message_status`, `inbox` tools. Apply it before starting the shared Codex app-server; an already-running server may need an owner-managed restart. |
+| `agent-link-codex.zsh` | The zsh launcher | Source the reviewed file in an interactive zsh; optionally add its absolute `source` path to your own `~/.zshrc`. It defines `agent_link_codex`, `codex` and [`agent_link_codex_restart`](docs/launcher.md#restart-the-shared-codex-daemon). |
+| `local.agent-link.daemon.plist` | A daemon from login | Install/load the service yourself, to keep the daemon running from login instead of from the first Codex launch. Create the chosen state directory with mode 0700 **before** loading: launchd opens its logs first. |
+| `superset-preset.json` | Superset | Create a Superset split-pane script running `agent_link_codex`, as described in `docs/launcher.md`. The shell must source the launcher first. |
+| `grok-config.toml` | Grok | Merge `[cli] use_leader = true` into `~/.grok/config.toml`. Review the Grok risk below first; the template does not remove a sandbox profile or change `permission_mode`. |
+| `local.agent-link.codex-watch.plist` | The watcher, in a checkout | Install/load the Codex watcher ([`docs/codex-watch.md`](docs/codex-watch.md)): when Codex updates, and every 3 hours, it compares the new release with an admitted one and runs live checks in Superset. It admits the release if both pass, and notifies you otherwise. |
 
-For example, after review, the optional launchd installation is an owner-run operation. Stop a daemon that the launcher
-started first ([as above](#later-sessions-updates-and-undoing-it)):
+For example, after review, the optional launchd installation is an owner-run operation. Stop a daemon that is
+already running first ([as above](#later-sessions-updates-and-undoing-it)):
 
 ```sh
 mkdir -p -m 700 ~/.local/state/agent-link ~/Library/LaunchAgents
-cp .build/install/local.agent-link.daemon.plist ~/Library/LaunchAgents/
+agent-link templates ~/.config/agent-link/install
+cp ~/.config/agent-link/install/local.agent-link.daemon.plist ~/Library/LaunchAgents/
 launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/local.agent-link.daemon.plist
 ```
 
@@ -228,21 +232,16 @@ files, LaunchAgents or Superset settings. Do not start a second daemon against t
 
 ## Manual daemon and operator CLI
 
-The launcher starts the daemon for you. To watch one in the foreground instead, stop the running one first and use:
+`agent-link codex` starts the daemon for you. To watch one in the foreground instead, stop the running one first and use
+`agent-linkd` (in a checkout: `node dist/daemon.js`). These commands work while a daemon is running:
 
 ```sh
-node dist/daemon.js
-```
-
-These commands work from the checkout while a daemon is running:
-
-```sh
-node dist/cli.js status
-node dist/cli.js list
-node dist/cli.js trace
-node dist/cli.js trace msg_REPLACE_WITH_REAL_ID
-node dist/cli.js pause
-node dist/cli.js resume
+agent-link status
+agent-link list
+agent-link trace
+agent-link trace msg_REPLACE_WITH_REAL_ID
+agent-link pause
+agent-link resume
 ```
 
 - `status`: pause state, joined endpoint count, queued/unknown counts, proxy path and configured
@@ -260,10 +259,10 @@ mailbox. CLI equivalents include `hello`, `endpoints --include-left`, `candidate
 walkthrough with native discovery disabled. **Restart your daemon deliberately after upgrading**
 to load the new socket methods; compilation does not replace an already-running process.
 
-These inspection/control commands need a running daemon. `node dist/cli.js ensure` is different:
+These inspection/control commands need a running daemon. `agent-link ensure` is different:
 it starts a detached daemon if needed, logs to `<state>/daemon.log`, and prints only the absolute
-Codex proxy socket path when available. The Codex launcher uses it; it fails if Codex is disabled.
-`node dist/cli.js stop` stops the daemon that the state directory's own record names, and nothing if none runs. Stop a
+Codex proxy socket path when available. The launchers use it; it fails if Codex is disabled.
+`agent-link stop` stops the daemon that the state directory's own record names, and nothing if none runs. Stop a
 foreground daemon with Ctrl-C (SIGINT), and manage an installed service via launchd, which restarts one that was stopped.
 
 State includes `mail.sqlite`, `daemon.json`, `tools.sock` and `codex.sock`. Restart can remove only
@@ -273,32 +272,21 @@ Do not delete the mailbox to clear a socket error.
 
 ## Join visible sessions
 
-### Codex: use the native proxy launcher
-
-In a zsh that has [loaded the launcher](#first-setup-on-macos), each of these opens a joined session:
+### Codex: `agent-link codex`
 
 ```sh
-codex
-codex resume
-codex fork
-codex -C /absolute/path/to/project
+agent-link codex
+agent-link codex "review the last commit"
+agent-link codex resume
+agent-link codex fork
+agent-link codex -C /absolute/path/to/project
 ```
 
-The function starts the shared upstream with `codex app-server daemon start`, obtains the
-agent-link proxy via `ensure`, and connects the TUI to `--remote unix://<state>/codex.sock`.
-The proxy observes the exact TUI thread attachment/disconnect and sends peer turns on that same
-native client. A direct-upstream TUI, `exec` or helper thread is not a joined sender/recipient.
-
-Bare/prompt launches, `resume` and `fork` are routed through the proxy. The launcher inserts
-`--remote` after `resume`/`fork` and adds **`-C "$PWD"` unless you supplied `-C`/`--cd`**. Without
-that flag, a remote thread can run in the app-server's folder instead of yours. Codex's own
-**folder-trust prompt** may appear for a new exact path; only the owner answers it, never agent-link.
-
-Non-TUI subcommands pass through unchanged, as do calls already specifying `--remote` or
-`--no-daemon` (those may remain off-network). No permission, sandbox or approval option is added
-or removed. In Superset, `command codex` still resolves through Superset's executable wrapper.
-Launcher argv/failure behavior is locally tested; native live `resume` and `fork` also passed with
-explicit cwd forwarding in an already-trusted folder. Persistent launchd installation remains manual.
+The daemon sits between the terminal and the Codex app-server as a proxy. It sees which thread is on screen and sends peer turns
+on that same native client. A Codex that is connected to the app-server directly, `exec` or a helper thread is not a joined
+sender or recipient. No permission, sandbox or approval option is added or removed, and Codex's own **folder-trust prompt** is
+for you to answer, never agent-link. Exact rules and limits: [launcher](docs/launcher.md). Evidence:
+[findings](docs/findings-2026-12-26-owned-codex-server.md).
 
 ### Grok: leader, visible conversation, one open session per TUI
 
@@ -347,14 +335,15 @@ name or whichever request was most recent.
 A session can start visible Codex workers itself and direct them over agent-link only:
 
 ```sh
-node dist/cli.js spawn codex --name w1 --cwd ~/Projects/my-app --json
-node dist/cli.js workers --json
-node dist/cli.js kill w1 --json
+agent-link spawn codex --name w1 --cwd ~/Projects/my-app --json
+agent-link workers --json
+agent-link kill w1 --json
 ```
 
 `spawn` opens the worker in the tmux session `al-w1`, joined as `w1`, and returns once it is ready. `workers` shows activity,
 waiting on a human, and pending messages. `kill` interrupts it and stops its commands in the app-server, its TUI and its pane.
-It needs macOS and `tmux`.
+It needs macOS, `tmux` and the
+[`codex-mcp.toml` entry](#run-from-the-checkout-with-the-zsh-launcher-optional): workers run on Codex's own background server.
 
 `--scope <name>` adds standing instructions from you. Scope text comes only from owner files in `~/.config/agent-link/scopes/`
 (or `scopes` in `config.json`). Failures are named (`trust_prompt` with its path, `update_menu`, `version_refused`,
@@ -367,8 +356,15 @@ pushed events. See [spawned workers](docs/spawn.md).
 finding peers, request and reply conventions per harness, what delivery states mean, how to treat a
 received peer message, and how to report a session that has not joined. It is the one source for these
 rules for agents; this README stays the owner's reference. Messages work without it: each received message says how to
-answer. To install it for Claude Code and Codex, run this from the checkout. It links the folder, so the skill follows this
-checkout. A skill you already have under that name is left alone:
+answer. To give it to Claude Code and Codex, link it from the installed package. A skill you already have under that name is left alone:
+
+```sh
+mkdir -p ~/.claude/skills ~/.agents/skills
+[ -e ~/.claude/skills/agent-link ] || [ -L ~/.claude/skills/agent-link ] || ln -s "$(npm root -g)/@tanxarx/agent-link/skills/agent-link" ~/.claude/skills/agent-link
+[ -e ~/.agents/skills/agent-link ] || [ -L ~/.agents/skills/agent-link ] || ln -s "$(npm root -g)/@tanxarx/agent-link/skills/agent-link" ~/.agents/skills/agent-link
+```
+
+From a checkout, link its own folder, so the skill follows it:
 
 ```sh
 mkdir -p ~/.claude/skills ~/.agents/skills
@@ -438,7 +434,7 @@ Supported optional fields (omit a block for defaults; set it to `false` to disab
 
 | Block | Fields/defaults |
 |---|---|
-| `codex` | `backend`: `~/.codex/app-server-control/app-server-control.sock`; `steer`: `false` (owner opt-in: deliver into a busy thread's running turn with `turn/steer`; a thread attached mid-turn is steerable from its next turn) |
+| `codex` | `server`: what `agent-link codex` uses: `"own"`, a Codex server that agent-link starts and ends, or `"managed"`, Codex's own background server. Default: `managed` if Codex's configuration has an agent-link entry, else `own`; `backend`: `~/.codex/app-server-control/app-server-control.sock`, the server behind `managed` and the zsh launcher; `steer`: `false` (owner opt-in: deliver into a busy thread's running turn with `turn/steer`; a thread attached mid-turn is steerable from its next turn) |
 | `peers` | `registry`: `~/.claude/sessions`; `socketDir`: private owned native socket directory (auto-selects from the platform temp `cc-socks`, `/tmp/cc-socks`, `/tmp/cc-socks-<uid>` candidates) |
 | `grok` | `binary`: `grok`; `leaderSockets`: array, default `["~/.grok/leader.sock"]`; `registry`: `~/.grok/active_sessions.json`; `node`: running Node binary; `stallMs`: 300000, `submitMs`: 15000, `interactionMs`: 10000 |
 | `scopes` | A folder path, not a block: the owner's scope files for spawned workers; default `~/.config/agent-link/scopes` |
@@ -499,7 +495,7 @@ do not run them as an ordinary unit-test step.
 - [`WORKFLOW.md`](WORKFLOW.md): how a change gets from a goal to the running daemon, and what CI covers.
 - [`docs/spawn.md`](docs/spawn.md): spawned Codex workers, their states, events and limits.
 - [`docs/owner-api.md`](docs/owner-api.md): versioned app socket contract, cursors/events, explicit owner resolution and audit.
-- [`docs/launcher.md`](docs/launcher.md): generated artifacts, exact argv rules and local test limits.
+- [`docs/launcher.md`](docs/launcher.md): `agent-link codex`, the zsh launcher, exact argument rules and generated files.
 - [`docs/codex-watch.md`](docs/codex-watch.md): how new Codex releases are checked and admitted, and the optional repair.
 - [`docs/findings-2026-10-15-remote.md`](docs/findings-2026-10-15-remote.md): Codex top-level identity metadata, remote cwd and folder trust.
 - [`docs/findings-2026-10-15-lifecycle.md`](docs/findings-2026-10-15-lifecycle.md): why saved threads/MCP process lifetime alone cannot prove a visible TUI.

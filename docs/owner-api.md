@@ -108,7 +108,12 @@ signals stay on the CLI side; the daemon keeps the records, the app-server side 
 | `{"method":"worker.update","id",...}` | tmux/pane/worktree fields. When `pane_pid` is first reported or changes, the daemon reads that process's start into `pane_start` (never set by callers; a repeat with the same pid keeps it). |
 | `{"method":"worker.kill","id","state":"killed"\|"failed","reason"}` | The whole kill, run by the daemon (fence, drop, native interrupt and terminals, process trees, tmux session, endpoint). Returns the report with `unconfirmed[]`. Allow it a long client timeout. |
 
-`status` also reports `codex_backend` and `managed_backend`.
+`status` also reports `codex_backend` and `managed_backend`, and `codex_servers`: the Codex servers that agent-link owns, as
+`{version, home, pid, linked}` (`linked`: connected terminals).
+
+`{"method":"codex.serve","bin","version","home","env"}` is for `agent-link codex`: it starts or reuses the owned server for that
+Codex program, version and `CODEX_HOME`, and returns `{proxy, version, pid}`. `env` stays in memory. Errors: `UNTESTED_VERSION`,
+`CODEX_SERVER_FAILED`, `SOCKET_PATH_TOO_LONG`, `CODEX_DISABLED`.
 
 ## Subscribe
 

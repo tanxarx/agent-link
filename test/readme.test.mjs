@@ -16,7 +16,9 @@ import { blocks, section } from './docs.mjs';
 const readme = readFileSync('README.md', 'utf8');
 const setup = section('README.md', '## First setup on macOS');
 const steps = blocks(setup.slice(0, setup.indexOf('### First messages')));
-const [build, settings, connect, check, launch, claude] = steps;
+const [build, settings, open, claude] = steps;
+// The optional setup from the checkout: templates, Codex's own configuration, the zsh launcher.
+const optional = section('README.md', '## Run from the checkout, with the zsh launcher (optional)'), [prepare, check, launch] = blocks(optional), connect = prepare.replace('npm ci\nnpm run build\n', '');
 
 const python = execFileSync('python3', ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' }).trim(); // one with tomllib, not /usr/bin's
 
@@ -37,14 +39,15 @@ function stranger(t) {
   for (const item of ['dist', 'skills', 'package.json']) cpSync(item, join(checkout, item), { recursive: true });
   symlinkSync(realpathSync('node_modules'), join(checkout, 'node_modules'));
   symlinkSync(process.execPath, join(bin, 'node'));
-  // `codex mcp list` reads the configuration as TOML, as the real one does; every other call is recorded.
+  symlinkSync(join(checkout, 'dist', 'cli.js'), join(bin, 'agent-link')); chmodSync(join(checkout, 'dist', 'cli.js'), 0o755);
+  // `codex mcp list` reads the configuration as TOML, as the real one does; the shared stand-in does the rest.
   for (const name of ['codex', 'claude']) {
     writeFileSync(join(bin, name), `#!/bin/sh
 if [ "$*" = "mcp list" ]; then exec "$PYTHON" -c 'import os,tomllib; print(*tomllib.load(open(os.environ["HOME"]+"/.codex/config.toml","rb"))["mcp_servers"])'; fi
-exec node -e 'require("fs").appendFileSync(process.env.CALLS, JSON.stringify({ name: process.argv[1], cwd: process.cwd(), argv: process.argv.slice(2) }) + "\\n")' -- ${name} "$@"\n`);
+FAKE_NAME=${name} exec node '${resolve('test/fixtures/codex/codex')}' "$@"\n`);
     chmodSync(join(bin, name), 0o755);
   }
-  const env = { CALLS: calls, PYTHON: python, HOME: home, PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, TMPDIR: join(home, 't'), TERM: 'dumb', PS1: '' };
+  const env = { FAKE_LOG: calls, PYTHON: python, HOME: home, PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, TMPDIR: join(home, 't'), TERM: 'dumb', PS1: '' };
   const state = join(home, '.local', 'state', 'agent-link');
   const daemon = () => { try { return JSON.parse(readFileSync(join(state, 'daemon.json'), 'utf8')).pid; } catch { return undefined; } };
   t.after(async () => {
@@ -65,39 +68,32 @@ exec node -e 'require("fs").appendFileSync(process.env.CALLS, JSON.stringify({ n
       assert.equal(existsSync(config) ? readFileSync(config, 'utf8') : undefined, before);
       mkdirSync(join(home, '.codex'), { recursive: true }); writeFileSync(config, (before ?? '') + entry);
     },
-    calls: () => existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : [] };
+    calls: kind => (existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : []).filter(c => !kind || c.kind === kind) };
 }
 const toml = file => JSON.parse(spawnSync(python, ['-c', 'import json,sys,tomllib; print(json.dumps(tomllib.load(open(sys.argv[1],"rb"))))', file], { encoding: 'utf8' }).stdout);
 
-test('README first setup: the pasted steps open Codex through a daemon on the default state, with nothing else installed', async t => {
+test('README first setup: the pasted steps open a linked Codex on the default state, with nothing else installed', async t => {
   const s = stranger(t);
-  assert.equal(steps.length, 6, 'build, settings, Codex entry, its check, launcher, Claude');
-  assert.match(build, /^npm ci\nnpm run build$/m);
+  assert.equal(steps.length, 4, 'install, settings, Codex, Claude');
+  // Installing from npm's registry is test/packed.mjs's job; here the command is the checkout's.
+  assert.match(build, /^npm ci\nnpm pack\nnpm install -g \.\/tanxarx-agent-link-[\d.]+\.tgz\nagent-link --version$/m);
+  const project = join(s.home, 'Projects', 'my-app'), kept = join(s.home, 'kept'); mkdirSync(kept);
   // Variables the shell may already hold, read-only: no step may depend on or act on one.
-  const kept = join(s.home, 'kept'); mkdirSync(kept);
-  const run = s.paste(`readonly trial='${kept}' skills='${kept}' state='${kept}'\n` + settings);
-  s.addEntry();
-  assert.match(s.paste(check).out, /^agent-link$/m);
-  Object.assign(run, s.paste(launch));
+  const run = s.paste(`readonly trial='${kept}' skills='${kept}' state='${kept}'\n` + settings + open);
   assert.ok(existsSync(kept));
-  const project = join(s.home, 'Projects', 'my-app'), proxy = join(s.state, 'codex.sock');
-  assert.deepEqual(s.calls().map(({ name, cwd, argv }) => ({ name, cwd, argv })), [
-    { name: 'codex', cwd: project, argv: ['app-server', 'daemon', 'start'] },
-    { name: 'codex', cwd: project, argv: ['--remote', `unix://${proxy}`, '-C', project] },
-  ], run.err);
-  assert.ok(lstatSync(proxy).isSocket());
-  assert.ok(s.daemon(), 'the launcher started the daemon by itself');
-  // What Codex was told to run is this checkout, on the same state, with only this server's own tools pre-approved.
-  assert.deepEqual(toml(join(s.home, '.codex', 'config.toml')), { mcp_servers: { 'agent-link': {
-    command: process.execPath, args: [join(s.checkout, 'dist', 'mcp.js')], default_tools_approval_mode: 'approve', env: { AGENT_LINK_STATE: s.state } } } });
+  const proxy = join(s.state, 'cx-1.sock'), [server, tui, ...more] = s.calls().filter(c => c.kind !== 'mcp');
+  assert.deepEqual([server?.kind, tui?.kind, more], ['server', 'codex', []], run.err);
+  assert.deepEqual([tui.cwd, tui.argv], [project, ['--remote', `unix://${proxy}`, '-C', project]]);
+  assert.ok(s.daemon(), 'the command started the daemon by itself');
+  assert.ok(!existsSync(join(s.home, '.codex', 'config.toml')) && !existsSync(join(s.home, '.zshrc')), 'no configuration or startup file was written');
   // The diagnostics the README names, run as written.
   const [list, candidates] = blocks(section('README.md', '### When a session is missing'))[0].trim().split('\n').map(line => JSON.parse(s.paste(line + '\n').out));
   assert.deepEqual(list.map(e => [e.harness, e.name]), [['service', 'agent-link']]);
   assert.deepEqual(candidates, []);
-  const status = JSON.parse(s.paste('node dist/cli.js status\n').out);
+  const status = JSON.parse(s.paste('agent-link status\n').out);
   assert.deepEqual(status.readiness, { codex: true, peers: true, grok: false }, 'Claude and Codex on, Grok off');
   s.paste(claude);
-  assert.deepEqual(s.calls().at(-1).argv, ['--name', 'reviewer']);
+  assert.deepEqual(s.calls('claude').at(-1).argv, ['--name', 'reviewer']);
   // The documented way to stop it ends it cleanly, and only it: another state directory leaves this one running.
   const [stop] = blocks(section('README.md', '### Later sessions, updates and undoing it')), running = s.daemon();
   assert.match(s.paste(stop, undefined, { AGENT_LINK_STATE: join(s.home, 'other') }).out, /^No agent-link daemon is running/);
@@ -106,7 +102,23 @@ test('README first setup: the pasted steps open Codex through a daemon on the de
   const stopped = s.paste(stop, undefined, { AGENT_LINK_STATE: `${s.home}/missing/../.local/state/agent-link`, AGENT_LINK_SOCKET: '-U' });
   assert.match(stopped.out, new RegExp(`^Stopped the agent-link daemon \\(process ${running}\\)`), stopped.err);
   assert.equal(s.daemon(), undefined);
+  assert.throws(() => process.kill(server.pid, 0), 'its Codex server is gone too');
   assert.ok(existsSync(join(s.state, 'mail.sqlite')), 'stopping keeps the messages');
+});
+
+test('README zsh launcher: the optional setup from the checkout still opens Codex on its own background server', t => {
+  const s = stranger(t), project = join(s.home, 'Projects', 'my-app');
+  s.paste(settings); s.addEntry();
+  assert.match(s.paste(check).out, /^agent-link$/m);
+  const run = s.paste(launch), proxy = join(s.state, 'codex.sock');
+  assert.deepEqual(s.calls().filter(c => c.kind !== 'mcp').map(({ kind, cwd, argv }) => ({ kind, cwd, argv })), [
+    { kind: 'daemon', cwd: project, argv: ['app-server', 'daemon', 'start'] },
+    { kind: 'codex', cwd: project, argv: ['--remote', `unix://${proxy}`, '-C', project] },
+  ], run.err);
+  assert.ok(lstatSync(proxy).isSocket());
+  // What Codex was told to run is this checkout, on the same state, with only this server's own tools pre-approved.
+  assert.deepEqual(toml(join(s.home, '.codex', 'config.toml')), { mcp_servers: { 'agent-link': {
+    command: process.execPath, args: [join(s.checkout, 'dist', 'mcp.js')], default_tools_approval_mode: 'approve', env: { AGENT_LINK_STATE: s.state } } } });
 });
 
 test('README first setup: existing settings and Codex configuration are kept', t => {
@@ -158,7 +170,7 @@ test('README Claude-first message: agent-link takes it as a request that is owed
 });
 
 test('README skill install: links the skill for both agents, and leaves a skill that is already there alone', t => {
-  const [install] = blocks(section('README.md', '### The `agent-link` skill for agents'));
+  const install = blocks(section('README.md', '### The `agent-link` skill for agents')).at(-1); // from a checkout; packed.mjs runs the other
   for (const shell of [undefined, ['/bin/bash', '--norc', '-s']]) {
     const s = stranger(t), at = agent => join(s.home, agent, 'skills', 'agent-link');
     for (let i = 0; i < 2; i++) { // neither folder exists; then again over its own links

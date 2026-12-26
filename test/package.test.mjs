@@ -43,7 +43,7 @@ test('version: package.json is the only source for the CLI, the MCP server, hell
   const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
   assert.deepEqual([lock.name, lock.version, lock.packages[''].version], [pkg.name, pkg.version, pkg.version]);
   assert.equal(/^## (\d+\.\d+\.\d+)$/m.exec(readFileSync('CHANGELOG.md', 'utf8'))[1], pkg.version);
-  assert.match(blocks(section('README.md', '## Install the command'))[0], new RegExp(`tanxarx-agent-link-${pkg.version.replaceAll('.', '\\.')}\\.tgz`));
+  assert.match(blocks(section('README.md', '## First setup on macOS'))[0], new RegExp(`tanxarx-agent-link-${pkg.version.replaceAll('.', '\\.')}\\.tgz`));
   assert.equal(execFileSync(process.execPath, ['dist/cli.js', '--version'], { encoding: 'utf8' }).split(/[ \n]/)[0], pkg.version);
   const client = new Client({ name: 'version-check', version: '1' });
   t.after(() => client.close());

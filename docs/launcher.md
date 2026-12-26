@@ -1,5 +1,36 @@
 # Launcher and install templates
 
+## `agent-link codex`
+
+`agent-link codex [any codex arguments]` opens Codex linked to agent-link, from any shell, with nothing sourced or configured
+(`src/launch.ts`):
+
+1. **Arguments.** `src/codex-args.ts` decides whether the line opens a session, and where `--remote` and `-C` go. The zsh launcher is
+   generated from the same tables, and `test/codex-args.test.mjs` runs both on the same command lines. The [rules](#the-codex-launcher)
+   are below. A line that is not a linked session runs as typed, with a note on stderr. A profile (`-p`) is refused, because Codex
+   drops it silently in a linked session.
+2. **Codex.** The first `codex` on `PATH` that answers `--version` as Codex does. Shell functions are not seen, a wrapper that leads
+   back to `agent-link codex` is passed over, and Superset's wrapper is used like any other.
+3. **Server.** With `codex.server` `"own"`, the daemon starts `codex app-server --listen unix://<state>/up-<n>.sock` in the
+   background, with agent-link's MCP server supplied by `-c` options, and puts a proxy socket `<state>/cx-<n>.sock` in front of it.
+   There is one per Codex program, version and `CODEX_HOME`. With `"managed"` it does what the zsh launcher does: `codex app-server
+   daemon start` and `<state>/codex.sock`. Without the setting: `managed` if `codex mcp get agent-link` finds an entry or
+   `codex.backend` is set, else `own`.
+4. **Codex takes over the process** (same pid, terminal, job control and exit status). On Node before 22.15 it runs as a child instead.
+
+Any failure prints its reason and `Codex was not opened`, and returns 1. It never falls back to an unlinked session.
+
+The owned server gets the environment of the terminal that started it, without session and pane IDs. Its log is
+`<state>/codex-server.log`. Running ones are recorded in `<state>/codex-servers.json`, without their environment, and listed in
+`agent-link status` (`codex_servers`). One ends when no terminal is connected and Codex has unloaded its sessions, about a minute
+after the last window closes. If it dies, the next reconnecting terminal starts it again. A daemon that stops leaves a server in
+use running for the next daemon to take over; `agent-link stop` ends it too. No approval, sandbox or hook setting is passed, so
+Codex asks before it uses an agent-link tool. [Evidence and limits](findings-2026-12-26-owned-codex-server.md).
+
+The Paradev pane reporter below belongs to the zsh launcher only.
+
+## Templates
+
 `src/install.ts` renders the files a user installs to put Codex and Grok on the agent-link network.
 Rendering is pure: `templates()` reads no files and writes nothing. Installing any of them is an
 owner action; agent-link never edits `~/.codex/config.toml`, `~/.grok/config.toml`, `~/.zshrc`,
@@ -47,6 +78,8 @@ explicit `codex app-server daemon restart` bypass the helper and can reintroduce
 
 ## The Codex launcher
 
+The zsh function, `agent_link_codex`. It is optional: `agent-link codex` needs no sourcing.
+
 For a TUI launch (bare `codex`, a prompt, `resume`, `fork`):
 
 1. `command codex app-server daemon start`. On failure it prints Codex's output and returns that
@@ -69,7 +102,7 @@ Argument rules:
 - Passed through unchanged, with no daemon start or ensure: every non-TUI subcommand in
   `codexPassthrough` (Codex 0.162.1's documented list, unchanged in 0.163.0, plus 0.164.0's `migrate-nfs-db` and the hidden `responses-api-proxy`,
   `stdio-to-uds`, `execpolicy` and the `cloud-tasks` alias), `-h`/`--help`/`-V`/`--version` anywhere before `--`,
-  and any call that already names `--remote` or `--no-daemon`.
+  and any call that already names `--remote`, `--no-daemon` or `--cloud`.
 - No permission, approval or sandbox option is ever added or removed; the caller's are kept.
 
 ### In a Paradev pane
