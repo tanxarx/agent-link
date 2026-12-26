@@ -8,6 +8,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { readStart } from '../dist/identity.js';
+import { otherStart } from './platform.mjs';
 const node = process.execPath;
 
 test('CLI: daemon status, list, pause/resume and clean restart use owner-controlled state', async t => {
@@ -75,7 +76,7 @@ test('CLI: stop ends only the process that wrote this state directory\'s record'
     (error, stdout, stderr) => done({ status: error ? error.code : 0, stdout, stderr })));
   const write = start => writeFileSync(record, JSON.stringify({ pid: bystander.pid, start, owner: 'x', sockets: [] }));
   const none = await stop(); assert.equal(none.status, 0); assert.match(none.stdout, /^No agent-link daemon is running/);
-  write('Wed Dec  9 05:05:42 2015');
+  write(otherStart);
   const reused = await stop(); assert.equal(reused.status, 0); assert.match(reused.stdout, /^No agent-link daemon is running/);
   write(undefined);
   const unsure = await stop(); assert.equal(unsure.status, 1); assert.match(unsure.stderr, /nothing was stopped/);
