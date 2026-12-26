@@ -4,7 +4,7 @@ import { Router, BODY_MAX } from './router.js';
 import { APIError, integer } from './errors.js';
 import { readAdmitted, admittedFile, testedCodex } from './admitted.js';
 import { stateDir } from './paths.js';
-import { version } from './version.js';
+import { installRoot, ownBuild, version } from './version.js';
 import { OWNER_METHODS } from './dispatch.js';
 /** The advertised owner methods (derived from src/dispatch.ts's handler table), still importable from here. */
 export { OWNER_METHODS };
@@ -13,11 +13,17 @@ export { OWNER_METHODS };
  * daemon passes the file it resolved at start-up; without one, the environment's state directory, as before. */
 export const tested = (admitted: string = admittedFile(stateDir())) => ({ codex: testedCodex(readAdmitted(admitted)), grok: '1.0.52' });
 export const publicEndpoint = (e: Endpoint) => ({ ...e, joined: Boolean(e.joined) });
+/** Which daemon answers. `commit`: null when it cannot be told. `service`: launchd's name for the job, when launchd started it (it sets this
+ * variable; in a terminal it is empty, "0" or the terminal's own). */
+export const running = () => {
+  const { commit, modified, release } = ownBuild(), job = process.env.XPC_SERVICE_NAME;
+  return { commit: commit ?? null, modified: modified ?? false, release, install: installRoot, process: process.pid, service: job?.startsWith('local.agent-link.') ? job : null };
+};
 /** The daemon passes the admission file it resolved at start-up. Without one (a caller outside the daemon), the
  * environment's state directory is used, as before. */
 export function ownerRead(store: Store, router: Router, request: any, options: { admitted?: string } = {}): unknown {
   switch (request.method) {
-    case 'hello': return { api: 1, version, seq: store.seq(), methods: OWNER_METHODS, limits: { ...router.limits, body_max: BODY_MAX },
+    case 'hello': return { api: 1, version, build: running(), seq: store.seq(), methods: OWNER_METHODS, limits: { ...router.limits, body_max: BODY_MAX },
       tested: tested(options.admitted),
       events: { retained: 10_000, batch: 256, buffer_max: 128 * 1024 }, pid: { codex: 'best-effort macOS kernel socket-pair lookup via lsof; null if unavailable or ambiguous' } };
     case 'endpoints':

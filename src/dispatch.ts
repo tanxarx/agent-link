@@ -17,7 +17,7 @@ export type Deps = {
   /** What a stop would cut off. */
   using?: () => Promise<string[]>;
   /** Stops the daemon unless something is in use. */
-  stop?: (force: boolean) => Promise<{ using: string[]; servers: number }>;
+  stop?: (force: boolean, mail?: boolean) => Promise<{ using: string[]; servers: number }>;
   dir: string; admitted: string; backend?: string; managedBackend: string;
 };
 
@@ -53,6 +53,13 @@ export function dispatchTool(deps: Pick<Deps, 'store' | 'router' | 'grok'>, requ
   }
 }
 
+/** The agents that are joined now, without agent-link's own service. */
+export function agentsJoined(store: Pick<Store, 'joinedEndpoints'>) {
+  const agents = { joined: 0, claude: 0, codex: 0, pi: 0, grok: 0 };
+  for (const e of store.joinedEndpoints()) if (e.harness !== 'service') { agents.joined++; agents[e.harness]++; }
+  return agents;
+}
+
 /** The owner methods, in the order `hello` advertises them. `subscribe` is the streaming path, served before dispatch. */
 const STREAM = 'stream' as const;
 export const OWNER_HANDLERS: Record<string, ((deps: Deps, request: any) => unknown) | typeof STREAM> = {
@@ -64,10 +71,12 @@ export const OWNER_HANDLERS: Record<string, ((deps: Deps, request: any) => unkno
   resolve: (d, r) => d.router.ownerResolve(r),
   list: d => d.store.joinedEndpoints(),
   trace: (d, r) => r.id ? d.store.trace(r.id) : d.store.messages(),
-  status: d => ({ paused: d.store.paused(), endpoints: d.store.joinedEndpoints().length,
+  status: d => ({ agents: agentsJoined(d.store), adapters: { claude: d.peers ? 'enabled' : 'off', codex: d.codex ? 'enabled' : 'off', grok: d.grok ? 'enabled' : 'off' }, paused: d.store.paused(), endpoints: d.store.joinedEndpoints().length,
     ...d.store.counts(),
     proxy: d.codex ? join(d.dir, 'codex.sock') : null,
-    codex_backend: d.backend ?? null, managed_backend: d.backend === d.managedBackend, codex_linked: d.codex?.linked() ?? 0, codex_servers: d.servers?.list() ?? [],
+    codex_backend: d.backend ?? null, managed_backend: d.backend === d.managedBackend, codex_linked: d.codex?.linked() ?? 0, codex_servers: d.servers?.list() ?? [], codex_waiting: d.codex?.waitingForPerson() ?? [],
+    claude: d.peers ? { registry: d.peers.registry, socket_dirs: [...new Set(d.peers.dirs)] } : null,
+    // Older readers: which adapters are enabled. It says nothing about an agent having joined; `agents` does.
     readiness: { codex: !!d.codex, peers: !!d.peers, grok: !!d.grok } }),
   pause: d => { d.store.pause(true); return { paused: true }; },
   resume: d => { d.store.pause(false); return { paused: false }; },
@@ -77,8 +86,8 @@ export const OWNER_HANDLERS: Record<string, ((deps: Deps, request: any) => unkno
   'codex.serve': (d, r) => { if (!d.servers) throw new APIError('CODEX_DISABLED', 'this daemon runs no Codex server'); return d.servers.open(r); },
   /** What `daemon.stop` would cut off now. Changes nothing. */
   'daemon.usage': async d => ({ using: await d.using?.() ?? [] }),
-  /** `agent-link stop`: `using` says what is in use. If it is empty, or with `force`, the daemon ends right after this answer. */
-  'daemon.stop': (d, r) => { if (!d.stop) throw new APIError('UNKNOWN_METHOD', 'this daemon cannot be stopped this way'); return d.stop(r.force === true); },
+  /** With `mail`, queued messages count as in use too (`agent-link restart`). `agent-link stop`: `using` says what is in use. If it is empty, or with `force`, the daemon ends right after this answer. */
+  'daemon.stop': (d, r) => { if (!d.stop) throw new APIError('UNKNOWN_METHOD', 'this daemon cannot be stopped this way'); return d.stop(r.force === true, r.mail === true); },
   'worker.reserve': (d, r) => d.workers.reserve(r),
   'worker.bind': (d, r) => d.workers.bind(r),
   'worker.update': (d, r) => d.workers.update(r),
