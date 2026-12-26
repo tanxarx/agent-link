@@ -90,9 +90,8 @@ export async function startDaemon(settings: DaemonSettings = {}) {
       codex = new Codex(store, router, join(dir, 'codex.sock'), backend!, undefined, admittedFile(dir));
       codex.steering = config.codex?.steer === true;
       await codex.start(); await lock.socket(join(dir, 'codex.sock')); router.adapters.set('codex', codex);
+      servers = new CodexServers(dir, socket, codex, (path, made) => lock.socket(path, made)); await servers.restore();
     }
-    // Also with Codex off: then it only ends the servers that an earlier daemon left.
-    servers = new CodexServers(dir, socket, codex, (path, made) => lock.socket(path, made)); await servers.adopt();
     if (config.grok !== false) {
       grok = new Grok(store, router, { ...config.grok, mcpScript: fileURLToPath(new URL('./mcp.js', import.meta.url)), toolSocket: socket });
       router.adapters.set('grok', grok);
@@ -138,22 +137,23 @@ export async function startDaemon(settings: DaemonSettings = {}) {
     hold(true);
     try {
       const used = await using();
-      if (used.length && !force) { hold(false); return { using: used, servers: 0 }; }
+      if (used.length && !force) { hold(false); return { using: used, servers: 0, kept: [] }; }
       const owned = servers?.list().filter(s => s.pid !== null).length ?? 0;
-      setTimeout(() => { void close(true); }, 50); // after the answer has left
-      return { using: used, servers: owned };
+      await servers?.close(true); const kept = servers?.left ?? [];
+      setTimeout(() => { void close(); }, 50); // after the answer has left
+      return { using: used, servers: Math.max(0, owned - kept.length), kept };
     } catch (error) { hold(false); throw error; }
   }
-  async function close(all = false) {
+  async function close() {
     if (stopping) return; stopping = true;
     router?.stopWakeups();
     if (interval) clearInterval(interval);
-    await servers?.close(all); await codex?.close(); await grok?.close(); await discovery; await projection; await router?.settle(); await stubs?.close();
+    await servers?.close(); await codex?.close(); await grok?.close(); await discovery; await projection; await router?.settle(); await stubs?.close();
     subscriptions?.close();
     await new Promise<void>(resolve => server.close(() => resolve()));
     store?.close(); await removeOwnedSocket(socket, inode); await lock.release();
   }
-  return { store, router, workers, close: () => close(), step: () => step(), settings: { state: dir, socket, limits, tickMs, admitted } };
+  return { store, router, workers, close, step: () => step(), settings: { state: dir, socket, limits, tickMs, admitted } };
 }
 if (isEntry(import.meta.url)) {
   startDaemon().then(daemon => {

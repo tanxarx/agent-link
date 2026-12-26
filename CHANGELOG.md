@@ -10,7 +10,8 @@ Not released yet.
 
 - **`agent-link codex`** opens Codex linked to agent-link from bash or zsh, with every Codex argument. It needs no entry in Codex's
   `config.toml`, no shell startup line and no service: agent-link starts a Codex server of its own and ends it after the last window
-  closes. Plain `codex` is untouched. An install that already has the entry keeps using Codex's own server.
+  closes. When the agent-link daemon restarts, a running turn finishes first, and then open windows resume on a new server. Plain
+  `codex` is untouched. An install that already has the entry keeps using Codex's own server.
   ([findings](https://github.com/tanxarx/agent-link/blob/main/docs/findings-2026-12-26-owned-codex-server.md))
 - **A license.** agent-link is free to use, change and share under the [MIT License](LICENSE).
 - **An installable package**, `@tanxarx/agent-link`, with the commands `agent-link`, `agent-linkd` and `agent-link-mcp`. It holds only
@@ -26,7 +27,6 @@ Not released yet.
 
 ### Fixed
 
-- A state directory whose path is too long for a socket is refused with its length, instead of "invalid argument".
 - A state directory with a space or an accent in its path now works for Codex sessions.
 - The installed `agent-linkd` started nothing and reported success. It now starts, and says why when it cannot.
 - The MCP server and the Grok client reported a version written in the code. Everything now reports the package's.
@@ -35,11 +35,10 @@ Not released yet.
 - An answer that finished just before the next message arrived could be lost ([#35](https://github.com/tanxarx/agent-link/pull/35)).
 - When forwarding that answer failed, it was dropped and the sender got an expiry notice instead. It is now tried again until it is
   recorded once, and the request is never run a second time ([#46](https://github.com/tanxarx/agent-link/pull/46)).
-
 - `agent-link spawn` waited 90 seconds and failed on systems other than macOS. It now says at once that worker spawning is macOS-only,
   and creates nothing.
 - When the daemon could not start, `agent-link ensure` only named a log file. It now gives the reason, for example that `ps` cannot run.
-- A state directory whose path is too long for a socket is refused with that reason.
+- A state directory whose path is too long for a socket is refused with its length and the limit.
 
 ### Changed
 

@@ -7,6 +7,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { join, resolve } from 'node:path';
 import { linkedArgs, planCodex } from '../dist/codex-args.js';
 import { templates } from '../dist/install.js';
+import { macOnly } from './platform.mjs';
 
 const P = ['--remote', 'unix:///p.sock'], C = ['-C', '<here>'], L = [...P, ...C];
 /** What was typed -> what Codex gets; a string says why the line is left as typed. */
@@ -45,7 +46,7 @@ test('codex arguments: a profile is recognised in every form, and only where it 
   assert.equal(planCodex(['exec', '-p', 'work']).kind, 'unlinked');
 });
 
-test('codex arguments: the generated zsh launcher does the same with every one of these command lines', t => {
+test('codex arguments: the generated zsh launcher does the same with every one of these command lines', macOnly('it runs the zsh launcher, which is for macOS'), t => {
   mkdirSync('.build/runtime', { recursive: true, mode: 0o700 });
   const dir = mkdtempSync(resolve('.build/runtime/ca-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, 'dist')); mkdirSync(join(dir, 'bin')); mkdirSync(join(dir, 'work'));

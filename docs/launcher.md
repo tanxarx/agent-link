@@ -11,27 +11,52 @@
    drops it silently in a linked session.
 2. **Codex.** The first `codex` on `PATH` that answers `--version` as Codex does. Shell functions are not seen, a wrapper that leads
    back to `agent-link codex` is passed over, and Superset's wrapper is used like any other.
-3. **Server.** With `codex.server` `"own"`, the daemon starts `codex app-server --listen unix://<state>/up-<random>` in the
-   background, with agent-link's MCP server supplied by `-c` options, and puts a proxy socket `<state>/cx-<id>` in front of it.
-   There is one per Codex program, version and `CODEX_HOME`, and `<id>` is made from those three, so a terminal that reconnects
-   never reaches another account's server. Every launch compares the three themselves as well. With `"managed"` it does what the zsh launcher does: `codex app-server
-   daemon start` and `<state>/codex.sock`. Without the setting: `managed` if `codex mcp get agent-link` finds an entry or
-   `codex.backend` is set, else `own`. Whichever it is, it has to answer through the proxy, with a
-   tested version, before Codex opens.
+3. **Server.** With `codex.server` `"own"`, the daemon has a [keeper](#the-keeper) start `codex app-server --listen
+   unix://<state>/u<random>/s` in the background, with agent-link's MCP server supplied by `-c` options, and puts a proxy socket
+   `<state>/cx-<id>` in front of it. There is one per Codex program, version and `CODEX_HOME`, and `<id>` is made from those three,
+   so a terminal that reconnects never reaches another account's server. Every launch compares the three themselves as well. With
+   `"managed"` it does what the zsh launcher does: `codex app-server daemon start` and `<state>/codex.sock`. Without the setting:
+   `managed` if `codex mcp get agent-link` finds an entry or `codex.backend` is set, else `own`. Whichever it is, it has to answer
+   through the proxy, with a tested version, before Codex opens.
 4. **Codex takes over the process** (same pid, terminal, job control and exit status). On Node before 22.15 it runs as a child instead.
 
 Any failure prints its reason and `Codex was not opened`, and returns 1. It never falls back to an unlinked session.
 
-The owned server gets the environment of the terminal that started it, without session and pane IDs. Its log is
-`<state>/codex-server.log`. Running ones are recorded in `<state>/codex-servers.json`, without their environment, and listed in
-`agent-link status` (`codex_servers`). One ends when its windows are closed and Codex has unloaded its sessions, about a minute
-after the last window closes. If it dies, the next reconnecting terminal starts it again (after a
-daemon was replaced and until the next launch, with that daemon's environment). A daemon that ends leaves a server in
-use running for the next daemon to take over. If none comes, a small helper (`src/codex-reaper.ts`) ends the server once Codex has
-unloaded its sessions. `agent-link stop` refuses while a linked session is open; `--force` cuts it
-off. agent-link knows a server by its random socket path, which it writes down before the start and which is on the server's command
-line: it ends only processes that have it at that moment, one by one, never a group. It removes a socket link only if it is exactly the recorded one. Anything else is left alone, with a line in `daemon.log`. No approval, sandbox or hook setting is passed, so
-Codex asks before it uses an agent-link tool. [Evidence and limits](findings-2026-12-26-owned-codex-server.md).
+The owned server gets the environment of the terminal that started it, without session and pane IDs. If it dies, the next
+reconnecting terminal starts it again. No approval, sandbox or hook setting is passed, so Codex asks before it uses an agent-link
+tool. Its log is `<state>/codex-server.log`, and `agent-link status` lists it (`codex_servers`). It ends when its windows are closed
+and Codex has unloaded its sessions, about a minute after the last window closes. `agent-link stop` refuses while a linked session is
+open; `--force` cuts it off. [Evidence and limits](findings-2026-12-26-owned-codex-server.md).
+
+### The keeper
+
+Each owned server is the child of a small process of its own, [`src/codex-keeper.ts`](../src/codex-keeper.ts). Its rules:
+
+- **Who starts it.** The daemon, one per server. The keeper makes a folder `<state>/u<random>`, starts Codex in it and tells the
+  daemon where it listens.
+- **What it watches.** Its child, and one pipe from the daemon.
+- **When it ends the server.** At once when the daemon says so: nobody uses the server, or `agent-link stop`. When the pipe closes, the
+  daemon has died or was restarted: then it lets a running turn finish, for 10 minutes at most, and ends the server. Without a running
+  turn that is at once. A turn that waits for a person (an approval, a question) does not count, because nobody can answer it any more.
+  A server that does not answer may be working, so it gets the 10 minutes too.
+- **How.** SIGTERM, on which Codex closes cleanly, and SIGKILL after 5 seconds, both through the handle of the child it started.
+- **What it never does.** It signals no process that it did not start, looks none up and signals no group. It removes only the socket link
+  that its own child made, and its own folder if that is empty.
+
+**What a person sees when the daemon restarts**, for an upgrade or after a crash. The open window says "Reconnecting to server…" and
+tries every second. The new daemon offers it the same socket, but lets it in only when the old server has ended, because Codex allows
+one server at a time to hold a session. Without a running turn the session is back within seconds. With one, the turn first runs to its
+end, and its answer is in the session afterwards. Codex stops trying by itself after about 100 seconds and offers "Try again": press
+Enter once the turn can be over. A turn that is cut off after 10 minutes loses its answer; the session and everything before it are kept. Until the old
+server has ended, `agent-link codex` for the same Codex says so and opens nothing. Without launchd, the next `agent-link codex` or
+`agent-link ensure` starts the daemon again; windows wait until then.
+
+To offer open windows their socket again, the daemon keeps a list of them in `<state>/codex-windows.json`: the Codex program, version
+and home, and each window's process with its start time. Nothing is ended or removed because of that file, and it holds no environment,
+so a server started for such a window before the next launch gets the daemon's own.
+
+**If a keeper is killed**, its server goes on. It is used while it answers, and agent-link never ends it, because nothing would prove
+that the process is its own. `daemon.log` and `agent-link stop` name its process so that you can end it.
 
 ### What other parts of agent-link may use
 
@@ -46,7 +71,7 @@ Codex asks before it uses an agent-link tool. [Evidence and limits](findings-202
 | Stop the daemon and its servers | `stopDaemon(dir, force)` in `src/stop.ts`, or `agent-link stop [--force]` |
 | Whether a socket path fits | `socketFits(path)` in `src/ipc.ts` |
 
-`codex-servers.json` is private to `src/codex-server.ts`: only code there may decide that a process or file is agent-link's own.
+`codex-windows.json`, the folders `u…` and the sockets `cx-…` are private to `src/codex-server.ts` and the keeper.
 
 The Paradev pane reporter below belongs to the zsh launcher only.
 
@@ -189,7 +214,8 @@ An installed package generates no `local.agent-link.codex-watch.plist`: the watc
 - `agent-link stop`: stop the daemon recorded in the state directory's `daemon.json`, only if that pid is still the process
   that wrote the record. Prints what it did; exits 0 when none is running, non-zero when it cannot tell. Refuses while a linked Codex or Grok session is
   open, a Codex turn runs in a server of agent-link's own, or either cannot say what it is doing
-  (a daemon from before 0.4.0 never can). `--force` cuts these off and names them. It ignores
+  (a daemon from before 0.4.0 never can). `--force` cuts these off and names them. A server from before a daemon restart that is
+  finishing its turn is not touched: its keeper ends it. It ignores
   `AGENT_LINK_SOCKET`. A launchd service with `KeepAlive` starts again: use `launchctl` for that one.
 - The proxy socket path must not contain a newline. The TUI connects to `unix://<proxy>`, never to
   the backend daemon socket.

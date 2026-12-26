@@ -115,12 +115,13 @@ signals stay on the CLI side; the daemon keeps the records, the app-server side 
 Codex windows, running turns, and servers that do not answer). It changes nothing.
 
 `{"method":"daemon.stop","force":false}` is `agent-link stop`: `using` lists what is in use. If it is empty, or with `force`, the daemon
-and its Codex servers (`servers`: how many) end right after the answer; otherwise nothing is stopped.
+and its Codex servers (`servers`: how many) end; otherwise nothing is stopped. `kept` names servers that could not be ended, because their keeper had been killed.
 
 `{"method":"codex.serve","bin","version","home","env","pid"}` is for `agent-link codex`: it starts or reuses the owned server for that
 Codex program, version and `CODEX_HOME`, and returns `{proxy}`. `pid` is the launcher, which
 becomes the Codex window. `env` stays in memory. Errors: `UNTESTED_VERSION`,
-`CODEX_SERVER_FAILED`, `CODEX_SERVER_UNCLEAR`, `CODEX_SERVER_MISMATCH`, `CODEX_RECORD_UNREADABLE`, `SOCKET_PATH_TOO_LONG`, `CODEX_DISABLED`.
+`CODEX_SERVER_FAILED`, `CODEX_SERVER_ENDING` (the one from before a daemon restart is finishing a turn), `CODEX_SERVER_MISMATCH`,
+`WINDOW_UNKNOWN`, `STOPPING`, `CODEX_DISABLED`.
 
 ## Subscribe
 

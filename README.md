@@ -149,6 +149,9 @@ Everything after `codex` goes to Codex: a prompt, options, `resume`, `fork`, `-C
   `codex` (or the other way round) says that it is open in another app; press R to retry.
 - **To come back to a session** use `agent-link codex resume`. The `codex --remote …` line that Codex prints when you leave works
   only while agent-link's server is running.
+- **When agent-link's daemon restarts:** your windows say "Reconnecting to server…" and come back by themselves, usually within seconds.
+  If Codex is working at that moment, that turn finishes first (10 minutes at most). After about 100 seconds Codex asks you to
+  press Enter to try again. If the daemon crashed and nothing restarts it, run `agent-link ensure`.
 - **Environment:** linked terminals share one Codex server, which has the environment of the terminal that started it. It ends
   by itself about a minute after you close the last one.
 

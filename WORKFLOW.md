@@ -50,7 +50,7 @@ it to its own branch if it has to move.
 | What a new Codex release may change | [`src/codex-compare.ts`](src/codex-compare.ts) (the comparison rules stay strict; a person admits a release that differs, or a [repair](docs/codex-watch.md#repair) does if the owner turned them on) |
 | The Codex proxy, joining, delivery, activity | [`src/codex.ts`](src/codex.ts) |
 | Mailbox, routing, MCP tools, owner API | [`src/store.ts`](src/store.ts), [`src/router.ts`](src/router.ts), [`src/mcp.ts`](src/mcp.ts), [owner API](docs/owner-api.md) |
-| `agent-link codex`, its argument rules, and the Codex server it owns | [`src/launch.ts`](src/launch.ts), [`src/codex-args.ts`](src/codex-args.ts), [`src/codex-server.ts`](src/codex-server.ts), [launcher](docs/launcher.md) |
+| `agent-link codex`, its argument rules, and the Codex server it owns | [`src/launch.ts`](src/launch.ts), [`src/codex-args.ts`](src/codex-args.ts), [`src/codex-server.ts`](src/codex-server.ts), [`src/codex-keeper.ts`](src/codex-keeper.ts), [launcher](docs/launcher.md) |
 | The zsh launcher and install templates | [`src/install.ts`](src/install.ts), [launcher](docs/launcher.md) |
 | Spawned Codex workers | [`src/spawn.ts`](src/spawn.ts), [`src/workers.ts`](src/workers.ts), [spawn](docs/spawn.md) |
 

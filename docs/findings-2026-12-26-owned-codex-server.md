@@ -32,9 +32,11 @@ answer with the real account and Codex home, on isolated agent-link state.
 | Sessions made elsewhere | Codex allows one server at a time to hold a session, see below | live, stand-in model |
 | Two terminals at the same moment | One daemon, one server | live, and `test/launch.test.mjs` with four |
 | Server killed | The TUIs say "Reconnecting to server…"; agent-link starts another, and they rejoin with their sessions | live, stand-in model |
-| Daemon killed | The next launch starts a daemon that takes over the same server; open TUIs rejoin | live, stand-in model |
+| Daemon killed | Its server ends at once. The next launch starts a daemon and a new server, and open TUIs rejoin with their sessions | live, stand-in model |
+| Daemon restarted during a turn | The turn finishes on the old server while the TUIs say "Reconnecting to server…"; then all of them resume by themselves, with the finished turn in the session | live, stand-in model (a turn of 25 s) |
+| The same with a turn of 137 s | Codex stops trying after about 100 s and shows "Couldn't reconnect to the app server", with "Try again". After the turn, that brings the session back with its answer | live, stand-in model, one run by hand |
 | Codex updated | Another version gets its own server beside the running one. TUI and server of 0.179.0 and 0.180.0 also work mixed, both ways | live, stand-in model |
-| Clean-up | The server ended about a minute after its last window closed, also when the daemon had been killed and not replaced. No process, socket or updater was left | live, stand-in model |
+| Clean-up | The server ended about a minute after its last window closed, and at once when the daemon was killed and not replaced. No process, socket or updater was left | live, stand-in model |
 
 `codex app-server daemon start` leaves an updater process that outlives `daemon stop`. A server started with `--listen` has none.
 
@@ -46,8 +48,11 @@ answer with the real account and Codex home, on isolated agent-link state.
 - **One place per session.** A server keeps a session loaded for 60 s after its last terminal leaves. Until then another server is
   refused ("already has an active writer"), and Codex shows "This conversation is open in another app" with a retry key. On Codex's
   own server this does not arise between linked and plain sessions, since they share it.
+- **A second server cannot have the session.** A TUI that reconnects to a new server while the old one still holds its session shows
+  "This conversation is unavailable", and stays that way after the old server has ended. This was seen live with a first version, so a
+  new daemon lets windows in only when the earlier server is gone or holds no session.
 - **A killed server leaves a link.** Codex binds its socket in `/tmp/codex-daemon-<uid>/` and puts a link at the path it was given. After
-  a kill the link stays. agent-link gives each start a new path and removes a link only if it is exactly the recorded one.
+  a kill the link stays. Each start gets a folder of its own, and the keeper removes the link if it is still the one its child made.
 - **Environment.** Commands run with the environment of the terminal that started the server. The same is true of Codex's own server.
 - **Analytics.** Codex starts its own server with `--analytics-default-enabled`. agent-link does not pass that, so Codex's default
   for an app-server applies: off, unless the user turned analytics on.
@@ -63,12 +68,13 @@ answer with the real account and Codex home, on isolated agent-link state.
   The launcher starts the daemon through a process that exits: it then becomes Codex itself, and as the daemon's parent Codex would
   never collect it, so a dead daemon looked alive. The live check found this.
 - **Ending.** A server ends when its windows are closed and Codex has unloaded every session. The launcher becomes the Codex process, so the
-  daemon knows each window by its pid and start time, connected or not. A daemon that ends leaves a server in
-  use running for the next daemon; if none comes, a helper that waits on a pipe from the daemon ends it. `agent-link stop` refuses
-  while a linked session is open, unless `--force` is given.
-- **Only its own.** Each server listens at a random path that agent-link writes down before the start and that is on the command line of
-  the server and of any wrapper script around it. Only processes that have this path at that moment are ended, one by one, never a
-  group. No pid is recorded for a server. What agent-link cannot prove is its own, it leaves alone and reports.
+  daemon knows each window by its pid and start time, connected or not. `agent-link stop` refuses while a linked session is open,
+  unless `--force` is given.
+- **A keeper per server.** Each server is the child of a small process that ends it when the daemon is gone and no turn runs
+  ([rules](launcher.md#the-keeper)). Before, a server outlived its daemon and was handed to the next one, with a record on disk and
+  recorded processes matched to live ones. That design was given up: each fix opened another case in which the match could be wrong.
+- **Only its own.** Only a keeper ends a server, and only the child it started, by its handle. What agent-link cannot prove is its own, it
+  leaves alone and reports.
 - **Socket names** are made from the Codex program, version and `CODEX_HOME`, which are also compared on every use. A TUI reconnects by
   path, so a free number could have brought it to another account's server after a restart.
 - **Socket paths.** Everything stays in the state directory, with names five characters longer than `codex.sock`. A path over the

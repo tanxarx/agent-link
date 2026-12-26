@@ -9,10 +9,9 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import assert from 'node:assert/strict';
-import { serverProcesses } from '../dist/codex-server.js';
-import { observe } from '../dist/identity.js';
+import { observe, readStart } from '../dist/identity.js';
 import { call } from '../dist/ipc.js';
-import { signalOwn, signalServer } from '../test/own.mjs';
+import { signalOwn } from '../test/own.mjs';
 
 const signIn = process.argv.includes('--sign-in');
 const real = realpathSync(process.env.CODEX_BIN ?? join(homedir(), '.local/bin/codex'));
@@ -39,9 +38,18 @@ const owner = (method, args = {}) => call(join(state, 'tools.sock'), { ...args, 
 const joined = async () => (await owner('list')).filter(e => e.harness === 'codex');
 const servers = async () => (await owner('status')).codex_servers;
 const read = f => { try { return JSON.parse(readFileSync(join(state, f), 'utf8')); } catch { return {}; } };
-/** Ends the daemon, or the Codex server with this pid: only the process that this run's own records name. */
-const crash = pid => pid === undefined ? signalOwn(read('daemon.json'), 'SIGKILL') : signalServer(read('codex-servers.json'), pid, 'SIGKILL');
-const ours = () => execFileSync('ps', ['-axo', 'pid,command'], { encoding: 'utf8' }).split('\n').filter(l => l.includes(root + '/') && !l.includes('terminal.py'));
+/** This run's processes: their command line has this run's own folder in it. `ours`: without the terminals, and without the git with
+ * which Codex itself fetches its plugin list into a new home, which goes on by itself after its server ended. */
+const all = () => execFileSync('ps', ['-axwwo', 'pid,command'], { encoding: 'utf8' }).split('\n').filter(l => l.includes(root + '/'));
+const ours = () => all().filter(l => !l.includes('terminal.py') && !l.includes('/.codex/.tmp/plugins-clone-'));
+/** Ends the daemon that this run's record names, or one of its processes by pid. */
+const crash = pid => {
+  if (pid === undefined) return signalOwn(read('daemon.json'), 'SIGKILL');
+  const start = readStart(pid); assert.ok(start && ours().some(l => Number.parseInt(l, 10) === pid), `process ${pid} is not one of this run's`);
+  signalOwn({ pid, start }, 'SIGKILL');
+};
+
+const running = pid => ours().some(l => Number.parseInt(l, 10) === pid);
 
 const windows = [];
 /** One terminal window: `shell` runs `line` in `folder`. */
@@ -55,13 +63,13 @@ function open(name, shell, folder, line, extra = {}) {
   windows.push(w); return w;
 }
 
-/** The stand-in model: answers each request with what `decide` returns, { text } or { call }. */
+/** The stand-in model: answers each request with what `decide` returns or resolves to, { text } or { call }. */
 const seen = []; let decide = () => ({ text: 'OK' });
 const model = createServer((req, res) => {
-  let b = ''; req.on('data', d => { b += d; }); req.on('end', () => {
+  let b = ''; req.on('data', d => { b += d; }); req.on('end', async () => {
     if (!req.url.endsWith('/responses')) { res.writeHead(404); res.end('{}'); return; }
     const body = JSON.parse(b); seen.push(body);
-    const id = `r${seen.length}`, does = decide(body, said(body));
+    const id = `r${seen.length}`, does = await decide(body, said(body));
     const item = does.call ? { type: 'function_call', id: `f${id}`, call_id: `c${id}`, namespace: 'mcp__agent_link', name: does.call, arguments: JSON.stringify(does.args) }
       : { type: 'message', role: 'assistant', id: `m${id}`, content: [{ type: 'output_text', text: does.text }] };
     const event = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
@@ -90,11 +98,11 @@ async function offline() {
   await new Promise(r => model.listen(0, '127.0.0.1', r)); throwawayHome(model.address().port);
   // Hooks are reviewed once, by a person, in Codex's own prompt; in this throwaway home this script is that person.
   const first = open('hooks', 'zsh', project('pa'), 'agent-link codex "warm up"');
-  await until('the hook review prompt', () => /Hooks need review/.test(first.text())); await first.enter('2');
+  await until('the hook review prompt', () => /Hooks need review/.test(first.text())); await sleep(1000); await first.enter('2');
   await until('the first turn', () => asked(/warm up/)); await until('hooks', () => /Stop/.test(readFileSync(join(root, 'hooks.log'), 'utf8')));
   pass('hooks: Codex asks to review them, then SessionStart and Stop run', readFileSync(join(root, 'hooks.log'), 'utf8').trim().split('\n').join(', '));
   await first.enter('/quit'); await first.gone; assert.equal(first.p.exitCode, 0);
-  await owner('status'); execFileSync(join(bin, 'agent-link'), ['stop'], { env, stdio: 'pipe' }); await until('all stopped', () => !ours().length);
+  await owner('status'); execFileSync(join(bin, 'agent-link'), ['stop'], { env, stdio: 'pipe' }); await until('all stopped', () => { const left = ours(); if (left.length) throw new Error(left.join('; ')); return true; });
   pass('/quit ends with status 0; agent-link stop leaves nothing running');
 
   // Two windows at the same moment: bash and zsh, two projects, nothing running yet.
@@ -156,21 +164,31 @@ async function offline() {
   await until('both rejoined', async () => (await joined()).length === 2, 60_000);
   await b.enter('after the crash'); await until('a turn after the crash', () => asked(/after the crash/));
   pass('a killed server is started again, and both TUIs reconnect to their sessions', `pid ${one.pid} -> ${two.pid}`);
-  crash(); await sleep(500);
+  // The daemon is killed. What has to end is the server, by its keeper; the next launch starts a daemon and everybody meets there.
+  let at0 = Date.now(); crash(); await until('the keeper ended its server', () => !running(two.pid), 10_000);
   const c = open('c', 'bash', project('pa'), 'agent-link codex "session c"');
-  await until('the server taken over', async () => { const s = (await servers()).find(s => s.version === version); return s?.pid === two.pid && s.linked === 3; }, 60_000); await until('three joined', async () => (await joined()).length === 3, 60_000);
-  pass('after a killed daemon, the next launch starts one that takes over the same server; open TUIs rejoin');
+  const three = await until('a new server with three TUIs', async () => { const s = (await servers()).find(s => s.version === version); return s?.pid && s.linked === 3 && s; }, 60_000); assert.notEqual(three.pid, two.pid);
+  await until('three joined', async () => (await joined()).length === 3, 60_000); await until('its turn', () => asked(/session c/));
+  pass('after a killed daemon its server ends; the next launch starts both again, and open TUIs rejoin', `${Math.round((Date.now() - at0) / 1000)} s`);
+  // Restarted for an upgrade while a turn runs: the turn ends first, then every window comes back by itself.
+  let finish; const working = new Promise(r => { finish = r; }); decide = (_, text) => /long work/.test(text) ? working.then(() => ({ text: 'LONG-DONE' })) : { text: 'OK' };
+  await b.enter('long work'); await until('the turn runs', () => asked(/long work/)); await sleep(1000);
+  at0 = Date.now(); const old = read('daemon.json'); signalOwn(old, 'SIGTERM'); await until('the daemon ended', () => ['absent', 'different'].includes(observe(old))); execFileSync(join(bin, 'agent-link'), ['ensure'], { env, stdio: 'pipe' });
+  await sleep(15_000); assert.ok(running(three.pid), 'the turn goes on'); assert.deepEqual((await servers()).map(s => [s.pid, s.linked]), [[null, 0]], 'and no window is let onto a server that would be refused its session');
+  assert.match(b.text().slice(-3000), /Reconnecting to server|◦ \d/); finish(); const done = Date.now();
+  await until('all three back', async () => (await joined()).length === 3, 60_000); assert.ok(!running(three.pid));
+  await b.enter('and now'); await until('the next turn', () => asked(/and now/)); assert.ok(JSON.stringify(asked(/and now/).input).includes('LONG-DONE'), 'the finished turn is in the session');
+  pass('a daemon restarted during a turn: the turn finishes, then all windows resume by themselves', `${Math.round((Date.now() - done) / 1000)} s after the turn, ${Math.round((Date.now() - at0) / 1000)} s in all`);
 
   assert.throws(() => execFileSync(join(bin, 'agent-link'), ['stop'], { env, stdio: 'pipe' }), e => /nothing was stopped, because this is in use/.test(String(e.stderr)));
   pass('agent-link stop refuses while linked sessions are open');
   const closed = Date.now(); for (const w of [again, b, c]) await w.close();
   await until('the unused server stopped', async () => !(await servers()).length, 150_000);
-  assert.deepEqual(readdirSync(state).filter(f => /^(up|cx)-/.test(f)), []); assert.equal(ours().filter(l => /app-server|dist\/mcp\.js/.test(l)).length, 0);
+  assert.deepEqual(readdirSync(state).filter(f => /^(cx-|u)[0-9a-f]{6}/.test(f)), []); assert.equal(ours().filter(l => /app-server|dist\/mcp\.js/.test(l)).length, 0);
   pass('the server stops by itself after its last window closed', `${Math.round((Date.now() - closed) / 1000)} s`);
-  const d = open('d', 'zsh', project('pa'), 'agent-link codex "session d"'); await until('its turn', () => asked(/session d/));
-  crash(); await d.close(); const alone = Date.now();
-  await until('nothing left without a daemon', () => !ours().length, 150_000);
-  pass('a killed daemon that nobody replaces: its server still ends after the windows close', `${Math.round((Date.now() - alone) / 1000)} s`);
+  const d = open('d', 'zsh', project('pa'), 'agent-link codex "session d"'); await until('its turn', () => asked(/session d/)); await sleep(1500);
+  crash(); const alone = Date.now(); await until('nothing but the window is left', () => !ours().some(l => /app-server|codex-keeper|dist\//.test(l)), 20_000);
+  pass('a killed daemon that nobody replaces: its server ends although a window is still open', `${Math.round((Date.now() - alone) / 1000)} s`); await d.close();
 }
 
 async function account() {
@@ -207,11 +225,11 @@ try {
   else { // only what this run's own records name
     process.exitCode = 1;
     const d = read('daemon.json'); if (d.pid && observe(d) === 'same') signalOwn(d, 'SIGTERM');
-    for (const r of read('codex-servers.json').servers ?? []) for (const pid of (r.server && await serverProcesses(r.server)) ?? []) process.kill(pid, 'SIGTERM');
+    // A keeper ends its server when the daemon is gone; what is left after that is reported below.
   }
   model.close(); model.closeAllConnections?.();
-  for (let i = 0; i < 40 && ours().length; i++) await sleep(250);
-  const left = ours(); if (left.length) { console.log(`left running:\n${left.join('\n')}`); process.exitCode = 1; }
+  for (let i = 0; i < 480 && all().length; i++) await sleep(250);
+  const left = all(); if (left.length) { console.log(`left running:\n${left.join('\n')}`); process.exitCode = 1; }
   if (!process.exitCode) rmSync(root, { recursive: true, force: true });
   process.exit();
 }
