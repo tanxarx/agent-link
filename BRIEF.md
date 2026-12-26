@@ -75,7 +75,16 @@ and how to check that it worked; `status` counts real agents; `restart`, `logs` 
   after Node's options (F15), keep Pi's folders for the `/mnt/` check (F16), use a session's settings without its folder (F2), pass the configured
   backend too (F4), and choose what `logs` does with old lines (F8, F17). Then one verify, push, pull request to `main`.
 
-## Finish
+- Resumed 2026-12-26 with one fresh repair budget, on the orchestrating session's direction (its rule: one extension per step; a second spent budget
+  goes to the owner). These are not the owner's words. Blocking findings may not be filed as issues instead of being fixed.
+- Its choice for F8 and F17: `logs` does not print the lines from before this build; it says how many there are and the full path of the file.
+  Example 4 ("shows the latest errors of the daemon's log, redacted") does not speak of an earlier version's lines, and the review filed F17
+  as a regression, not against an example; so it stays as it is. This reading is mine and is in the report.
+- F8 as the reviewer described it was a line inside an old text that looks like a new entry. No mark in a shared file closes that, so the daemon
+  writes its entries to a file of its own, `<state>/errors.log` (`src/log.ts`), and the old files are only counted.
+- Principle for F2, F4, F16: a check that could not be made is a result of its own (level `unknown`), with the reason. Never a clean result.
+
+## Earlier finish: incomplete (2026-12-26)
 **Outcome**: incomplete
 **Candidate**: 728db8dc81f1
 **Intent**: c97fe7f9725a (revision 1)

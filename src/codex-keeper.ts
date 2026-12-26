@@ -10,7 +10,6 @@
 //   is still the same one and nothing answers there, and its own folder, if that is the same one and empty then.
 //
 // usage: codex-keeper.js <start of the folder's path> <codex program> [app-server options...]     its output on stdout: one JSON line
-import { logLine } from './redact.js';
 import { spawn } from 'node:child_process';
 import type { Stats } from 'node:fs';
 import { lstat, mkdtemp } from 'node:fs/promises';
@@ -37,7 +36,7 @@ const ended = new Promise<void>(resolve => {
     // Codex removes its link when it closes. One that was killed leaves it. If something still answers there, the child was only a
     // script around a Codex that goes on: its link stays, and the daemon says so.
     if (!await socketAlive(socket)) await removeMade(socket, link);
-    if (!await removeMade(folder, made)) console.error(logLine(`agent-link: left ${folder} alone: it is not empty, or not the one that was made`));
+    if (!await removeMade(folder, made)) console.error(`agent-link: left ${folder} alone: it is not empty, or not the one that was made`);
     resolve();
   };
   server.once('error', error => finish(String(error)));

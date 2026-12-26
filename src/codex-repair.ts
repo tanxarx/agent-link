@@ -4,7 +4,6 @@
 // build and tests (sandboxed) and the live checks (main's own scripts) on fresh checkouts of the exact commit, the
 // GitHub review, the merge pinned to that commit, and the deploy of exactly that merge, with rollback. The worker's
 // directory is never executed and its .git file is never trusted.
-import { untimed } from './redact.js';
 import { spawn } from 'node:child_process';
 import { copyFileSync, cpSync, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { availableParallelism, homedir, loadavg, userInfo } from 'node:os';
@@ -566,7 +565,7 @@ async function working(backend: string, threads: string[]): Promise<Set<string>>
 export function liveDaemon(state: string, root: string, label: string, backend = join(homedir(), '.codex', 'app-server-control', 'app-server-control.sock')): DaemonControl {
   const socket = join(state, 'tools.sock'), job = `gui/${process.getuid!()}/${label}`, logFile = join(state, 'agentlinkd.log');
   /** The daemon's log at its last restart here: how long it was, and the errors it already had, without their numbers. */
-  const alike = (l: string) => untimed(l).replace(/\d+/g, '#'), errorsIn = (s: string) => s.split('\n').filter(l => /error|exception|fatal/i.test(l) && !/ExperimentalWarning/.test(l));
+  const alike = (l: string) => l.replace(/\d+/g, '#'), errorsIn = (s: string) => s.split('\n').filter(l => /error|exception|fatal/i.test(l) && !/ExperimentalWarning/.test(l));
   let mark = { size: 0, known: new Set<string>() };
   const readLog = () => { try { return readFileSync(logFile); } catch { return Buffer.alloc(0); } };
   return {

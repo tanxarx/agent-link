@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { call, checkSocketPath, privateDirectory } from './ipc.js';
 import { stateDir, toolSocket } from './paths.js';
-import { untimed } from './redact.js';
 
 /** Starts agent-linkd unless one (e.g. launchd's) answers; resolves to its Codex proxy socket path. */
 export async function ensureDaemon(): Promise<string> {
@@ -27,7 +26,7 @@ export async function ensureDaemon(): Promise<string> {
   }
   if (!status) {
     // The daemon's own last words (for example that `ps` cannot run here) are the useful part.
-    const last = untimed((await readFile(join(stateDir(), 'daemon.log'), 'utf8').catch(() => '')).trim().split('\n').at(-1)!);
+    const last = (await readFile(join(stateDir(), 'daemon.log'), 'utf8').catch(() => '')).trim().split('\n').at(-1);
     throw new Error(`the agent-link daemon did not start${last ? `: ${last}` : ''}\nFull log: ${join(stateDir(), 'daemon.log')}`);
   }
   if (!status.proxy) throw new Error(`Codex proxy unavailable; inspect ${join(stateDir(), 'daemon.log')}`);
