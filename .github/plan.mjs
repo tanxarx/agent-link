@@ -7,7 +7,20 @@ const owners = new Map([
 ]);
 export const jobs = [...split.flatMap(suite => [suite, suite + '-2']), 'other'];
 
+// `linux` runs beside those jobs, on Ubuntu: every test file except these, each for the reason the job prints. A single test
+// that needs a Mac says so itself (test/platform.mjs). A test that fails because agent-link is wrong on Linux belongs in neither.
+const maintainer = 'the watcher and repair of Codex releases run only on the maintainer\'s Mac, on its macOS install of Codex';
+const grok = 'Grok sessions are proven through the macOS output of lsof; Grok is not supported on Linux';
+export const notOnLinux = new Map([
+  ['spawn.test.mjs', 'worker spawning is macOS-only; test/linux.test.mjs covers its refusal'],
+  ['install.test.mjs', 'the zsh launcher and the launchd templates are for macOS'],
+  ['codex-watch.test.mjs', maintainer], ['codex-repair.test.mjs', maintainer], ['compare-codex.test.mjs', maintainer],
+  ['codex-compare.test.mjs', maintainer], ['live-admit.test.mjs', maintainer], ['live-judge.test.mjs', maintainer],
+  ['grok.test.mjs', grok],
+]);
+
 export function plan(part, files) {
+  if (part === 'linux') return files.filter(file => file.endsWith('.test.mjs') && !notOnLinux.has(file)).map(file => ({ file }));
   if (!jobs.includes(part)) throw new Error(`Unknown CI job: ${part}`);
   const inputs = [];
   for (const file of files) {
