@@ -12,7 +12,8 @@ agent-link test <session> <session>
 ```
 
 This is the one check that uses your models, about two turns in each session. It sends nothing itself. It prints a text to type in each of
-the two windows, and passes when each session got the answer that belongs to its own request. Names and ids are in `agent-link doctor`.
+the two windows, and passes when each session got the answer that belongs to its own request. Claude Code and Pi reach each other without
+agent-link, so it cannot match their messages: name at least one Codex session. Names and ids are in `agent-link doctor`.
 
 ## By symptom
 
@@ -59,7 +60,8 @@ Claude Code asks. If you or your organisation turned messages off, agent-link le
 is queued. It has no `--force`: `agent-link stop --force` cuts things off and names them. A message that a session sends in the moment of the
 restart is stored, and can then fail because its recipient had to join again; the sender is told.
 
-`agent-link logs [--lines 20]` shows the latest errors of the daemon's log, without folders, quoted text and the names of known sessions.
+`agent-link logs [--lines 20]` shows the latest errors of the daemon's log, without folders, quoted text, the names of known
+sessions, and lines that are the rest of a longer text.
 
 ## Report a problem
 

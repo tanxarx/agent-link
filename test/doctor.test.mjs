@@ -4,15 +4,16 @@
 // The daemon and the CLI are real processes; the sessions are stand-ins (test/stand-ins.mjs), and so is Codex.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile, spawn } from 'node:child_process';
-import { appendFileSync, chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { appendFileSync, chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { codexWindow, examine, human, inbound, known, mailState, NOT_VISIBLE, report } from '../dist/doctor.js';
+import { codexWindow, doctorCommand, examine, human, inbound, known, mailState, NOT_VISIBLE, report } from '../dist/doctor.js';
 import { choose, judge, prompt } from '../dist/exchange.js';
-import { redact, render } from '../dist/redact.js';
-import { version } from '../dist/version.js';
+import * as look from '../dist/look.js';
+import { redact, redactLog, render } from '../dist/redact.js';
+import { buildOf, version } from '../dist/version.js';
 import { VERIFIED_CODEX } from '../dist/admitted.js';
 import { section } from './docs.mjs';
 import { signalOwn } from './own.mjs';
@@ -60,6 +61,7 @@ const healthy = () => ({
 const user = '/home/u/.claude/settings.json', managed = { choice: { server: 'managed', because: 'entry' }, server: { version: good } };
 const entry = (over = {}) => ({ enabled: true, transport: { type: 'stdio', command: '/usr/bin/node', args: [resolve('dist/mcp.js')], env: { AGENT_LINK_STATE: '/home/u/s' } }, ...over });
 /** Each row of the release plan's table, and what else can be seen: the state, its code, and what its action has to name. */
+const DOWN = f => Object.assign(f, { hello: undefined, status: undefined, endpoints: [], failed: { code: 'ENOENT', message: 'x' } });
 const SYMPTOMS = [
   ['only the service', f => { f.endpoints = [SERVICE]; }, 'NO_AGENTS', /agent-link codex/],
   ['no daemon', f => { Object.assign(f, { hello: undefined, status: undefined, endpoints: [], failed: { code: 'ENOENT', message: 'x' } }); }, 'DAEMON_NOT_RUNNING', /agent-link ensure/],
@@ -72,19 +74,23 @@ const SYMPTOMS = [
   ['Claude refuses', f => { f.claude.settings = [{ file: user, managed: false, project: false, inbound: 'refuse', denied: [] }]; }, 'CLAUDE_REFUSES', /change that setting yourself/],
   ['Claude holds', f => { f.claude.settings = [{ file: '/home/u/app/.claude/settings.local.json', managed: false, project: true, inbound: 'hold', denied: [] }]; }, 'CLAUDE_HOLDS', /agent-link does not change it/],
   ['the organisation refuses', f => { f.claude.settings = [{ file: '/etc/claude-code/managed-settings.json', managed: true, project: false, inbound: 'refuse', denied: [] }]; }, 'CLAUDE_REFUSES', /organisation/],
-  ['Claude may not send', f => { f.claude.settings = [{ file: user, managed: false, project: false, denied: ['SendMessage'] }]; }, 'CLAUDE_TOOLS_DENIED', /permissions\.deny/],
+  ['Claude may not send', f => { f.claude.settings = [{ file: user, managed: false, project: false, denied: ['SendMessage'] }]; }, 'CLAUDE_TOOLS_DENIED', /permissions\.deny/, /\/permissions lists no deny rule for SendMessage\. Then agent-link test/],
+  ['Claude refuses, and no daemon', f => { DOWN(f); f.claude.settings = [{ file: '/home/u/app/.claude/settings.json', managed: false, project: true, inbound: 'refuse', denied: [] }]; }, 'CLAUDE_REFUSES', /yourself/],
+  ['Claude may not send, and no daemon', f => { DOWN(f); f.claude.settings = [{ file: user, managed: false, project: false, denied: ['SendMessage'] }]; }, 'CLAUDE_TOOLS_DENIED', /permissions\.deny/],
   ['another config directory', f => { f.claude.config = '/home/u/work'; f.claude.other = [{ pid: 5, live: true }]; }, 'CLAUDE_OTHER_CONFIG', /CLAUDE_CONFIG_DIR/],
   ['another socket folder', f => { f.claude.entries[0].socket = '/tmp/cc-socks/101.sock'; }, 'CLAUDE_SOCKET_FOLDER', /XDG_RUNTIME_DIR/],
   ['an old Claude', f => { f.claude.entries[0].version = '2.1.100'; }, 'CLAUDE_TOO_OLD', /claude update/],
   ['a session of Claude that was not taken', f => { f.candidates = [{ harness: 'claude', pid: 101, cwd: '/x', code: 'SOCKET_UNREACHABLE', reason: 'r' }]; }, 'CLAUDE_REFUSED', /reopen/],
   ['Claude from Windows', f => { f.programs.claude = '/mnt/c/npm/claude'; }, 'PROGRAM_ON_WINDOWS', /Linux build of claude/],
   ['a project on the Windows side', f => { f.endpoints = [SERVICE, { ...CL, cwd: '/mnt/c/app' }, CX]; }, 'SESSION_ON_WINDOWS', /Linux home/],
+  ['a project on the Windows side, and no daemon', f => { DOWN(f); f.claude.entries[0].cwd = '/mnt/c/app'; }, 'SESSION_ON_WINDOWS', /Linux home/],
   ['a relative socket setting', f => { f.socketSetting = 'x.sock'; }, 'SOCKET_SETTING_RELATIVE', /full path/],
   // Codex opens but stays unlinked.
   ['a Codex around the proxy', f => { f.codex.windows = [{ pid: 55, to: 'nowhere' }]; }, 'CODEX_BYPASS', /agent-link codex resume/],
   ['no tools', f => { Object.assign(f.codex, managed, { choice: { server: 'managed', because: 'codex.server' } }); }, 'MCP_MISSING', /codex-mcp\.toml/],
   ['tools turned off', f => { Object.assign(f.codex, managed, { entry: entry({ enabled: false }) }); }, 'MCP_DISABLED', /mcp_servers\.agent-link/],
   ['tools of another install', f => { Object.assign(f.codex, managed, { entryScript: true, entry: entry({ transport: { ...entry().transport, args: ['/opt/other/dist/mcp.js'] } }) }); }, 'MCP_OTHER_INSTALL', /agent-link templates/],
+  ['the command of another install', f => { Object.assign(f.codex, managed, { entryScript: true, entry: entry({ transport: { ...entry().transport, command: '/opt/older/bin/agent-link-mcp', args: [] } }) }); }, 'MCP_OTHER_INSTALL', /agent-link templates/],
   ['tools that are gone', f => { Object.assign(f.codex, managed, { entryScript: false, entry: entry() }); }, 'MCP_GONE', /agent-link templates/],
   ['tools with another mailbox', f => { Object.assign(f.codex, managed, { entry: entry({ transport: { ...entry().transport, env: null } }) }); }, 'MCP_OTHER_STATE', /agent-link templates/],
   ['an unverified Codex', f => { f.codex.version = '0.177.4'; }, 'CODEX_UNTESTED', new RegExp(`@openai/codex@${good.replaceAll('.', '\\.')}`)],
@@ -108,12 +114,17 @@ const SYMPTOMS = [
 test('symptoms: each is reported by its code, with an action and a way to check it, and a healthy setup by none', async () => {
   const well = await examine(healthy()); assert.deepEqual(well.filter(x => x.level === 'warn').map(x => x.code), []);
   assert.ok(codes(well).includes('MATCHED')); assert.match(human(healthy(), well), /Nothing needs attention, and a matched request and reply is on record\.$/);
-  for (const [what, change, code, action] of SYMPTOMS) {
+  for (const [what, change, code, action, verify] of SYMPTOMS) {
     const f = healthy(); change(f); const found = await examine(f), x = found.find(x => x.code === code);
-    assert.ok(x, `${what}: ${codes(found)}`); assert.equal(x.level, 'warn', what); assert.match(render(x.action), action, what);
+    assert.ok(x, `${what}: ${codes(found)}`); assert.equal(x.level, 'warn', what); assert.match(render(x.action), action, what); if (verify) assert.match(render(x.verify), verify, what);
     for (const w of found.filter(x => x.level === 'warn')) assert.ok(render(w.action).length > 5 && render(w.verify).length > 5, `${what}: ${w.code}`);
     assert.ok(!codes(found).includes('CHECK_FAILED'), what);
   }
+  // What is long over is still named, and calls for nothing.
+  const past = healthy(); for (const [n, more] of [[3, { request_state: 'unanswered' }], [4, { state: 'failed', reason: 'endpoint gone or generation changed' }], [5, { state: 'failed', reason: 'refused' }]]) past.mail.push(mail(n, CL, CX, { created: NOW - 7_200_000, expires_at: NOW - 6_600_000, ...more }));
+  const old = await examine(past); assert.deepEqual(['MAIL_EXPIRED', 'MAIL_NOT_REDIRECTED', 'MAIL_FAILED'].map(code => old.find(x => x.code === code)?.level), ['info', 'info', 'info']); assert.equal(report(past, old).messages.all.expired, 1);
+  // A Codex that was not asked is neither verified nor refused.
+  const windows = healthy(); windows.programs.codex = '/mnt/c/codex'; windows.codex = { windows: [] }; const unasked = codes(await examine(windows)); assert.ok(unasked.includes('PROGRAM_ON_WINDOWS') && !unasked.includes('CODEX_READY'), unasked);
   // Only informed about: nothing to do, or nothing wrong.
   const f = healthy(); f.mail = [mail(3, CX, CL, { state: 'queued' }), mail(4, CL, CX)]; f.codex.windows.push({ pid: 9, to: 'elsewhere' });
   const found = await examine(f); assert.deepEqual(found.filter(x => x.level === 'warn'), []);
@@ -136,9 +147,9 @@ test('symptoms: the exact sessions, the states of a message, the inbound policy 
   assert.equal(policy(s(user, 'accept'), project('refuse')), 'refuse'); assert.equal(policy(s(user, 'refuse'), project('accept')), 'refuse');
   assert.equal(policy(s('/m', 'accept', { managed: true }), s(user, 'refuse')), 'accept'); assert.equal(policy(), undefined);
   assert.equal(inbound([project('refuse')], '/home/u/.claude', '/other'), undefined, 'another project');
-  const at = line => codexWindow(line.split(' '), '/s');
-  assert.deepEqual(['codex --remote unix:///s/cx-1 -C /a hi', '/opt/bin/codex resume --remote unix:///s/codex.sock', 'node /x/bin/codex', 'codex -m o3 fix it', 'codex --remote ws://h', 'codex --no-daemon', 'codex app-server --listen x', 'codex exec hi', 'codex --version', 'vim codex', 'node server.js'].map(at),
-    ['here', 'here', 'nowhere', 'nowhere', 'elsewhere', 'nowhere', undefined, undefined, undefined, undefined, undefined]);
+  const at = line => codexWindow(line.split(' '), '/s', '/s/upstream.sock');
+  assert.deepEqual(['codex --remote unix:///s/cx-0123456789ab -C /a hi', 'codex --remote unix:///s/upstream.sock -C /a', 'codex --remote=unix:///s/other.sock', '/opt/bin/codex resume --remote unix:///s/codex.sock', 'node /x/bin/codex', 'codex -m o3 fix it', 'codex --remote ws://h', 'codex --no-daemon', 'codex app-server --listen x', 'codex exec hi', 'codex --version', 'vim codex', 'node server.js'].map(at),
+    ['here', 'nowhere', 'elsewhere', 'here', 'nowhere', 'nowhere', 'elsewhere', 'nowhere', undefined, undefined, undefined, undefined, undefined]);
 });
 
 test('symptoms: what is on disk and in the process list reaches doctor', async t => {
@@ -198,9 +209,12 @@ test('read-only: doctor leaves every file as it was, starts nothing and sends no
   await run('doctor'); await run('doctor', '--json');
   assert.deepEqual(tree(c.root, own), now); assert.equal(await seq(), calm, 'no message, no change in the mailbox'); assert.equal(c.record().pid, pid);
   assert.deepEqual(reviewer.frames, []);
+  // In a checkout it also asks git, which would refresh its index on the way.
+  const repo = c.at('t/repo'), git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-C', repo, ...a], { stdio: 'pipe' }); mkdirSync(repo); writeFileSync(join(repo, 'f'), 'x'); git('init', '-q'); git('add', '.'); git('commit', '-qm', 'x');
+  utimesSync(join(repo, 'f'), 1, 1); const index = () => { const s = lstatSync(join(repo, '.git/index')); return [s.ino, s.mtimeMs]; }, kept = index(); assert.equal(buildOf(repo).modified, false); assert.deepEqual(index(), kept); git('status'); assert.notDeepEqual(index(), kept, 'control');
   // By construction: the module that opens things imports nothing that writes, and doctor opens nothing past it.
   const imports = f => readFileSync(f, 'utf8').split('\n').filter(l => l.startsWith('import')).join('\n');
-  assert.doesNotMatch(imports('src/look.ts'), /write|append|mkdir|unlink|\brm\b|rename|chmod|createFile|ensure|stop\.js/i); assert.doesNotMatch(imports('src/doctor.ts'), /node:(fs|net|child_process)|ensure|stop\.js|\bcall\b/);
+  assert.doesNotMatch(imports('src/look.ts'), /write|append|mkdir|unlink|\brm\b|rename|chmod|createFile|ensure|stop\.js/i); assert.doesNotMatch(imports('src/doctor.ts'), /node:(fs|net|child_process)|ensure|stop\.js|\bcall\b|readAdmitted|ownBuild|buildOf/);
 });
 
 // ---- 4. Restart and logs ---------------------------------------------------------------------------------------------------------
@@ -224,12 +238,19 @@ test('restart: only when nothing uses the daemon and nothing is queued; an uncer
   assert.deepEqual([(await message()).state, (await c.owner('status')).unknown, (await c.owner('messages', { after_seq: 0 })).messages.filter(m => m.body === 'wait').length], ['unknown', 1, 1]);
 });
 
+test('restart: a socket setting that belongs to another daemon stops neither', async t => {
+  const a = computer(t), b = computer(t); for (const c of [a, b]) assert.equal((await c.ensure()).code, 0); const pids = () => [a.record()?.pid, b.record()?.pid], before = pids();
+  const mixed = await cli(a, { AGENT_LINK_SOCKET: b.at('s/tools.sock') })('restart'); assert.equal(mixed.code, 1); assert.match(mixed.err, /nothing was restarted: AGENT_LINK_SOCKET .* two different daemons/); assert.deepEqual(pids(), before);
+  await a.owner('daemon.stop', { force: true }); await until('a is gone', () => !a.record()); // now only the other one answers
+  assert.equal((await cli(a, { AGENT_LINK_SOCKET: b.at('s/tools.sock') })('restart')).code, 1); assert.deepEqual(pids(), [undefined, before[1]]);
+});
+
 test('logs: the latest errors, without folders, names or what is quoted', async t => {
   const c = computer(t), run = cli(c); await claude(c, 'zebra-review'); assert.equal((await c.ensure()).code, 0);
   assert.match((await run('logs')).out, /^No errors/); await until('Claude joins', async () => (await c.owner('status')).agents.claude === 1);
-  appendFileSync(c.at('s/daemon.log'), ['old line', 'Error: ENOENT, open /srv/zebra project/a file', 'SyntaxError: Unexpected token \'z\', "zebra "text" more" is not valid JSON', 'zebra-review left; delivery of msg_1 failed', `Error at ${c.at('s/tools.sock')} again`, ''].join('\n'));
-  const { out } = await run('logs', '--lines', '4');
-  assert.doesNotMatch(out, /zebra|old line/); assert.ok(!out.includes(c.root)); for (const part of ['Error: ENOENT, open /… <rest left out>', 'Unexpected token', 'claude-1 left; delivery of msg_1 failed', 'Error at <state>/tools.sock again']) assert.ok(out.includes(part), out);
+  appendFileSync(c.at('s/daemon.log'), ['old line', 'Error: ENOENT, open /srv/zebra project/a file', 'SyntaxError: Unexpected token \'z\', "zebra "text" more" is not valid JSON', 'spawn zebra: Codex zebra-review left', 'SyntaxError: Unexpected token \'b\', "bad', 'Error: zebra', 'zebra" is not valid JSON', `Error at ${c.at('s/tools.sock')} again`, ''].join('\n'));
+  const { out } = await run('logs', '--lines', '7');
+  assert.doesNotMatch(out, /zebra|old line/); assert.ok(!out.includes(c.root)); for (const part of ['Error: ENOENT, open /… <rest left out>', 'Unexpected token', 'spawn <worker>: Codex claude-1 left', 'more lines left out', 'Error at <state>/tools.sock again']) assert.ok(out.includes(part), out);
   assert.equal((await run('logs', '--lines', 'x')).code, 1);
 });
 
@@ -252,6 +273,14 @@ test('live test: two chosen sessions, a request typed in each, and the answer to
   for (const [args, says] of [[['codex-12345678', 'nobody'], /no open session is called nobody.*\n.*reviewer/], [['reviewer', 'reviewer'], /two different/], [['reviewer'], /usage/]]) { const r = await run('test', ...args); assert.equal(r.code, 1); assert.match(r.err, says); }
 });
 
+test('live test: two sessions that reach each other without agent-link get the warning and the texts, and are not called verified', async t => {
+  const c = computer(t, { codex: false }), run = cli(c); await claude(c, 'one'); assert.equal((await run('ensure', '--daemon-only')).code, 1, 'no Codex here; the daemon runs');
+  const other = spawn('/bin/sleep', ['60']); t.after(() => other.kill('SIGKILL')); const sock = c.at('r/cc-socks/two.sock'), server = createServer(s => s.resume()); await new Promise(r => server.listen(sock, r)); chmodSync(sock, 0o600); c.closing(() => new Promise(r => server.close(r)));
+  writeFileSync(c.at('.claude/sessions', `${other.pid}.json`), JSON.stringify({ pid: other.pid, sessionId: 'two', name: 'two', cwd: c.root, peerProtocol: 1, entrypoint: 'cli', messagingSocketPath: sock, status: 'idle' }), { mode: 0o600 });
+  await until('both join', async () => (await c.owner('status')).agents.claude === 2);
+  const { code, out } = await run('test', 'one', 'two'); assert.equal(code, 1); assert.ok(out.indexOf('This uses your models') < out.indexOf('1 of 2')); assert.match(out, /window of Claude Code one:\n\n {2}Use SendMessage once, to "two"/); assert.match(out, /window of Claude Code two:\n\n {2}Use SendMessage once, to "one"/); assert.match(out, /Not verified: 0 of 2 requests seen/);
+});
+
 test('live test: anything but the matched answer fails, and says how far it got', () => {
   const none = new Set(), body = 'agent-link test c0de. Reply with exactly: pong c0de', ask = more => mail(1, CX, CL, { body, ...more }), pong = more => mail(2, CL, CX, { kind: 'notification', request_state: null, in_reply_to: ask().id, body: 'pong c0de', ...more });
   const says = (all, w = none) => { const v = judge(all, CX, CL, 'c0de', w); return [v.done, v.ok, v.says]; }, other = ep(4, 'claude', 'other');
@@ -265,6 +294,7 @@ test('live test: anything but the matched answer fails, and says how far it got'
   // An answer to another request, or from another session, is not taken for it.
   for (const wrong of [pong({ in_reply_to: 'msg_other' }), pong({ from_id: other.id })]) assert.equal(says([ask({ request_state: 'answered' }), wrong])[1], false);
   const twins = [CL, CX, { ...CX, id: ep(3).id, cwd: '/home/u/other' }]; assert.throws(() => choose('codex-1', twins), /2 open sessions are called codex-1\. Choose one by its id:\n.*ep_.*2 .*\/home\/u\/app\n.*ep_.*3 .*\/home\/u\/other/);
+  assert.match(prompt({ ...CL, harness: 'pi' }, CX, 'x'), /^Use claude-link send .*\[agent-link request\]/);
   assert.equal(choose(CX.id, twins), CX); assert.match(prompt(CL, CX, 'x'), /SendMessage.*\[agent-link request\]/);
 });
 
@@ -286,6 +316,13 @@ test('report: versions, platform, states and codes, and no name, folder, user or
     const g = JSON.parse(JSON.stringify(f, (key, v) => mark(v, key)).replaceAll('/home/u', '/home/walrus').replaceAll('"reviewer"', '"zebra"').replaceAll('"codex-1"', '"zebra-2"')); if (g.failed) g.failed.message = 'zebra said'; for (const x of g.candidates) x.reason = 'zebra';
     const text = JSON.stringify(report(g, await examine(g))); assert.doesNotMatch(text, /zebra|walrus/, what);
   }
+  // A file that cannot be read is no reason to name it: the MCP server of Codex's entry, here.
+  mkdirSync(c.at('walrus/dist'), { recursive: true }); writeFileSync(c.at('walrus/dist/mcp.js'), '', { mode: 0o000 }); assert.deepEqual([look.readable(c.at('walrus/dist/mcp.js')), look.readable(c.at('nowhere'))], [false, false]);
+  const gone = healthy(); Object.assign(gone.codex, managed, { entry: entry(), entryScript: false }); assert.ok(codes(await examine(gone)).includes('MCP_GONE'));
+  // An error that nobody foresaw is a code in the report, not a text.
+  const said = [], log = console.log; console.log = x => said.push(x);
+  try { assert.equal(await doctorCommand(['--json'], async () => { throw Object.assign(new Error('open /home/walrus/x'), { code: 'EACCES' }); }), 1); } finally { console.log = log; }
+  assert.equal(JSON.parse(said.join('')).failed, 'EACCES'); assert.doesNotMatch(said.join(''), /walrus/);
   assert.match(readFileSync('.github/ISSUE_TEMPLATE/problem.yml', 'utf8'), /agent-link doctor --json/);
 });
 
@@ -296,6 +333,7 @@ test('report: one function decides what is shown of a name, a folder, foreign te
     ['<state>/tools.sock', '<state>/…', '<claude config>/settings.json', '~/…', '/…', '/mnt/…', '/usr/bin/codex', '/…', '/tmp/cc-socks-501', '…']);
   assert.equal(s('log', 'Error: open ~/a b/c d'), 'Error: open ~/… <rest left out>'); assert.equal(s('log', 'the user u and reviewer'), 'the user <user> and claude-1');
   assert.equal(s('log', 'mail me@example.org or see https://x.example/y'), 'mail <address> or see <link>'); assert.equal(s('log', 'half a "quote'), 'half a "…');
+  assert.deepEqual(redactLog(['Error: a "b', 'secret', 'Error: secret" x', 'Error: c', 'secret'], k), ['Error: a "…', '  … 2 more lines left out', 'Error: c', '  … 1 more line left out']);
   assert.equal(render(['a', { kind: 'name', value: 'x\u001b[2Jy' }]), 'ax [2Jy', 'nothing drives the terminal');
 });
 

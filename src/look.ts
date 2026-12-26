@@ -5,12 +5,14 @@ import { lstatSync, openSync, closeSync, readSync, fstatSync, readdirSync, realp
 import { homedir, release, tmpdir, userInfo } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
+import { admittedFile, readAdmitted } from './admitted.js';
 import { serverVersion } from './app-server.js';
 import { PROBE } from './codex-env.js';
 import { observe, readStat } from './identity.js';
 import { call, checkSocketLength } from './ipc.js';
 import { chooseServer, findCodex, type ServerChoice } from './launch.js';
 import { alive, executable, run } from './procs.js';
+import { ownBuild } from './version.js';
 
 const METHODS = ['hello', 'status', 'endpoints', 'candidates', 'messages', 'daemon.usage'] as const;
 const LIMIT = 4 << 20;
@@ -35,6 +37,11 @@ export function json(file: string): { value?: any; error?: true } {
     const value = JSON.parse(t); return value && typeof value === 'object' && !Array.isArray(value) ? { value } : { error: true };
   } catch { return { error: true }; }
 }
+/** Whether there is a file that can be read. */
+export const readable = (file: string): boolean => { try { return text(file, 1) !== undefined; } catch { return false; } };
+export const admitted = (state: string) => readAdmitted(admittedFile(state));
+/** What this agent-link was built from. */
+export const build = ownBuild;
 export const names = (dir: string): string[] => { try { return readdirSync(dir); } catch { return []; } };
 export function folder(dir: string): { directory: boolean; mine: boolean; private: boolean } | undefined {
   try { const s = lstatSync(dir); return { directory: s.isDirectory(), mine: s.uid === uid, private: !(s.mode & 0o077) }; } catch { return; }

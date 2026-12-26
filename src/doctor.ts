@@ -2,7 +2,7 @@
 // src/look.ts, which only reads. Each check then judges the facts by itself; a new one is a function added to CHECKS.
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join as at, resolve } from 'node:path';
-import { admittedFile, codexAdmitted, compareVersions, readAdmitted, type Admission } from './admitted.js';
+import { codexAdmitted, compareVersions, type Admission } from './admitted.js';
 import { planCodex } from './codex-args.js';
 import { codexRefusal } from './compatibility.js';
 import type { Configuration } from './config.js';
@@ -14,7 +14,7 @@ import { claudeConfigDir, codexHome, stateDir, toolSocket } from './paths.js';
 import { claudeSocketDirs } from './peers.js';
 import { commit, foreign, id, join, name, own, path, release, render, say, type Known, type Text } from './redact.js';
 import type { Candidate, Endpoint, Message } from './store.js';
-import { installRoot, ownBuild, version } from './version.js';
+import { installRoot, version } from './version.js';
 
 /** A warning always says what to do and how to see that it worked. */
 export type Finding = { code: string; title: Text } & ({ level: 'ok' | 'info'; action?: Text; verify?: Text } | { level: 'warn'; action: Text; verify: Text });
@@ -47,18 +47,18 @@ export async function gather(): Promise<Facts> {
     for (const { body, ...rest } of page.value.messages) mail.push(rest);
     after = page.value.seq; more = page.value.more;
   }
-  const record = look.json(at(state, 'daemon.json')).value, config = look.json(at(state, 'config.json')), admitted = readAdmitted(admittedFile(state));
+  const record = look.json(at(state, 'daemon.json')).value, config = look.json(at(state, 'config.json')), admitted = look.admitted(state);
   const claudeHome = claudeConfigDir(), registry = status?.value?.claude?.registry ?? config.value?.peers?.registry ?? at(system.home, '.claude', 'sessions');
   const joined: Endpoint[] = (endpoints?.value ?? []).filter((e: Endpoint) => e.joined);
   const entries = claudeEntries(registry), codexPath = look.programs('codex')[0], facts: Facts = {
-    now: Date.now(), system, state, socket, socketSetting: process.env.AGENT_LINK_SOCKET, stateFolder: look.folder(state), config, admitted, build: { version, ...ownBuild(), install: installRoot },
+    now: Date.now(), system, state, socket, socketSetting: process.env.AGENT_LINK_SOCKET, stateFolder: look.folder(state), config, admitted, build: { version, ...look.build(), install: installRoot },
     ...(record && Number.isSafeInteger(record.pid) ? { record: { pid: record.pid, socket: record.sockets?.[0]?.path, seen: look.observe({ pid: record.pid, start: record.start }) } } : {}),
     hello: hello.value, status: status?.value, endpoints: endpoints?.value ?? [], candidates: candidates?.value ?? [], mail, mailCut, using: usage?.value?.using, failed: hello.error,
     service: launchdJob(),
     programs: { node: process.execPath, claude: look.programs('claude')[0], codex: codexPath },
     claude: { config: claudeHome, registry, entries, other: resolve(registry) === at(claudeHome, 'sessions') ? [] : claudeEntries(at(claudeHome, 'sessions')),
-      settings: claudeSettings(system.platform, [...new Set([claudeHome, dirname(registry)])], [...new Set(joined.filter(e => e.harness === 'claude').map(e => e.cwd))]) },
-    codex: { windows: look.terminals().flatMap(p => { const to = codexWindow(p.words, state); return to ? [{ ...p, to }] : []; }).filter((p, _, all) => !all.some(o => o.pid === p.parent)).map(({ pid, to }) => ({ pid, to })) },
+      settings: claudeSettings(system.platform, [...new Set([claudeHome, dirname(registry)])], [...new Set([...joined.filter(e => e.harness === 'claude').map(e => e.cwd), ...entries.filter(e => e.live && e.cwd).map(e => e.cwd!)])]) },
+    codex: { windows: look.terminals().flatMap(p => { const to = codexWindow(p.words, state, status?.value?.codex_backend); return to ? [{ ...p, to }] : []; }).filter((p, _, all) => !all.some(o => o.pid === p.parent)).map(({ pid, to }) => ({ pid, to })) },
   };
   // A program on the Windows side is reported, not run.
   if (config.value?.codex !== false && !(linux && codexPath?.startsWith('/mnt/'))) {
@@ -66,13 +66,19 @@ export async function gather(): Promise<Facts> {
     if (found.error) c.error = found.error.message;
     else {
       const { bin } = found.value; Object.assign(c, found.value); c.entry = await look.entry(bin);
-      const script = c.entry?.transport?.args?.[0]; if (typeof script === 'string' && isAbsolute(script)) c.entryScript = look.text(script, 1) !== undefined;
+      const file = entryFile(c.entry); if (file) c.entryScript = look.readable(file);
       const choice = await look.choice(bin); if (choice.error) c.choiceError = choice.error.message; else c.choice = choice.value;
     }
     const backend = facts.status?.codex_backend;
     if (c.choice?.server === 'managed' && backend) { const s = await look.server(backend); c.server = s.error ? { error: s.error.message } : { version: s.value }; }
   }
   return facts;
+}
+/** The MCP server that an entry runs, when it is one of agent-link's: `node …/mcp.js`, or the command `agent-link-mcp`. */
+export function entryFile(entry: any): string | undefined {
+  const { command, args } = entry?.transport ?? {}, script = Array.isArray(args) ? args.find(a => typeof a === 'string' && /\/mcp\.js$/.test(a)) : undefined;
+  if (script) return isAbsolute(script) ? script : undefined;
+  if (typeof command === 'string' && /(^|\/)agent-link-mcp$/.test(command)) return isAbsolute(command) ? command : look.programs('agent-link-mcp')[0];
 }
 function claudeEntries(registry: string): Entry[] {
   return look.names(registry).filter(f => /^\d+\.json$/.test(f)).flatMap(f => {
@@ -100,8 +106,9 @@ export function launchdJob(file = at(homedir(), 'Library', 'LaunchAgents', `${la
   const plain = (s?: string) => s?.replace(/&(amp|lt|gt|quot|apos);/g, (_, c) => ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" })[c as 'amp']);
   return { file, program: plain(/<string>([^<]*\/dist\/daemon\.js)<\/string>/.exec(xml)?.[1]), state: plain(/<key>AGENT_LINK_STATE<\/key>\s*<string>([^<]*)<\/string>/.exec(xml)?.[1]) };
 }
-/** Whether a command line is an open Codex window, and which server it names. */
-export function codexWindow(words: string[], state: string): 'here' | 'elsewhere' | 'nowhere' | undefined {
+/** Whether a command line is an open Codex window, and which server it names: one of agent-link's proxies (`here`), none, or the server
+ * behind the proxy without it (both `nowhere`), or one that this agent-link has nothing to do with. */
+export function codexWindow(words: string[], state: string, backend?: string): 'here' | 'elsewhere' | 'nowhere' | undefined {
   const first = words[0]?.split('/').at(-1), from = first === 'codex' ? 1 : ['node', 'bun'].includes(first ?? '') && /\/codex(\.js)?$/.test(words[1] ?? '') ? 2 : 0;
   if (!from) return;
   const args = words.slice(from), plan = planCodex(args);
@@ -109,7 +116,9 @@ export function codexWindow(words: string[], state: string): 'here' | 'elsewhere
   if (plan.kind === 'info' || !plan.because.startsWith('--')) return;
   if (plan.because !== '--remote') return 'nowhere';
   const i = args.findIndex(a => a === '--remote' || a.startsWith('--remote=')), to = args[i] === '--remote' ? args.slice(i + 1).join(' ') : args.slice(i).join(' ').slice('--remote='.length);
-  return to.startsWith(`unix://${state}/`) ? 'here' : 'elsewhere';
+  // What follows the address in the same text are the next arguments.
+  const is = (socket: string) => to === `unix://${socket}` || to.startsWith(`unix://${socket} `);
+  return is(at(state, 'codex.sock')) || (to.startsWith(`unix://${state}/cx-`) && /^[0-9a-f]{12}( |$)/.test(to.slice(`unix://${state}/cx-`.length))) ? 'here' : backend && is(backend) ? 'nowhere' : 'elsewhere';
 }
 
 const AGAIN = say`run agent-link doctor again`, plural = (n: number, one: string, many = one + 's') => own(`${n} ${n === 1 ? one : many}`);
@@ -128,7 +137,8 @@ function computer(f: Facts): Finding[] {
   else try { for (const s of [f.socket, at(f.state, 'codex.sock')]) socketFits(s, f.system.platform as NodeJS.Platform); }
     catch { out.push({ code: 'SOCKET_PATH_TOO_LONG', level: 'warn', title: say`the path of agent-link's sockets is too long for this system: ${path(f.socket)}`, action: say`set AGENT_LINK_STATE to a shorter folder`, verify: AGAIN }); }
   for (const [program, file] of Object.entries(f.programs)) if (windows(file)) out.push({ code: 'PROGRAM_ON_WINDOWS', level: 'warn', title: say`${own(program)} is the Windows program: ${path(file!)}`, action: say`install the Linux build of ${own(program)} in this distribution, and open a new terminal`, verify: say`command -v ${own(program)} prints a path that does not begin with /mnt/` });
-  for (const e of joined(f)) if (windows(e.cwd)) out.push({ code: 'SESSION_ON_WINDOWS', level: 'warn', title: say`${who(e)} works in a folder on the Windows side: ${path(e.cwd)}`, action: say`keep the project under your Linux home and open the session there`, verify: AGAIN });
+  const sessions = [...joined(f).map(e => ({ cwd: e.cwd, label: who(e) })), ...(f.hello ? [] : f.claude.entries.filter(e => e.live && e.cwd).map(e => ({ cwd: e.cwd!, label: say`a Claude Code session` })))];
+  for (const { cwd, label } of sessions) if (windows(cwd)) out.push({ code: 'SESSION_ON_WINDOWS', level: 'warn', title: say`${label} works in a folder on the Windows side: ${path(cwd)}`, action: say`keep the project under your Linux home and open the session there`, verify: AGAIN });
   return out.length ? out : [{ code: 'COMPUTER_OK', level: 'ok', title: say`Node ${release(f.system.node.slice(1))}, state directory ${path(f.state)}` }];
 }
 
@@ -143,7 +153,7 @@ function daemon(f: Facts): Finding[] {
     if (silent && f.record!.socket && f.record!.socket !== f.socket) return [{ code: 'DAEMON_OTHER_SOCKET', level: 'warn', title: say`the daemon (process ${f.record!.pid}) listens at ${path(f.record!.socket)}, and this shell looks at ${path(f.socket)}`, action: say`give AGENT_LINK_SOCKET the same value in both, or unset it and run agent-link restart`, verify: AGAIN }, ...conflict];
     if (code === 'STARTING') return [{ code: 'DAEMON_STARTING', level: 'warn', title: say`the daemon is starting`, action: say`wait a few seconds; if it stays so, ${log}`, verify: AGAIN }];
     if (silent || !['ENOENT', 'ECONNREFUSED'].includes(code ?? '')) return [{ code: 'DAEMON_SILENT', level: 'warn', title: silent ? say`the daemon (process ${f.record!.pid}) runs and does not answer` : say`the daemon's socket cannot be used (${foreign(f.failed?.message ?? '')})`, action: say`${log}. To end a daemon that does not answer, run agent-link stop --force: it cuts off open Codex windows`, verify: AGAIN }, ...conflict];
-    return [{ code: 'DAEMON_NOT_RUNNING', level: 'warn', title: say`the agent-link daemon is not running`, action: say`open Codex with agent-link codex, which starts it, or run agent-link ensure. If it does not start, ${log}`, verify: say`${AGAIN}: it says which version runs` }, ...conflict];
+    return [{ code: 'DAEMON_NOT_RUNNING', level: 'warn', title: say`the agent-link daemon is not running, so who has joined and what became of a message cannot be told. Stored messages are kept`, action: say`open Codex with agent-link codex, which starts it, or run agent-link ensure. If it does not start, ${log}`, verify: say`${AGAIN}: it says which version runs` }, ...conflict];
   }
   const b = f.hello.build, says = say`${release(f.hello.version)}${b ? b.commit ? say` (commit ${commit(b.commit)})` : [] : say` (its commit is not known)`}`, here = say`${release(f.build.version)}${f.build.commit ? say` (commit ${commit(f.build.commit)})` : []}`;
   const old = f.hello.version !== f.build.version || !b || (b.commit ?? undefined) !== (f.build.commit ?? undefined);
@@ -176,7 +186,6 @@ export function inbound(settings: Settings[], home: string, cwd?: string): Setti
   return set.filter(s => s.project && cwd && dirname(dirname(s.file)) === cwd).reduce((a, s) => STRICT.indexOf(s.inbound!) > STRICT.indexOf(a?.inbound ?? 'accept') ? s : a, base);
 }
 function claude(f: Facts): Finding[] {
-  if (!f.hello) return [];
   const out: Finding[] = [], here = joined(f).filter(e => e.harness === 'claude'), linux = f.system.platform === 'linux';
   if (f.status?.adapters?.claude === 'off' || f.config.value?.peers === false) return [{ code: 'CLAUDE_OFF', level: 'warn', title: say`Claude Code is turned off in ${path(at(f.state, 'config.json'))} ("peers": false)`, action: say`remove that setting if you want Claude Code to take part, then run agent-link restart`, verify: AGAIN }];
   const others = f.claude.other.filter(e => e.live);
@@ -184,22 +193,25 @@ function claude(f: Facts): Finding[] {
     action: say`open Claude Code without CLAUDE_CONFIG_DIR, or name the folder in ${path(at(f.state, 'config.json'))} as "peers": {"registry": "<config directory>/sessions"} and run agent-link restart`, verify: say`${AGAIN}: the session is listed` });
   const dirs: string[] = f.status?.claude?.socket_dirs ?? claudeSocketDirs(f.system.env, f.system.tmp, f.system.uid), outside = f.claude.entries.filter(e => e.live && e.socket && !dirs.map(d => resolve(d)).includes(dirname(resolve(e.socket))));
   const seen = f.candidates.filter(c => c.harness === 'claude');
-  if (outside.length) out.push({ code: 'CLAUDE_SOCKET_FOLDER', level: 'warn', title: say`${plural(outside.length, 'Claude Code session')} put the socket in ${join([...new Set(outside.map(e => dirname(e.socket!)))].map(d => say`${path(d)}`))}, and the daemon looks only in ${join(dirs.map(d => say`${path(d)}`))}`,
+  if (f.hello && outside.length) out.push({ code: 'CLAUDE_SOCKET_FOLDER', level: 'warn', title: say`${plural(outside.length, 'Claude Code session')} put the socket in ${join([...new Set(outside.map(e => dirname(e.socket!)))].map(d => say`${path(d)}`))}, and the daemon looks only in ${join(dirs.map(d => say`${path(d)}`))}`,
     action: say`run agent-link restart in a terminal like the one Claude Code runs in, so that both have the same ${own(linux ? 'XDG_RUNTIME_DIR, CLAUDE_CODE_TMPDIR' : 'CLAUDE_CODE_TMPDIR')} and TMPDIR`, verify: say`${AGAIN}, and compare with "Peer address" in Claude's /status` });
   for (const c of seen.filter(c => c.code !== 'SOCKET_OUTSIDE_ALLOWED_DIR' && f.claude.entries.some(e => e.pid === c.pid && e.live))) out.push({ code: 'CLAUDE_REFUSED', level: 'warn', title: say`the Claude Code session of process ${c.pid ?? 0} was not taken (${own(/^[A-Z_]+$/.test(c.code) ? c.code : 'UNKNOWN')}): ${foreign(c.reason)}`,
     action: say`close and reopen that session; in it, /status has to show a "Peer address"`, verify: AGAIN });
   const tooOld = f.claude.entries.filter(e => e.live && e.version && /^\d+\.\d+\.\d+$/.test(e.version) && compareVersions(e.version, '2.1.224') < 0);
   if (tooOld.length) out.push({ code: 'CLAUDE_TOO_OLD', level: 'warn', title: say`Claude Code ${release(tooOld[0].version)} has no messages between sessions (2.1.224 is the first)`, action: say`run claude update and reopen the session`, verify: say`in Claude Code, /list-agents is a known command` });
   const { settings } = f.claude, home = dirname(f.claude.registry), effective = new Map<string, Text[]>();
-  for (const [cwd, label] of [...here.map(e => [e.cwd, who(e)] as const), ...(here.length ? [] : [[undefined, say`every session`] as const])]) { const s = inbound(settings, home, cwd); if (s && s.inbound !== 'accept') effective.set(s.file, [...effective.get(s.file) ?? [], label]); }
+  // Without a daemon nobody has joined: then it is about the sessions that Claude Code lists itself.
+  const open: { cwd: string; label: Text }[] = here.length ? here.map(e => ({ cwd: e.cwd, label: who(e) })) : f.claude.entries.filter(e => e.live && e.cwd).map(e => ({ cwd: e.cwd!, label: say`the session in ${path(e.cwd!)}` }));
+  for (const { cwd, label } of open.length ? open : [{ cwd: undefined, label: say`every session` }]) { const s = inbound(settings, home, cwd); if (s && s.inbound !== 'accept') effective.set(s.file, [...effective.get(s.file) ?? [], label]); }
   for (const [file, whom] of effective) {
     const s = settings.find(s => s.file === file)!, refuse = s.inbound === 'refuse';
     out.push({ code: refuse ? 'CLAUDE_REFUSES' : 'CLAUDE_HOLDS', level: 'warn', title: say`Claude Code is set to ${own(refuse ? 'drop messages from other sessions without a word' : 'hold back messages from other sessions')} ("crossSessionInbound": "${own(s.inbound!)}" in ${path(file)}): ${join(whom)}`,
       action: s.managed ? say`this is your organisation's setting, and agent-link respects it: ask whoever manages it` : say`if you want messages there, change that setting yourself (/config in Claude Code) and reopen the session. agent-link does not change it`,
       verify: say`send one real request: agent-link test. A session that refuses looks the same in /status` });
   }
-  for (const s of settings.filter(s => s.denied.length && (!s.project || here.some(e => dirname(dirname(s.file)) === e.cwd)))) out.push({ code: 'CLAUDE_TOOLS_DENIED', level: 'warn', title: say`${path(s.file)} denies Claude Code ${own(s.denied.join(' and '))}, so it cannot ${own(s.denied.includes('SendMessage') ? 'send or answer' : 'list other sessions')}`,
-    action: s.managed ? say`this is your organisation's rule, and agent-link respects it: ask whoever manages it` : say`if you want Claude Code to answer, remove that rule from permissions.deny yourself and reopen the session`, verify: say`in Claude Code, /list-agents lists the Codex session` });
+  for (const s of settings.filter(s => s.denied.length && (!s.project || open.some(e => dirname(dirname(s.file)) === e.cwd)))) out.push({ code: 'CLAUDE_TOOLS_DENIED', level: 'warn', title: say`${path(s.file)} denies Claude Code ${own(s.denied.join(' and '))}, so it cannot ${own(s.denied.includes('SendMessage') ? 'send or answer' : 'list other sessions')}`,
+    action: s.managed ? say`this is your organisation's rule, and agent-link respects it: ask whoever manages it` : say`if you want Claude Code to answer, remove that rule from permissions.deny yourself and reopen the session`,
+    verify: say`in Claude Code, /permissions lists no deny rule for ${own(s.denied.join(' or '))}. Then ${own(s.denied.includes('SendMessage') ? 'agent-link test with this session shows that it can send' : '/list-agents lists the Codex session')}` });
   for (const s of settings.filter(s => s.error)) out.push({ code: 'CLAUDE_SETTINGS_UNREADABLE', level: 'info', title: say`${path(s.file)} could not be read, so what it says about messages is not known` });
   // A request that was handed over and never answered, and nothing later that was.
   for (const e of here) {
@@ -207,7 +219,7 @@ function claude(f: Facts): Finding[] {
     if (asked.length && asked.at(-1)!.request_state === 'unanswered') out.push({ code: 'CLAUDE_NO_ANSWER', level: 'warn', title: say`${who(e)} was handed the last request and did not answer it in time. Its socket works, which does not show that Claude Code let the message in`,
       action: say`in that session: run /list-agents (it has to list the Codex session), look at "Peer address" in /status, allow SendMessage if it asks, and check crossSessionInbound in /config`, verify: say`agent-link test with this session` });
   }
-  if (!here.length && joined(f).length) out.push({ code: 'CLAUDE_ABSENT', level: 'warn', title: say`no Claude Code session joined${f.programs.claude ? [] : say`, and there is no claude on PATH`}`, action: say`open Claude Code in a terminal${f.programs.claude ? [] : say` after installing it`}. If it is open, look at "Peer address" in its /status: "unavailable" names the reason`, verify: say`${AGAIN}: the session is listed` });
+  if (f.hello && !here.length && joined(f).length) out.push({ code: 'CLAUDE_ABSENT', level: 'warn', title: say`no Claude Code session joined${f.programs.claude ? [] : say`, and there is no claude on PATH`}`, action: say`open Claude Code in a terminal${f.programs.claude ? [] : say` after installing it`}. If it is open, look at "Peer address" in its /status: "unavailable" names the reason`, verify: say`${AGAIN}: the session is listed` });
   if (here.length && !out.length) out.push({ code: 'CLAUDE_JOINED', level: 'ok', title: say`Claude Code: ${plural(here.length, 'session')}, and no settings file read here refuses messages` });
   return out;
 }
@@ -229,9 +241,10 @@ function codex(f: Facts): Finding[] {
   if (e?.enabled === false) out.push({ code: 'MCP_DISABLED', level: 'warn', title: say`agent-link's tools are turned off in Codex's configuration (enabled = false), so Codex cannot send or answer`, action: say`remove that line from [mcp_servers.agent-link] if you want Codex to take part`, verify: tools });
   if (c.choice?.server === 'managed' && !e) out.push({ code: 'MCP_MISSING', level: 'warn', title: say`Codex's own server is used (${own(c.choice.because)}), and it has no agent-link entry, so Codex has no agent-link tools`, action: say`${again}; or remove codex.server and codex.backend from ${path(file)}, and agent-link starts a server that has them`, verify: tools });
   if (e && c.choice?.server === 'managed' && t?.type === 'stdio') {
-    const script = typeof t.args?.[0] === 'string' && /\/mcp\.js$/.test(t.args[0]) ? t.args[0] as string : undefined, install = f.hello?.build?.install ?? f.build.install, state = resolve(t.env?.AGENT_LINK_STATE ?? at(f.system.home, '.local', 'state', 'agent-link'));
-    if (script && c.entryScript === false) out.push({ code: 'MCP_GONE', level: 'warn', title: say`Codex's agent-link entry names a file that is not there: ${path(script)}`, action: again, verify: tools });
+    const script = entryFile(e), install = f.hello?.build?.install ?? f.build.install, state = resolve(t.env?.AGENT_LINK_STATE ?? at(f.system.home, '.local', 'state', 'agent-link'));
+    if (script && c.entryScript === false) out.push({ code: 'MCP_GONE', level: 'warn', title: say`Codex's agent-link entry names a file that is not there or cannot be read: ${path(script)}`, action: again, verify: tools });
     else if (script && !sameFile(script, at(install, 'dist', 'mcp.js'))) out.push({ code: 'MCP_OTHER_INSTALL', level: 'warn', title: say`Codex's agent-link entry is for another install: ${path(script)}`, action: again, verify: tools });
+    if (!script) out.push({ code: 'MCP_NOT_KNOWN', level: 'info', title: say`Codex's agent-link entry starts a program that doctor does not know, so whether it is this install cannot be told`, action: say`look at it with codex mcp get agent-link`, verify: tools });
     if (state !== f.state) out.push({ code: 'MCP_OTHER_STATE', level: 'warn', title: say`Codex's agent-link entry uses another state directory: ${path(state)}`, action: again, verify: tools });
   }
   const around = c.windows.filter(w => w.to === 'nowhere'), other = c.windows.filter(w => w.to === 'elsewhere');
@@ -241,7 +254,7 @@ function codex(f: Facts): Finding[] {
   const early = (f.status?.codex_linked ?? 0) - here.length - f.candidates.filter(r => r.harness === 'codex').length;
   if (early > 0) out.push({ code: 'CODEX_NO_SESSION', level: 'warn', title: say`${plural(early, 'Codex window')} connected, without a session yet`, action: say`look at that window: Codex may ask whether you trust the folder, or wait for a first message`, verify: say`${AGAIN}: the session is listed` });
   if (f.hello && !here.length && joined(f).length && !out.some(x => x.level === 'warn')) out.push({ code: 'CODEX_ABSENT', level: 'warn', title: say`no Codex session joined`, action: say`open Codex with agent-link codex`, verify: say`${AGAIN}: the session is listed` });
-  if (!out.some(x => x.level === 'warn')) out.unshift({ code: 'CODEX_READY', level: 'ok', title: say`Codex ${release(c.version)} is verified with this agent-link; ${plural(here.length, 'session')} joined` });
+  if (c.version && !out.some(x => x.level === 'warn')) out.unshift({ code: 'CODEX_READY', level: 'ok', title: say`Codex ${release(c.version)} is verified with this agent-link; ${plural(here.length, 'session')} joined` });
   return out;
 }
 
@@ -257,28 +270,35 @@ export function mailState(m: Mail, waiting: ReadonlySet<string>): MailState {
   return m.request_state === 'open' && waiting.has(m.to_id) ? 'awaiting human approval' : 'submitted';
 }
 const RECENT = 3_600_000;
-/** Messages between agents that still matter: everything unsettled, and the last hour. */
-export function recentMail(f: Pick<Facts, 'mail' | 'endpoints' | 'status' | 'now'>): { m: Mail; state: MailState }[] {
+/** Every message between agents. `fresh`: it still matters now, because it is unsettled or not older than an hour. */
+export function agentMail(f: Pick<Facts, 'mail' | 'endpoints' | 'status' | 'now'>): { m: Mail; state: MailState; fresh: boolean }[] {
   const service = new Set(f.endpoints.filter(e => e.harness === 'service').map(e => e.id)), waiting = new Set<string>(f.status?.codex_waiting ?? []);
-  return f.mail.filter(m => !service.has(m.from_id) && !service.has(m.to_id)).map(m => ({ m, state: mailState(m, waiting) }))
-    .filter(({ m, state }) => ['queued', 'uncertain', 'awaiting human approval'].includes(state) || m.request_state === 'open' || f.now - m.created < RECENT);
+  return f.mail.filter(m => !service.has(m.from_id) && !service.has(m.to_id)).map(m => { const state = mailState(m, waiting);
+    return { m, state, fresh: ['queued', 'uncertain', 'awaiting human approval'].includes(state) || (state === 'submitted' && m.request_state === 'open') || f.now - m.created < RECENT }; });
 }
 function mail(f: Facts): Finding[] {
   if (!f.hello) return [];
-  const out: Finding[] = [], recent = recentMail(f), find = (i: string) => f.endpoints.find(e => e.id === i), of = (...states: MailState[]) => recent.filter(r => states.includes(r.state));
-  const line = ({ m }: { m: Mail }) => say`${id(m.id)} from ${who(find(m.from_id))} to ${who(find(m.to_id))}, ${ago(f.now - m.created)}`, list = (rows: { m: Mail }[]) => say`${join(rows.slice(-3).map(line), '; ')}${rows.length > 3 ? say`; and ${rows.length - 3} more` : []}`;
-  const [queued, waits, uncertain, expired, failed, submitted, answered] = [of('queued'), of('awaiting human approval'), of('uncertain'), of('expired'), of('failed'), of('submitted'), of('answered')];
+  const out: Finding[] = [], all = agentMail(f), find = (i: string) => f.endpoints.find(e => e.id === i), of = (...states: MailState[]) => all.filter(r => states.includes(r.state));
+  type Rows = typeof all;
+  const line = ({ m }: { m: Mail }) => say`${id(m.id)} from ${who(find(m.from_id))} to ${who(find(m.to_id))}, ${ago(f.now - m.created)}`, list = (rows: Rows) => say`${join(rows.slice(-3).map(line), '; ')}${rows.length > 3 ? say`; and ${rows.length - 3} more` : []}`;
   const settled = say`agent-link trace <message id>`;
+  /** Old ones are named too, but only what happened in the last hour calls for something. */
+  const over = (code: string, rows: Rows, what: Text, action: Text, verify: Text) => {
+    const fresh = rows.filter(r => r.fresh), old = rows.length - fresh.length;
+    if (fresh.length) out.push({ code, level: 'warn', title: say`${plural(fresh.length, 'message')} ${what} in the last hour: ${list(fresh)}${old ? say`. Before that: ${old}` : []}`, action, verify });
+    else if (old) out.push({ code, level: 'info', title: say`${plural(old, 'message')} ${what}, none in the last hour. The latest: ${list(rows.slice(-1))}`, action, verify });
+  };
+  const [queued, waits, uncertain, failed, submitted, answered] = [of('queued'), of('awaiting human approval'), of('uncertain'), of('failed'), of('submitted'), of('answered')];
   if (queued.length) out.push({ code: 'MAIL_QUEUED', level: 'info', title: say`${plural(queued.length, 'message')} queued: ${list(queued)}`, action: say`nothing, if the recipient is busy: it gets the message when its turn ends`, verify: settled });
   if (waits.length) out.push({ code: 'MAIL_AWAITING_APPROVAL', level: 'warn', title: say`${plural(waits.length, 'request')} awaiting human approval: ${list(waits)}. That session waits for a person`, action: say`answer the question in that window. agent-link does not approve anything for you`, verify: say`${settled} shows "request_state": "answered"` });
   if (uncertain.length) out.push({ code: 'MAIL_UNCERTAIN', level: 'warn', title: say`${plural(uncertain.length, 'message')} uncertain: ${list(uncertain)}. Each may or may not have arrived, and agent-link does not send it again`,
     action: say`look in the recipient's window. If it arrived: agent-link resolve <message id> done. If not: agent-link resolve <message id> drop, and ask again`, verify: say`${AGAIN}: it is not listed any more` });
-  if (expired.length) out.push({ code: 'MAIL_EXPIRED', level: 'warn', title: say`${plural(expired.length, 'message')} ended without an answer in the last hour: ${list(expired)}. The time was up, or the recipient closed`, action: say`look in the recipient's window for the reason, then ask again from the sending session`, verify: say`the new request is answered: agent-link test with the two sessions` });
-  const gone = failed.filter(r => /gone|generation/.test(r.m.reason ?? '')), rest = failed.filter(r => !gone.includes(r));
-  if (gone.length) out.push({ code: 'MAIL_NOT_REDIRECTED', level: 'warn', title: say`${plural(gone.length, 'message')} for a session that closed or restarted: ${list(gone)}. A newer session of that name does not get it`, action: say`ask again, and choose the session that is open now (listed below)`, verify: say`${settled} shows the new message as delivered` });
-  if (rest.length) out.push({ code: 'MAIL_FAILED', level: 'warn', title: say`${plural(rest.length, 'message')} not delivered in the last hour: ${list(rest)}`, action: say`see the reason with ${settled}, then ask again`, verify: say`${settled} shows the new message as delivered` });
+  over('MAIL_EXPIRED', of('expired'), say`ended without an answer (the time was up, or the recipient closed)`, say`look in the recipient's window for the reason, then ask again from the sending session`, say`the new request is answered: agent-link test with the two sessions`);
+  const gone = failed.filter(r => /gone|generation/.test(r.m.reason ?? ''));
+  over('MAIL_NOT_REDIRECTED', gone, say`did not reach a session that had closed or restarted, and no newer session of that name got them`, say`ask again, and choose the session that is open now (listed below)`, say`${settled} shows the new message as delivered`);
+  over('MAIL_FAILED', failed.filter(r => !gone.includes(r)), say`not delivered`, say`see the reason with ${settled}, then ask again`, say`${settled} shows the new message as delivered`);
   if (submitted.length) out.push({ code: 'MAIL_SUBMITTED', level: 'info', title: say`${plural(submitted.length, 'message')} submitted: handed to the recipient, which does not show that it was read` });
-  if (answered.length) out.push({ code: 'MAIL_ANSWERED', level: 'ok', title: say`${plural(answered.length, 'request')} answered in the last hour` });
+  if (answered.length) out.push({ code: 'MAIL_ANSWERED', level: 'ok', title: say`${plural(answered.length, 'request')} answered` });
   if (f.mailCut) out.push({ code: 'MAIL_INCOMPLETE', level: 'info', title: say`the mailbox could not be read to its end, so newer messages may be missing here` });
   return out;
 }
@@ -340,8 +360,7 @@ export function human(f: Facts, found: Checked[]): string {
 }
 /** The same for a bug report. Nothing gets in as it is: numbers, fixed words, checked versions and ids, and texts rendered for sharing. */
 export function report(f: Facts, found: Checked[]) {
-  const k = known(f), show = (t: Text) => render(t, k), v = (x: unknown) => show(say`${release(x)}`), sha = (x: unknown) => x ? show(say`${commit(x)}`) : null, states: Record<string, number> = {};
-  for (const { state } of recentMail(f)) states[state] = (states[state] ?? 0) + 1;
+  const k = known(f), show = (t: Text) => render(t, k), v = (x: unknown) => show(say`${release(x)}`), sha = (x: unknown) => x ? show(say`${commit(x)}`) : null, count = (rows: { state: MailState }[]) => { const n: Partial<Record<MailState, number>> = {}; for (const { state } of rows) n[state] = (n[state] ?? 0) + 1; return n; }, letters = agentMail(f);
   return { report: 1, attention: found.filter(x => x.level === 'warn').length,
     agent_link: { version: v(f.build.version), commit: sha(f.build.commit), release: f.build.release, modified: f.build.modified ?? false },
     daemon: f.hello ? { version: v(f.hello.version), commit: sha(f.hello.build?.commit), service: f.hello.build ? f.hello.build.service ? 'launchd' : 'none' : 'unknown', paused: f.status?.paused === true } : null,
@@ -349,14 +368,22 @@ export function report(f: Facts, found: Checked[]) {
     codex: { version: f.codex.version ? v(f.codex.version) : null, server: f.codex.choice?.server ?? null, because: f.codex.choice?.because ?? null, server_version: f.codex.server?.version ? v(f.codex.server.version) : null, supported: codexRefusal(undefined, f.admitted).supported },
     claude: { versions: [...new Set(f.claude.entries.filter(e => e.live).map(e => v(e.version)))] },
     agents: { joined: joined(f).length }, sessions: joined(f).map(e => ({ session: show(say`${name(e.name)}`), agent: e.harness, id: show(say`${id(e.id)}`), generation: e.generation, activity: e.activity ?? 'unknown', folder: show(say`${path(e.cwd)}`) })),
-    messages: { recent: states, queued: f.status?.queued ?? null, uncertain: f.status?.unknown ?? null }, matched_reply: !!matched(f),
+    messages: { recent: count(letters.filter(r => r.fresh)), all: count(letters), queued: f.status?.queued ?? null, uncertain: f.status?.unknown ?? null }, matched_reply: !!matched(f),
     checks: found.map(x => ({ check: x.check, code: x.code, level: x.level, title: show(x.title), ...(x.action ? { action: show(x.action) } : {}), ...(x.verify ? { verify: show(x.verify) } : {}) })),
     not_visible: NOT_VISIBLE.map(show) };
 }
 /** 0: nothing needs attention. 1: something does. */
-export async function doctorCommand(args: string[]): Promise<number> {
+export async function doctorCommand(args: string[], facing = gather): Promise<number> {
   if (args.some(a => a !== '--json')) throw new Error(`unknown doctor option: ${args.find(a => a !== '--json')}`);
-  const facts = await gather(), found = await examine(facts);
-  console.log(args.length ? JSON.stringify(report(facts, found), null, 2) : human(facts, found));
-  return found.some(x => x.level === 'warn') ? 1 : 0;
+  try {
+    const facts = await facing(), found = await examine(facts);
+    console.log(args.length ? JSON.stringify(report(facts, found), null, 2) : human(facts, found));
+    return found.some(x => x.level === 'warn') ? 1 : 0;
+  } catch (error) {
+    if (!args.length) throw error;
+    // The text of an unforeseen error may name anything; its code does not.
+    const code = String((error as NodeJS.ErrnoException)?.code ?? '');
+    console.log(JSON.stringify({ report: 1, attention: 1, agent_link: { version }, failed: /^[A-Z_]{1,40}$/.test(code) ? code : 'unknown', checks: [] }, null, 2));
+    return 1;
+  }
 }
