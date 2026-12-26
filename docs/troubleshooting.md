@@ -66,8 +66,8 @@ restart is stored, and can then fail because its recipient had to join again; th
 
 `agent-link logs [--lines 20]` shows the latest errors of the daemon with their time, and without folders, quoted text and the names of known
 sessions. They are in `<state>/errors.log`, which only the daemon writes. What it says on standard error is in `daemon.log`, or in
-`agentlinkd.log` when launchd runs it. Lines in there from before this version do not show where a quoted text ends, so `logs` says how many
-there are and where the file is, and does not print them.
+`agentlinkd.log` when launchd runs it. Lines in there from before this version do not show where a quoted text ends. `logs` sums them up: how many there are, the fixed messages it
+recognises (such as `database is locked`) in its own words, and how many it only counted. The rest is in the file it names.
 
 ## Report a problem
 

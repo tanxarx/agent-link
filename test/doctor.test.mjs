@@ -12,7 +12,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { codexWindow, doctorCommand, examine, human, inbound, known, mailState, NOT_VISIBLE, report } from '../dist/doctor.js';
 import { choose, judge, prompt } from '../dist/exchange.js';
 import * as look from '../dist/look.js';
-import { ERRORS, logLine } from '../dist/log.js';
+import { ERRORS, logLine, recognise } from '../dist/log.js';
 import { redact, redactLog, render } from '../dist/redact.js';
 import { buildOf, version } from '../dist/version.js';
 import { VERIFIED_CODEX } from '../dist/admitted.js';
@@ -80,6 +80,8 @@ const SYMPTOMS = [
   ['Claude may not send, and no daemon', f => { DOWN(f); f.claude.settings = [{ file: user, managed: false, project: false, denied: ['SendMessage'] }]; }, 'CLAUDE_TOOLS_DENIED', /permissions\.deny/],
   ['another config directory', f => { f.claude.config = '/home/u/work'; f.claude.other = [{ pid: 5, live: true }]; }, 'CLAUDE_OTHER_CONFIG', /CLAUDE_CONFIG_DIR/],
   ['another config directory that refuses', f => { DOWN(f); f.claude.config = '/home/u/work'; f.claude.other = [{ pid: 5, live: true, cwd: '/home/u/app' }]; f.claude.settings = [{ file: '/home/u/work/settings.json', managed: false, project: false, inbound: 'refuse', denied: [] }]; }, 'CLAUDE_REFUSES', /yourself/],
+  // One session id in two config directories is two sessions.
+  ['the same session in another config directory that refuses', f => { f.claude.config = '/home/u/work'; f.claude.other = [{ pid: 5, harness: 'claude', session: CL.native, live: true, cwd: '/home/u/app' }]; f.claude.settings = [{ file: '/home/u/work/settings.json', managed: false, project: false, inbound: 'refuse', denied: ['SendMessage'] }]; }, ['CLAUDE_REFUSES', 'CLAUDE_TOOLS_DENIED'], /./],
   // Claude Code's entry may name no folder: the user's settings are known all the same.
   ['another config directory that refuses, and no folder on record', f => { DOWN(f); f.claude.config = '/home/u/work'; f.claude.other = [{ pid: 5, harness: 'claude', live: true }]; f.claude.settings = [{ file: '/home/u/work/settings.json', managed: false, project: false, inbound: 'refuse', denied: ['SendMessage'] }]; }, ['CLAUDE_REFUSES', 'CLAUDE_TOOLS_DENIED', 'CLAUDE_OTHER_CONFIG', 'CLAUDE_FOLDER_UNKNOWN'], /./],
   ['another socket folder', f => { f.claude.entries[0].socket = '/tmp/cc-socks/101.sock'; }, 'CLAUDE_SOCKET_FOLDER', /XDG_RUNTIME_DIR/],
@@ -98,6 +100,7 @@ const SYMPTOMS = [
   ['the command of another install', f => { Object.assign(f.codex, managed, { entryScript: true, entry: entry({ transport: { ...entry().transport, command: '/opt/older/bin/agent-link-mcp', args: [] } }) }); }, 'MCP_OTHER_INSTALL', /agent-link templates/],
   ['that command with a script it ignores', f => { Object.assign(f.codex, managed, { entryScript: true, entry: entry({ transport: { ...entry().transport, command: '/opt/older/bin/agent-link-mcp' } }) }); }, 'MCP_OTHER_INSTALL', /agent-link templates/],
   ['tools of another install behind an option of Node', f => { Object.assign(f.codex, managed, { entryScript: true, entry: entry({ transport: { ...entry().transport, args: ['-r', 'node:fs', '/opt/older/dist/mcp.js'] } }) }); }, 'MCP_OTHER_INSTALL', /agent-link templates/],
+  ['tools of another install behind a switch of Node', f => { Object.assign(f.codex, managed, { entryScript: true, entry: entry({ transport: { ...entry().transport, args: ['--no-warnings', '/opt/older/dist/mcp.js'] } }) }); }, 'MCP_OTHER_INSTALL', /agent-link templates/],
   ['tools that are gone', f => { Object.assign(f.codex, managed, { entryScript: false, entry: entry() }); }, 'MCP_GONE', /agent-link templates/],
   ['tools with another mailbox', f => { Object.assign(f.codex, managed, { entry: entry({ transport: { ...entry().transport, env: null } }) }); }, 'MCP_OTHER_STATE', /agent-link templates/],
   ['an unverified Codex', f => { f.codex.version = '0.177.4'; }, 'CODEX_UNTESTED', new RegExp(`@openai/codex@${good.replaceAll('.', '\\.')}`)],
@@ -135,7 +138,7 @@ test('symptoms: each is reported by its code, with an action and a way to check 
   // What could not be looked at is said, and never counts as fine.
   for (const [what, change, code] of [
     ['no daemon', DOWN, 'NOT_CHECKED'], ['no process list', f => { delete f.codex.windows; }, 'CODEX_WINDOWS_UNKNOWN'], ['an address, and no daemon', f => { DOWN(f); f.codex.windows = [{ pid: 9, to: 'unknown' }]; }, 'CODEX_WINDOWS_UNKNOWN'],
-    ['a program that is not known', f => { Object.assign(f.codex, managed, { entry: entry({ transport: { ...entry().transport, command: 'npx' } }) }); }, 'MCP_NOT_KNOWN'], ['settings', f => { f.claude.settings = [{ file: user, managed: false, project: false, denied: [], error: true }]; }, 'CLAUDE_SETTINGS_UNREADABLE'],
+    ['a program that is not known', f => { Object.assign(f.codex, managed, { entry: entry({ transport: { ...entry().transport, command: 'npx' } }) }); }, 'MCP_NOT_KNOWN'], ['a wrapper that gets the MCP server as an argument', f => { Object.assign(f.codex, managed, { entry: entry({ transport: { ...entry().transport, args: ['--no-warnings', '/opt/wrapper.js', '/opt/older/dist/mcp.js'] } }) }); }, 'MCP_NOT_KNOWN'], ['settings', f => { f.claude.settings = [{ file: user, managed: false, project: false, denied: [], error: true }]; }, 'CLAUDE_SETTINGS_UNREADABLE'],
     ['the list of sessions', f => { f.claude.unread = ['/home/u/.claude/sessions']; }, 'CLAUDE_UNREADABLE'], ['a joined session without a folder', f => { f.endpoints = [SERVICE, { ...CL, cwd: '?' }, CX]; }, 'CLAUDE_FOLDER_UNKNOWN'],
   ]) { const f = healthy(); change(f); const found = await examine(f), text = human(f, found); assert.equal(found.find(x => x.code === code)?.level, 'unknown', what); assert.match(text, /could not be made \(marked \?\)/, what); assert.ok(!codes(found).includes(/CLAUDE|settings|list/.test(what + code) && !/CODEX|MCP|NOT/.test(code) ? 'CLAUDE_JOINED' : 'CODEX_READY') , `${what}: ${codes(found)}`); assert.ok(report(f, found).not_checked > 0); }
   // Only informed about: nothing to do, or nothing wrong.
@@ -283,20 +286,24 @@ test('restart: a socket setting that belongs to another daemon stops neither', a
 test('logs: the latest errors of this version, redacted; what an earlier one wrote is counted and named, never shown', async t => {
   const c = computer(t), run = cli(c), bad = text => { try { JSON.parse(text); } catch (error) { return String(error); } };
   // As an earlier version left it: a quoted name with a line break, then something that looks like an entry of today.
-  const old = ['Error: ENOENT: no such file or directory, open \'/srv/a', "2026-12-26T10:00:00.000Z zebra'", 'Error: database is locked', 'agent-linkd listening on /x', ''].join('\n'); writeFileSync(c.at('s/daemon.log'), old);
-  const never = await run('logs'); assert.match(never.out, /has not run here yet/); assert.ok(never.err.includes(`3 earlier lines in ${c.at('s/daemon.log')} are from before this version and not shown here`), never.err);
+  const old = ['Error: ENOENT: no such file or directory, open \'/srv/a', "2026-12-26T10:00:00.000Z zebra'", 'Error: database is locked', 'Codex 0.177.4 not validated; native joining refused', 'Error: database is locked', 'Error: database is locked\r', 'Error: database is locked zebra', 'agent-linkd listening on /x', ''].join('\n'); writeFileSync(c.at('s/daemon.log'), old);
+  const never = await run('logs'); assert.match(never.out, /has not run here yet/); const earlier = '\nEarlier lines from before this version, summarised ($AGENT_LINK_STATE/daemon.log): 7 in all, 3 recognised, 4 only counted.\n  2 × database is locked\n  1 × Codex 0.177.4 not validated; native joining refused\n';
+  assert.ok(never.out.includes(earlier), never.out); assert.doesNotMatch(never.out, /zebra|srv/);
   await claude(c, 'zebra-review'); assert.equal((await c.ensure()).code, 0); assert.ok(readFileSync(c.at('s/daemon.log'), 'utf8').startsWith(old), 'left as it is');
-  const calm = await run('logs'); assert.match(calm.out, /^No errors since this version/); assert.match(calm.err, /3 earlier lines/); await until('Claude joins', async () => (await c.owner('status')).agents.claude === 1);
+  const calm = await run('logs'); assert.match(calm.out, /^No errors since this version/); assert.ok(calm.out.includes(earlier), calm.out); await until('Claude joins', async () => (await c.owner('status')).agents.claude === 1);
   const errors = ['Error: first', 'Error: ENOENT, open /srv/zebra project/a file', bad('bad\nzebra'), bad('bad"\nError: zebra'), bad('bad"name'), 'spawn zebra: Codex zebra-review left', `Error at ${c.at('s/tools.sock')} again`];
   appendFileSync(c.at('s', ERRORS), errors.map(e => logLine(e) + '\n').join(''));
-  const { out, err } = await run('logs', '--lines', '6');
-  assert.doesNotMatch(out, /zebra|first|locked/); assert.ok(!out.includes(c.root)); assert.equal(out.match(/Unexpected token/g).length, 3); assert.match(out, /^ {2}\d{4}-\d\d-\d\dT\S+Z SyntaxError: /m); assert.match(err, /3 earlier lines/); assert.doesNotMatch(err, /zebra/);
-  for (const part of ['Error: ENOENT, open /… <rest left out>', 'spawn <worker>: Codex claude-1 left', 'Error at <state>/tools.sock again']) assert.ok(out.includes(part), `${part}: ${out}`);
+  const { out, err } = await run('logs', '--lines', '6'); assert.equal(err, '');
+  assert.doesNotMatch(out, /zebra|first/); assert.ok(out.includes(earlier)); assert.ok(!out.includes(c.root)); assert.equal(out.match(/Unexpected token/g).length, 3); assert.match(out, /^ {2}\d{4}-\d\d-\d\dT\S+Z SyntaxError: /m);
+  for (const part of ['Error: ENOENT, open /… <rest left out>', 'spawn <worker>: Codex claude-1 left', 'Error at $AGENT_LINK_STATE/tools.sock again']) assert.ok(out.includes(part), `${part}: ${out}`);
   assert.equal((await run('logs', '--lines', 'x')).code, 1);
   // What the daemon itself says is there, also when it cannot start, and standard error has it as before.
   await c.owner('daemon.stop', { force: true }); await until('it is gone', () => !c.record()); writeFileSync(c.at('s/config.json'), '{\nzebra');
-  const failed = await c.ensure(); assert.equal(failed.code, 1); assert.match(failed.stderr, /did not start/); const last = await run('logs', '--lines', '1'); assert.match(last.out, /Z SyntaxError: /); assert.doesNotMatch(last.out, /zebra/); assert.match(last.err, /3 earlier lines/);
+  const failed = await c.ensure(); assert.equal(failed.code, 1); assert.match(failed.stderr, /did not start: SyntaxError: /, 'the cause, not the last line of it'); const last = await run('logs', '--lines', '1'); assert.match(last.out, /Z SyntaxError: /); assert.doesNotMatch(last.out, /zebra/); assert.ok(last.out.includes(earlier));
   assert.equal(lstatSync(c.at('s', ERRORS)).mode & 0o777, 0o600);
+  // An empty file is as good as none: the first error is not lost in it. One without its first line does not hide its errors either.
+  writeFileSync(c.at('s', ERRORS), ''); assert.equal((await c.ensure()).code, 1); assert.match((await run('logs')).out, /Z SyntaxError: /); assert.match(readFileSync(c.at('s', ERRORS), 'utf8'), /^\{"log":1/);
+  writeFileSync(c.at('s', ERRORS), logLine('Error: database is locked') + '\n'); const bare = await run('logs'); assert.match(bare.out, /Z Error: database is locked/); assert.match(bare.out, /Lines that may be from before this version, summarised/);
 });
 
 // ---- 5. The live test ------------------------------------------------------------------------------------------------------------
@@ -375,10 +382,13 @@ test('report: one function decides what is shown of a name, a folder, foreign te
   const f = healthy(), k = known(f), s = (kind, value) => redact(kind, value, k);
   assert.deepEqual([s('name', 'reviewer'), s('name', 'nobody'), s('foreign', 'hello'), s('own', 'as it is')], ['claude-1', '<session>', '<text left out>', 'as it is']);
   assert.deepEqual(['/home/u/s/tools.sock', '/home/u/s/notes.txt', '/home/u/.claude/settings.json', '/home/u/secret/x', '/home/other/x', '/mnt/c/Users/me', '/usr/bin/codex', '/opt/secret/codex', '/tmp/cc-socks-501', 'secret'].map(p => s('path', p)),
-    ['<state>/tools.sock', '<state>/…', '<claude config>/settings.json', '~/…', '/…', '/mnt/…', '/usr/bin/codex', '/…', '/tmp/cc-socks-501', '…']);
+    ['~/.local/state/agent-link/tools.sock', '~/.local/state/agent-link/…', '<claude config>/settings.json', '~/…', '/…', '/mnt/…', '/usr/bin/codex', '/…', '/tmp/cc-socks-501', '…']);
   assert.equal(s('log', 'Error: open ~/a b/c d'), 'Error: open ~/… <rest left out>'); assert.equal(s('log', 'the user u and reviewer'), 'the user <user> and claude-1');
   assert.equal(s('log', 'mail me@example.org or see https://x.example/y'), 'mail <address> or see <link>'); assert.equal(s('log', 'half a "quote'), 'half a "…');
   const at = new Date(NOW), z = at.toISOString(); assert.deepEqual(redactLog([logLine('Error: a "b\nError: secret', at), logLine('Error: c\r\nsecret', at), logLine('Error: d', at), ''], k), [`${z} Error: a "…`, `${z} Error: c <rest left out>`, `${z} Error: d`]);
+  // An earlier version's line is told in our words when it is one of the fixed messages from end to end, and else not at all.
+  assert.deepEqual(['Error: database is locked', 'Codex 0.0177.4 not validated; native joining refused'].map(recognise), ['database is locked', 'Codex 0.177.4 not validated; native joining refused']);
+  for (const line of ['database is locked', ' Error: database is locked', 'Error: database is locked\r', 'Error: database is locked\u2028x', 'Error: database is locked\nx', 'Error: database is locked at x', 'Codex 0.177.4-secret not validated; native joining refused', 'Codex x not validated; native joining refused', 'Codex 0.177.4 not validated; native joining refused\n', 'Error: secret', '']) assert.equal(recognise(line), undefined, JSON.stringify(line));
   assert.equal(render(['a', { kind: 'name', value: 'x\u001b[2Jy' }]), 'ax [2Jy', 'nothing drives the terminal');
 });
 

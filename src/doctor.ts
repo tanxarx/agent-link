@@ -12,7 +12,7 @@ import type { ServerChoice } from './launch.js';
 import * as look from './look.js';
 import { claudeConfigDir, codexHome, stateDir, toolSocket } from './paths.js';
 import { claudeSocketDirs } from './peers.js';
-import { commit, foreign, id, join, name, own, path, release, render, say, type Known, type Text } from './redact.js';
+import { commit, foreign, id, join, name, own, path, release, render, say, stateName, type Known, type Text } from './redact.js';
 import type { Candidate, Endpoint, Message } from './store.js';
 import { installRoot, version } from './version.js';
 
@@ -82,15 +82,18 @@ export async function gather(): Promise<Facts> {
   }
   return facts;
 }
-/** Node's options that take the next word as their value. */
-const VALUED = ['-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions', '--input-type', '--env-file', '--title'];
-/** The script that Node runs, after its options. What follows an option that is not known here may be its value, unless it is an MCP server. */
+/** Node's options that take the next word as their value when they have no `=` (from `node --help`, Node 22). Every other one is a switch. */
+const VALUED = new Set(`-C --conditions -r --require --import --loader --experimental-loader --allow-fs-read --allow-fs-write --build-snapshot-config --cpu-prof-dir --cpu-prof-interval --cpu-prof-name
+  --diagnostic-dir --disable-proto --disable-warning --dns-result-order --env-file --env-file-if-exists --experimental-config-file --experimental-default-type --experimental-sea-config --heap-prof-dir
+  --heap-prof-interval --heap-prof-name --heapsnapshot-near-heap-limit --heapsnapshot-signal --icu-data-dir --input-type --inspect-port --inspect-publish-uid --localstorage-file --max-http-header-size
+  --network-family-autoselection-attempt-timeout --openssl-config --redirect-warnings --report-dir --report-directory --report-filename --report-signal --secure-heap --secure-heap-min --snapshot-blob --title
+  --tls-cipher-list --tls-keylog --trace-event-categories --trace-event-file-pattern --unhandled-rejections --use-largepages --watch-path`.split(/\s+/));
+/** The script that Node runs: the first word after its options. Undefined when it runs none. */
 function scriptOf(args: unknown[]): string | undefined {
-  for (let i = 0, option = false; i < args.length; i++) {
-    const word = args[i]; if (typeof word !== 'string' || ['-e', '--eval', '-p', '--print'].includes(word)) return;
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i]; if (typeof word !== 'string' || /^(-e|-p|-pe|--eval|--print|--run)(=|$)/.test(word)) return;
     if (word === '--') return typeof args[i + 1] === 'string' ? args[i + 1] as string : undefined;
-    if (VALUED.includes(word)) { i++; option = false; } else if (word.startsWith('-')) option = !word.includes('=');
-    else if (!option || /\/mcp\.js$/.test(word)) return word; else option = false;
+    if (VALUED.has(word)) i++; else if (!word.startsWith('-')) return word;
   }
 }
 /** The MCP server that an entry runs, when it is one of agent-link's: `node …/mcp.js`, or the command `agent-link-mcp`. The program decides:
@@ -150,6 +153,8 @@ export function codexWindow(words: string[], proxies?: string[], backend?: strin
 const AGAIN = say`run agent-link doctor again`, plural = (n: number, one: string, many = one + 's') => own(`${n} ${n === 1 ? one : many}`);
 const real = (f: Pick<Facts, 'endpoints'>) => f.endpoints.filter(e => e.harness !== 'service'), joined = (f: Pick<Facts, 'endpoints'>) => real(f).filter(e => e.joined);
 export const PRODUCT = { claude: 'Claude Code', codex: 'Codex', pi: 'Pi', grok: 'Grok', service: 'agent-link' };
+/** Whether an entry of the folder that the daemon reads is a session that joined. A session opened twice has one id and two processes. */
+const isJoined = (f: Pick<Facts, 'endpoints'>, e: Entry) => joined(f).some(j => j.native === e.session && (j.pid == null || j.pid === e.pid));
 const who = (e?: Endpoint): Text => e ? say`${own(PRODUCT[e.harness])} ${name(e.name)}` : say`a session that is gone`;
 const ago = (ms: number) => own(ms < 90_000 ? 'just now' : ms < 5_400_000 ? `${Math.round(ms / 60_000)} minutes ago` : ms < 129_600_000 ? `${Math.round(ms / 3_600_000)} hours ago` : `${Math.round(ms / 86_400_000)} days ago`);
 
@@ -164,7 +169,7 @@ function computer(f: Facts): Finding[] {
     catch { out.push({ code: 'SOCKET_PATH_TOO_LONG', level: 'warn', title: say`the path of agent-link's sockets is too long for this system: ${path(f.socket)}`, action: say`set AGENT_LINK_STATE to a shorter folder`, verify: AGAIN }); }
   for (const [program, file] of Object.entries(f.programs)) if (windows(file)) out.push({ code: 'PROGRAM_ON_WINDOWS', level: 'warn', title: say`${own(program)} is the Windows program: ${path(file!)}`, action: say`install the Linux build of ${own(program)} in this distribution, and open a new terminal`, verify: say`command -v ${own(program)} prints a path that does not begin with /mnt/` });
   // Without a daemon, what Claude Code and Pi list themselves. Of a session of Codex nothing is on record then (NOT_CHECKED).
-  const listed = [...f.claude.entries.map(e => ({ e, label: say`a Claude Code session` })), ...f.pi.map(e => ({ e, label: say`a Pi session` })), ...f.claude.other.map(e => ({ e, label: say`a Claude Code session` }))].filter(({ e }) => e.live && !joined(f).some(j => j.native === e.session));
+  const listed = [...[...f.claude.entries, ...f.pi].filter(e => !isJoined(f, e)), ...f.claude.other].filter(e => e.live).map(e => ({ e, label: say`a ${own(PRODUCT[e.harness])} session` }));
   const sessions = [...joined(f).map(e => ({ cwd: e.cwd, label: who(e) })), ...listed.filter(({ e }) => e.cwd).map(({ e, label }) => ({ cwd: e.cwd!, label }))];
   for (const { cwd, label } of sessions) if (windows(cwd)) out.push({ code: 'SESSION_ON_WINDOWS', level: 'warn', title: say`${label} works in a folder on the Windows side: ${path(cwd)}`, action: say`keep the project under your Linux home and open the session there`, verify: AGAIN });
   return out.length ? out : [{ code: 'COMPUTER_OK', level: 'ok', title: say`Node ${release(f.system.node.slice(1))}, state directory ${path(f.state)}` }];
@@ -230,8 +235,8 @@ function claude(f: Facts): Finding[] {
   // Each session by the settings of its own config directory: the joined ones, and those that Claude Code lists itself. The user's and the
   // organisation's settings count for one whose folder is not known, too; only its project's cannot be read then.
   const { settings } = f.claude, home = dirname(f.claude.registry), effective = new Map<string, Text[]>(), folder = (cwd?: string) => cwd && isAbsolute(cwd) ? cwd : undefined, unseen = (all: Entry[], home: string) =>
-    all.filter(e => e.live && !here.some(j => j.native === e.session)).map(e => ({ cwd: folder(e.cwd), home, label: folder(e.cwd) ? say`the session in ${path(e.cwd!)}` : say`the session of process ${e.pid}` }));
-  const open: { cwd?: string; home: string; label: Text }[] = [...here.map(e => ({ cwd: folder(e.cwd), home, label: who(e) })), ...unseen(f.claude.entries, home), ...unseen(f.claude.other, f.claude.config)], blind = open.filter(e => !e.cwd);
+    all.filter(e => e.live).map(e => ({ cwd: folder(e.cwd), home, label: folder(e.cwd) ? say`the session in ${path(e.cwd!)}` : say`the session of process ${e.pid}` }));
+  const open: { cwd?: string; home: string; label: Text }[] = [...here.map(e => ({ cwd: folder(e.cwd), home, label: who(e) })), ...unseen(f.claude.entries.filter(e => !isJoined(f, e)), home), ...unseen(f.claude.other, f.claude.config)], blind = open.filter(e => !e.cwd);
   if (blind.length) out.push({ code: 'CLAUDE_FOLDER_UNKNOWN', level: 'unknown', title: say`the folder of ${join(blind.map(e => e.label))} is not on record, so the settings of its project could not be checked` });
   if (f.claude.unread.length) out.push({ code: 'CLAUDE_UNREADABLE', level: 'unknown', title: say`${join(f.claude.unread.map(p => say`${path(p)}`))} could not be read, so sessions may be missing here` });
   if (!open.length) for (const h of new Set([home, f.claude.config])) open.push({ home: h, label: say`every session` });
@@ -378,7 +383,7 @@ export async function examine(f: Facts, checks = CHECKS): Promise<Checked[]> {
 export function known(f: Pick<Facts, 'endpoints' | 'state' | 'system'> & { claude: { config: string; registry: string } }): Known {
   const names = new Map<string, string>(), count: Record<string, number> = {};
   for (const e of [...joined(f), ...real(f)]) if (!names.has(e.name)) names.set(e.name, `${e.harness}-${count[e.harness] = (count[e.harness] ?? 0) + 1}`);
-  return { home: f.system.home, user: f.system.user, names, places: [[f.state, '<state>'], [f.claude.config, '<claude config>'], [dirname(f.claude.registry), '<claude config>'], [codexHome(), '<codex home>'], [installRoot.replace(/\/$/, ''), '<install>']] };
+  return { home: f.system.home, user: f.system.user, names, places: [[f.state, stateName(f.system.env)], [f.claude.config, '<claude config>'], [dirname(f.claude.registry), '<claude config>'], [codexHome(), '<codex home>'], [installRoot.replace(/\/$/, ''), '<install>']] };
 }
 const MARK = { ok: '✓', info: '·', unknown: '?', warn: '!' };
 export function human(f: Facts, found: Checked[]): string {
