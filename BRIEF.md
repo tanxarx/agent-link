@@ -104,6 +104,18 @@ and how to check that it worked; `status` counts real agents; `restart`, `logs` 
 - Resumed 2026-12-26 on the owner's decisions D1 and D2: the last round. The changed intent calls for a full review. Then: real breaks are fixed, the
   rest becomes issues, `## Finish`, push, pull request to `main`, CI, connector.
 
+- The one full review (revision 2) blocked with ten findings, numbered F1 to F10 again; `R3-` marks them here. Sorted by the owner's test:
+  - R3-F1, real: after a crash or a stop, `restart` started a daemon, and that fails a message that was still queued. Now it starts none.
+  - R3-F3, real: `test` looks every 0.4 s, so an ordinary delivery is often seen half-way, and a good exchange was called failed.
+  - R3-F4, real: the same moment made doctor call a message uncertain and advise `resolve` on it.
+  - R3-F6, real: after an ordinary Codex update with Codex's own server still running, doctor said that Codex is refused while sessions link.
+  - R3-F2, leftover: needs AGENT_LINK_SOCKET set to a symlink to the socket. The mailbox is kept, and unsetting it and `ensure` recovers.
+  - R3-F5, leftover: needs two delivered, unanswered requests to one Codex, or a Codex that asks without saying so in its status. Nothing is sent or approved.
+  - R3-F7, leftover: needs a daemon of an earlier, unpublished version. Doctor warns about that daemon in the same run.
+  - R3-F8, leftover: Linux, an unverified Codex and a project under `/mnt/` at once. The version is reported, and the folder once the session joins.
+  - R3-F9, leftover: a socket whose name is agent-link's plus a space and more. Nothing makes one.
+  - R3-F10, leftover: an MCP entry written by hand with `--debug_port`. Doctor says that it cannot tell, not that all is well.
+
 ## Earlier finish: incomplete (2026-12-26)
 **Outcome**: incomplete
 **Candidate**: 728db8dc81f1
