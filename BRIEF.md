@@ -82,4 +82,59 @@ that crowded that page has a guide of its own; the repository has the files that
 - Inspected for example 6: CONTRIBUTING.md's Node-only commands ran with only Node added to the system's own PATH; WORKFLOW.md section 10 has six steps, the five
   of the example and turning on private vulnerability reporting.
 - Codex sessions of the day in `~/.codex/sessions`: 309 before and 309 after the first full run.
-- Next: review, Finish, pull request.
+
+## Finish
+**Outcome**: ready with limitations
+**Candidate**: 2258f0800060
+**Intent**: dbea574cef8e (revision 1)
+**Run**: `less README.md` (then `agent-link doctor` in a build of this branch)
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | The first page's commands end as it says, install to two open terminals | pass | `ex1`, with the packed install; three differences from a reader's run are named in the example |
+| 2 | The page's requests each get their matched answer; the output shown is what arrives | pass | `ex2` |
+| 3 | The first page is short and has the plan's parts | pass (inspected) | `ex3` captured it: 143 lines (was 546), 7 sections, the plan's opening sentence, "macOS preview", "WSL2 verification pending", one person on one computer; no "MVP", badge or placeholder |
+| 4 | Every old section has a place, every link resolves, no page moved | pass | `ex4`, and the map in Working notes |
+| 5 | `agent-link doctor` and what setup made | pass | `ex5` |
+| 6 | Contributing, security, problem form, owner steps | pass (inspected) | `ex6`; the Node-only commands ran; no address in SECURITY.md; the problem form needed no change; WORKFLOW.md section 10 has the five steps and one more |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| ex2 | pass | 0 | 2026-12-26T13:40:05Z | 4 | 4 | current | `bash -c npm\ run\ build\ \&\&\ node\ --test\ --test-reporter=tap\ --test-name-pattern=\'README\ requests\'\ test/readme.test.mjs` |
+| ex3 | pass | 0 | 2026-12-26T13:40:09Z | 0 | 4 | current | `bash -c node\ --test\ --test-reporter=tap\ --test-name-pattern=\'README:\ it\ is\ short\'\ test/readme.test.mjs\ \&\&\ wc\ -l\ README.md\ \&\&\ grep\ -n\ \'\^#\'\ README.md\ \&\&\ cat\ README.md` |
+| ex4 | pass | 0 | 2026-12-26T13:40:09Z | 2 | 4 | current | `bash -c npm\ run\ build\ \&\&\ node\ --test\ --test-reporter=tap\ --test-name-pattern=\'guides:\\|platform\ pages\'\ test/readme.test.mjs\ \&\&\ node\ scripts/compat.mjs\ check\ \&\&\ test\ -z\ \"\$\(git\ diff\ --name-only\ --diff-filter=DR\ 0b4464a\ --\ docs\ WORKFLOW.md\ CLAUDE.md\ research\ spikes\)\"\ \&\&\ grep\ -A24\ \'Map\ of\ the\ old\ README\'\ BRIEF.md\ \&\&\ git\ show\ 0b4464a:README.md\ \\|\ grep\ \'\^#\'` |
+| ex5 | pass | 0 | 2026-12-26T13:40:11Z | 37 | 4 | current | `bash -c npm\ run\ build\ \&\&\ node\ --test\ --test-reporter=tap\ test/doctor.test.mjs` |
+| ex6 | pass | 0 | 2026-12-26T13:40:48Z | 9 | 4 | current | `bash -c npm\ run\ build\ \&\&\ npm\ run\ demo\ \&\&\ node\ --test\ --test-reporter=tap\ test/router.test.mjs\ test/store-reads.test.mjs\ test/codex-proxy.test.mjs\ test/messaging.test.mjs\ \&\&\ node\ --test\ --test-reporter=tap\ --test-name-pattern=\'project\ pages\\|guides:\ shell\'\ test/readme.test.mjs\ \&\&\ sed\ -n\ \'/\^##\ 10/\,\$p\'\ WORKFLOW.md` |
+| tests | pass | 0 | 2026-12-26T13:40:57Z | 161 | 4 | current | `bash -c npm\ run\ build\ \&\&\ node\ --test\ --test-reporter=tap\ test/\*.test.mjs` |
+| ex1 | pass | 0 | 2026-12-26T13:39:40Z | 26 | 3 | current | `bash -c npm\ run\ build\ \&\&\ node\ --test\ --test-reporter=tap\ --test-name-pattern=\'README\ first\ setup\\|checkout\ page\'\ test/readme.test.mjs\ \&\&\ npm\ run\ test:package` |
+| f7 | pass | 0 | 2026-12-26T13:39:23Z | 13 | 2 | current | `bash -c npm\ run\ build\ \&\&\ node\ --test\ --test-reporter=tap\ --test-name-pattern=\'setup:\ doctor\ says\'\ test/doctor.test.mjs` |
+
+Source: .build/builds/b-20261226-first-page-guides-and-se-570f/checks.log — 8 check name(s) ran, 0 listed but not run, 0 stale. Current candidate: 2258f0800060.
+Latest output per check: /Users/tanujsharma/Projects/agent-link/.git/worktrees/dc/build-lane/builds/b-20261226-first-page-guides-and-se-570f/output/<name>.log (outside the working tree, never committed).
+
+### Tests
+- Extended: `test/readme.test.mjs` (the first page's commands, now in the page's order; the settings, checkout and skill examples in their new pages; its two link and
+  command tests now cover every guide), `test/doctor.test.mjs`, `test/packed.mjs`, `test/package.test.mjs`.
+- Added: the page's requests between stand-ins with its example output compared; the first page's length and labels; the project pages; doctor's setup check from a real `agent-link setup`.
+- `f7` is the regression case of the last review finding: it failed on the code before the fix and passes after.
+
+### Intent changes since the brief
+none
+
+### Limitations
+- Private vulnerability reporting is off for the repository, so the form that SECURITY.md names first is not there yet. The page says what to do then; turning it on is an owner step.
+- Not verified: the first exchange with real Claude Code and Codex sessions on this version (stand-ins only, no model turns), the page read by a stranger, anything inside WSL2, the npm
+  registry install, and the npm and GitHub settings steps in WORKFLOW.md section 10.
+- A thing that a person removed on purpose stays a warning in doctor until `agent-link uninstall`. A changed thing and a missing copy are information.
+- The package leaves out docs/README.md, CONTRIBUTING.md and SECURITY.md. The README's links to them work on GitHub.
+
+### Review
+**Open blockers**: none
+**Non-blocking limitations**: 1 (a missing copy is information, not a warning)
+- Review: BLOCK — 6 blocking finding(s) (codex, base 97283c3; .build/builds/b-20261226-first-page-guides-and-se-570f/review.md)
+- Review verify: BLOCK — 1 unresolved (0 not fixed, 1 new from the fixes; 0 broken-example, 1 regression, 0 boundary; ids: F7; 1 limitation(s); codex, latest fixes 641a44d..a8511b4; .build/builds/b-20261226-first-page-guides-and-se-570f/review-verify.md)
+- Review verify: PASS (7 of 7 finding(s) fixed; 0 broken-example, 0 regression, 0 boundary; ids: none; 1 limitation(s); codex, latest fixes a8511b4..f25038b; .build/builds/b-20261226-first-page-guides-and-se-570f/review-verify.md)
+- F1: the index lists every page below docs/. F2: doctor also names the copies that setup made. F3: the logs' redaction is as it was. F4: an answer "normally" waits, with a link to the exceptions.
+  F5: `codex.backend` also selects Codex's own server. F6: how to start the daemon when none runs. F7: one unreadable copy hides no other finding.
