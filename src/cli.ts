@@ -19,6 +19,7 @@ const workers = workerSupport();
 const [command = 'help', id, action, ...flags] = process.argv.slice(2);
 async function ensure() {
   const proxy = await ensureDaemon();
+  if (id === '--daemon-only') { console.log(proxy); return; } // `agent-link codex` asks the server that it uses, and no other
   // The launcher reads stdout and leaves stderr to the user: say now what `candidates` would say once the session is refused.
   const refused = await backendRefusal();
   if (refused) console.error(`agent-link: ${refused}`);

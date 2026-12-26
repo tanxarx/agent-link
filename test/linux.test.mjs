@@ -89,7 +89,7 @@ test('socket path: one that is too long is refused by name and size, and creates
   }
   // The longest path this system allows really works, and a daemon whose folder is too deep says so and leaves no trace.
   const root = scratch(t), max = linux ? 107 : 103, longest = join(root, 'y'.repeat(max - root.length - 1));
-  const server = await listen(longest, async () => 'ok'); assert.ok(lstatSync(longest).isSocket()); await new Promise(r => server.close(r));
+  const server = await listen(longest, async () => 'ok'); assert.ok(lstatSync(longest).isSocket()); await server.shut(); await server.over;
   const state = join(root, 'z'.repeat(80));
   const r = await new Promise(done => execFile(process.execPath, ['dist/daemon.js'], { env: { ...process.env, HOME: root, AGENT_LINK_STATE: state } }, (error, out, err) => done({ code: error?.code, err })));
   assert.equal(r.code, 1); assert.match(r.err, /socket path is \d+ bytes and this system allows \d+/); assert.equal(existsSync(state), false);

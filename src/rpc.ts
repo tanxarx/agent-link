@@ -3,13 +3,16 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import WebSocket, { type ClientOptions } from 'ws';
 import { connect } from 'node:net';
+import { checkSocketPath } from './ipc.js';
 
 export class NativeError extends Error {
   constructor(readonly detail: any) { super(detail?.message ?? JSON.stringify(detail)); }
 }
 /** A WebSocket on a unix socket. Not a `ws+unix:` URL: that percent-encodes the path, so a space or an accent never connects. */
-export const overSocket = (path: string, options: ClientOptions) =>
-  new WebSocket('ws://localhost/', { ...options, createConnection: (of: { timeout?: number }) => connect({ path, timeout: of.timeout }) } as ClientOptions); // the timeout: `handshakeTimeout`
+export const overSocket = (path: string, options: ClientOptions) => {
+  checkSocketPath(path); // a longer one would be cut short, and could then reach another server
+  return new WebSocket('ws://localhost/', { ...options, createConnection: (of: { timeout?: number }) => connect({ path, timeout: of.timeout }) } as ClientOptions); // the timeout: `handshakeTimeout`
+};
 /** Each instance performs a fresh handshake. Lost calls are rejected, never replayed. */
 export class RPC extends EventEmitter {
   private serial = 0;

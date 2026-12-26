@@ -38,12 +38,12 @@ export function planCodex(args: readonly string[]): CodexPlan {
     if (codexInfo.includes(word)) return { kind: 'info' };
     if (codexElsewhere.includes(word) || word.startsWith('--remote=')) return { kind: 'unlinked', because: word.split('=')[0] };
     if (word === '-C' || word === '--cd') { cd = true; i += 2; continue; }
-    if (/^-C./.test(word) || word.startsWith('--cd=')) cd = true;
+    if ((word.startsWith('-C') && word.length > 2) || word.startsWith('--cd=')) cd = true;
     else if (codexValued.includes(word)) { if (word === '-p' || word === '--profile') profile = args[i + 1] ?? ''; i += 2; continue; }
     else if (word === '-i' || word === '--image') {
       i++; while (i < args.length && !args[i].startsWith('-')) i++;
       continue;
-    } else if (/^-p./.test(word)) profile = word.slice(2).replace(/^=/, '');
+    } else if (word.startsWith('-p') && word.length > 2) profile = word.slice(2).replace(/^=/, '');
     else if (word.startsWith('--profile=')) profile = word.slice('--profile='.length);
     else if (!word.startsWith('-') && !sub) {
       if (codexPassthrough.includes(word)) return { kind: 'unlinked', because: word };

@@ -1,15 +1,13 @@
 import { createServer, type Server } from 'node:http';
 import { lstat, chmod, link, mkdtemp } from 'node:fs/promises';
-import { lstatSync, watchFile, unwatchFile } from 'node:fs';
+import { watchFile, unwatchFile } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Socket } from 'node:net';
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
 import WebSocket, { WebSocketServer } from 'ws';
 import { Store, type Endpoint, type Message } from './store.js';
 import { Router, type Adapter, type Delivery } from './router.js';
-import { privateDirectory, removeMade, removeOwnedSocket } from './ipc.js';
-import type { Made } from './lock.js';
+import { openSocket, privateDirectory, type Open, type Recorder } from './ipc.js';
 import { overSocket, RPC, NativeError } from './rpc.js';
 import { peerPid } from './peer-pid.js';
 import { readAdmitted, codexAdmitted, type Admission } from './admitted.js';
@@ -110,16 +108,12 @@ class Tunnel {
   }
 }
 
-/** Puts a socket on record, before it appears at its path. */
-type Recorder = (path: string, made: Made) => Promise<void>;
-/** A proxy socket: what listens, the name it was bound to, and what tells it from another one at its path. */
-type Open = { server: Server; bound: string; made: Made };
 /** Native protocol proxy, not a TUI wrapper. A live TUI transport is the membership proof.
  * Peer turns use that SAME native client, so approvals are routed normally and never answered here.
  */
 export class Codex implements Adapter {
   tunnels = new Set<Tunnel>();
-  private open?: Open;
+  private open?: Open<Server>;
   private stopping = false;
   /** `agent-link stop` is deciding: a TUI that connects now is turned away and tries again. */
   held = false;
@@ -133,7 +127,7 @@ export class Codex implements Adapter {
   readonly tracks = new Map<string, Track>();
   /** The app-server each thread was last joined on: a stop without its TUI has to reach that one. */
   private origins = new Map<string, string>();
-  private extra = new Map<string, Open>();
+  private extra = new Map<string, Open<Server>>();
   /**
    * Each thread's goal status (`active`, `paused`, ...; null when it has none), from thread/goal/updated|cleared or
    * the probe's thread/goal/get. A thread with an active goal starts its next turn itself the moment one ends, so it
@@ -230,11 +224,13 @@ export class Codex implements Adapter {
   async unlisten(socket: string) {
     const open = this.extra.get(socket); this.extra.delete(socket);
     for (const t of this.tunnels) if (t.listener === socket) t.close();
-    if (open) await this.shut(socket, open);
+    await open?.shut();
   }
+  /** The processes of the TUIs behind one proxy socket. null: not known (yet). */
+  pids(socket: string) { return [...this.tunnels].filter(t => t.alive && t.listener === socket).map(t => t.pid ?? null); }
   /** How many TUIs are connected, through one proxy socket or through any. */
   linked(socket?: string) { return [...this.tunnels].filter(t => t.alive && (!socket || t.listener === socket)).length; }
-  private async serve(path: string, backend: string | (() => Promise<string>), record?: Recorder): Promise<Open> {
+  private async serve(path: string, backend: string | (() => Promise<string>), record?: Recorder): Promise<Open<Server>> {
     await privateDirectory(dirname(path));
     if (await lstat(path).then(() => true, e => { if (e.code === 'ENOENT') return false; throw e; }))
       throw new Error(`Codex proxy socket already exists: ${path}`);
@@ -244,7 +240,8 @@ export class Codex implements Adapter {
     const wss = new WebSocketServer({ noServer: true, maxPayload: 0 });
     server.on('upgrade', (request, socket, head) => {
       const connect = (target: string) => {
-        const upstream = overSocket(target, { handshakeTimeout: 5000, maxPayload: 0 });
+        let upstream: WebSocket;
+        try { upstream = overSocket(target, { handshakeTimeout: 5000, maxPayload: 0 }); } catch (error) { this.diagnostic(String(error)); socket.destroy(); return; }
         upstream.once('error', () => socket.destroy());
         socket.on('error', () => upstream.terminate());
         upstream.once('open', () => {
@@ -260,30 +257,7 @@ export class Codex implements Adapter {
         if (this.stopping || this.held || socket.destroyed) socket.destroy(); else connect(target);
       }, error => { if (error) this.diagnostic(String(error)); socket.destroy(); });
     });
-    // Bound in a folder of its own, inside the state directory, and then linked to the path. A link never replaces what is
-    // there. The identity is read before anybody else can reach the socket.
-    const folder = await mkdtemp(`${dirname(path)}/.`), bound = join(folder, 's'), own = await lstat(folder); let made: Made | undefined;
-    try {
-      await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(bound, resolve); });
-      const { ino, birthtimeMs } = lstatSync(bound); made = { ino, birthtimeMs };
-      await chmod(bound, 0o600);
-      await record?.(path, made); // first: a daemon that is killed in between would leave a socket that its successor cannot place
-      await link(bound, path);
-      return { server, bound, made };
-    } catch (error) { this.letGo(server, bound, made); throw error; }
-    finally { await removeMade(bound, made); await removeMade(folder, own); }
-  }
-  /** Closes a server. Node then removes the name it bound, whatever is there by now: if that is somebody else's file, the server is
-   * only let go, and false comes back. */
-  private letGo(server: Server, bound: string, made?: Made): boolean {
-    const now = lstatSync(bound, { throwIfNoEntry: false }), other = now && made && (now.ino !== made.ino || now.birthtimeMs !== made.birthtimeMs);
-    if (other) { server.unref(); this.diagnostic(`left ${bound} alone: it is not agent-link's`); } else server.close();
-    return !other;
-  }
-  private async shut(path: string, { server, bound, made }: Open): Promise<boolean> {
-    const closed = this.letGo(server, bound, made);
-    await removeOwnedSocket(path, made.ino, made.birthtimeMs);
-    return closed;
+    return openSocket(server, path, record);
   }
   private attach(tunnel: Tunnel, socket: Socket) {
     const { downstream, upstream } = tunnel; this.tunnels.add(tunnel);
@@ -512,6 +486,6 @@ export class Codex implements Adapter {
     if (this.allowlist) unwatchFile(this.allowlist);
     for (const t of this.tunnels) { t.close(); t.upstream.terminate(); t.downstream.terminate(); }
     for (const socket of [...this.extra.keys()]) await this.unlisten(socket);
-    if (this.open) { const closed = once(this.open.server, 'close'); if (await this.shut(this.socket, this.open)) await closed; }
+    await this.open?.shut(); await this.open?.over;
   }
 }

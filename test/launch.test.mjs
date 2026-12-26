@@ -13,7 +13,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Codex } from '../dist/codex.js';
 import { CodexServers } from '../dist/codex-server.js';
 import { readStart } from '../dist/identity.js';
-import { call, createFile, removeMade, socketFits } from '../dist/ipc.js';
+import { call, createFile, listen, removeMade, socketFits } from '../dist/ipc.js';
 import { endOwn, signalOwn } from './own.mjs';
 import { linux, notOnLinux } from './platform.mjs';
 import { chooseServer } from '../dist/launch.js';
@@ -339,6 +339,17 @@ test('only its own: a server is never shared with another Codex home, even under
   await assert.rejects(m.open({}, { home }), e => e.code === 'CODEX_SERVER_MISMATCH' && /is for Codex 0\.180\.0 with the home .*\/b, not for 0\.180\.0 with .*\/a; it is not shared/.test(e.message));
 });
 
+test('agent-link codex: with a server of its own it does not touch another one, and a server path that is too long reaches none', async t => {
+  const { createServer } = await import('node:net');
+  const heard = async (s, path) => { let n = 0; const other = createServer(c => { n++; c.destroy(); }); await new Promise(r => other.listen(path, r)); s.first.push(() => other.close()); return () => n; };
+  const s = setup(t, null), theirs = join(s.dir, 'b.sock'), n = await heard(s, theirs); writeFileSync(join(s.state, 'config.json'), JSON.stringify({ codex: { server: 'own', backend: theirs }, peers: false, grok: false }));
+  assert.equal((await s.run('agent-link codex hi')).status, 7); assert.equal(n(), 0);
+  // The system would cut the path short, to one that exists.
+  const l = setup(t, null), max = linux ? 107 : 103, long = join(l.dir, 'y'.repeat(140 - l.dir.length)), cut = await heard(l, long.slice(0, max));
+  writeFileSync(join(l.state, 'config.json'), JSON.stringify({ codex: { backend: long }, peers: false, grok: false }));
+  const r = await l.run('agent-link codex hi'); assert.equal(r.status, 1); assert.match(r.err, /the Codex server cannot be reached: socket path is 141 bytes and this system allows \d+/); assert.equal(cut(), 0); assert.deepEqual(l.calls('codex'), []);
+});
+
 test('chooseServer: says which server a launch uses and what decided it', async t => {
   const s = setup(t), was = { ...process.env }; s.first.push(() => { for (const k of ['AGENT_LINK_STATE', 'FAKE_LOG', 'FAKE_ENTRY']) if (k in was) process.env[k] = was[k]; else delete process.env[k]; });
   Object.assign(process.env, { AGENT_LINK_STATE: s.state, FAKE_LOG: s.env.FAKE_LOG });
@@ -390,6 +401,24 @@ test('only its own: stop does not talk to another socket at the recorded path', 
     writeFileSync(record, JSON.stringify(content)); const r = await s.run('agent-link stop'); assert.equal(r.status, 1);
     assert.match(r.err, /the socket in its record is not there any more/); assert.equal(heard, 0); assert.ok(alive(pid));
   }
+});
+
+test('only its own: stop --force leaves a file that somebody put in place of the daemon\'s socket', async t => {
+  const s = setup(t); assert.equal((await s.run('agent-link codex hi')).status, 7);
+  const pid = s.daemon(), path = join(s.state, 'tools.sock'); renameSync(path, path + '.moved'); writeFileSync(path, 'mine');
+  const r = await s.run('agent-link stop --force'); assert.equal(r.status, 0, r.err); assert.ok(!alive(pid)); assert.equal(readFileSync(path, 'utf8'), 'mine');
+});
+
+test('daemon restart: the daemon\'s own socket is on record before it appears', async t => {
+  const s = setup(t), path = join(s.state, 'tools.sock'); let recorded;
+  const open = await listen(path, async () => 'ok', undefined, async (at, made) => { recorded = made; assert.equal(at, path); assert.ok(!existsSync(path)); });
+  assert.equal(lstatSync(path).ino, recorded.ino); assert.equal(await call(path, { method: 'x' }), 'ok'); await open.shut(); await open.over; assert.deepEqual(readdirSync(s.state).filter(f => f !== 'config.json'), []);
+});
+
+test('agent-link stop: names a window that is not connected beside one that is', async t => {
+  const s = setup(t), m = await manager(s, 60_000), hold = join(s.dir, 'hold'); writeFileSync(hold, '');
+  const { proxy } = await m.open({}, { pid: terminal(s).pid }), p = tui(s, proxy, hold); s.first.push(() => p.kill('SIGKILL')); await m.open({}, { pid: p.pid });
+  await until('linked', () => m.servers.list()[0].linked === 1); await until('named', async () => (await m.servers.using()).join() === '1 open Codex window');
 });
 
 test('agent-link stop: refuses while a window is open, a turn runs or nobody can say; then ends the server too', async t => {

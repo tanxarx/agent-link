@@ -1,6 +1,7 @@
 import { connect, createServer, type Server, type Socket } from 'node:net';
 import { APIError, wireError } from './errors.js';
-import { chmod, lstat, mkdir, open, rmdir, unlink } from 'node:fs/promises';
+import { lstatSync } from 'node:fs';
+import { chmod, link, lstat, mkdir, mkdtemp, open, rmdir, unlink } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 export async function privateDirectory(dir: string) {
@@ -18,8 +19,39 @@ export function checkSocketPath(socket: string, platform: NodeJS.Platform = proc
 }
 /** The name other parts of agent-link know it by (docs/launcher.md). */
 export const socketFits = checkSocketPath;
+/** What tells a file from another one made later at the same path. */
+export type Made = { ino: number; birthtimeMs: number };
+const differs = (now: Made, made?: Made) => now.ino !== made?.ino || now.birthtimeMs !== made.birthtimeMs;
+/** Puts a socket on record, before it appears at its path. */
+export type Recorder = (path: string, made: Made) => Promise<void>;
+/** A server on a private socket. `bound`: the name it was bound to, gone since then. `shut` stops listening and removes the path, if it
+ * is still this socket; `over`: when the server has closed. */
+export type Open<S extends Server = Server> = { server: S; bound: string; shut(): Promise<void>; over: Promise<void> };
+/** Has a server listen at `path`. It is bound in a folder of its own beside the path and then linked to it: a link never replaces what is
+ * there, and the socket's identity is read before anybody else can reach it. `record` comes before the link: a daemon that is killed in
+ * between would leave a socket that its successor cannot place. */
+export async function openSocket<S extends Server>(server: S, path: string, record?: Recorder): Promise<Open<S>> {
+  const folder = await mkdtemp(`${dirname(path)}/.`), bound = `${folder}/s`, own = await lstat(folder); let made: Made | undefined;
+  let done!: () => void; const over = new Promise<void>(resolve => { done = resolve; });
+  /** Node removes the name it bound when a server closes, whatever is there by now. If that is somebody else's file, the server is only
+   * let go. */
+  const letGo = () => {
+    const now = lstatSync(bound, { throwIfNoEntry: false });
+    if (now && made && differs(now, made)) { server.unref(); done(); console.error(`agent-link: left ${bound} alone: it is not agent-link's`); } else server.close(() => done());
+  };
+  try {
+    checkSocketPath(bound);
+    await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(bound, resolve); });
+    const { ino, birthtimeMs } = lstatSync(bound); made = { ino, birthtimeMs };
+    await chmod(bound, 0o600);
+    await record?.(path, made);
+    await link(bound, path);
+    return { server, bound, over, shut: async () => { letGo(); await removeOwnedSocket(path, ino, birthtimeMs); } };
+  } catch (error) { letGo(); throw error; }
+  finally { await removeMade(bound, made); await removeMade(folder, own); }
+}
 export async function listen(socket: string, handler: (request: any) => Promise<unknown>,
-  stream?: (request: any, conn: Socket) => boolean): Promise<Server> {
+  stream?: (request: any, conn: Socket) => boolean, record?: Recorder): Promise<Open> {
   await privateDirectory(dirname(socket));
   // Never unlink an unknown socket (including another live daemon's).
   const exists = await lstat(socket).then(() => true, e => { if (e.code === 'ENOENT') return false; throw e; });
@@ -50,9 +82,7 @@ export async function listen(socket: string, handler: (request: any) => Promise<
     });
     conn.on('end', () => { if (!served) conn.end(); });
   });
-  await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(socket, resolve); });
-  await chmod(socket, 0o600);
-  return server;
+  return openSocket(server, socket, record);
 }
 /** `born`, when recorded, must match too: Linux gives a deleted file's inode number to the next new file. */
 export async function removeOwnedSocket(socket: string, inode: number, born?: number) {
@@ -60,7 +90,7 @@ export async function removeOwnedSocket(socket: string, inode: number, born?: nu
   if (s?.isSocket() && s.ino === inode && (born === undefined || s.birthtimeMs === born) && s.uid === process.getuid?.()) await unlink(socket);
 }
 /** Makes a new private file. Resolves to what tells it from another one, read from the open file: the path could name another by then. */
-export async function createFile(path: string, text: string): Promise<{ ino: number; birthtimeMs: number }> {
+export async function createFile(path: string, text: string): Promise<Made> {
   const file = await open(path, 'wx', 0o600);
   try {
     const { ino, birthtimeMs } = await file.stat();
@@ -69,9 +99,9 @@ export async function createFile(path: string, text: string): Promise<{ ino: num
   } finally { await file.close(); }
 }
 /** Removes a file or an empty folder that is still the one its maker saw (`made`). Resolves to whether it did. */
-export async function removeMade(path: string, made?: { ino: number; birthtimeMs: number }): Promise<boolean> {
+export async function removeMade(path: string, made?: Made): Promise<boolean> {
   const now = await lstat(path).catch(() => undefined);
-  if (!now || now.ino !== made?.ino || now.birthtimeMs !== made.birthtimeMs) return false;
+  if (!now || differs(now, made)) return false;
   return (now.isDirectory() ? rmdir : unlink)(path).then(() => true, () => false);
 }
 export function call(socket: string, request: unknown, timeout = 5000): Promise<any> {

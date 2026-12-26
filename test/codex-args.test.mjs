@@ -17,7 +17,7 @@ const rows = [
   [['-m', 'o3', 'resume', 'id'], ['-m', 'o3', 'resume', ...L, 'id']],
   // The caller's folder, in every form, before or after the subcommand.
   [['-C', '/x'], [...P, '-C', '/x']], [['-C/x', 'hi'], [...P, '-C/x', 'hi']], [['--cd', '/x'], [...P, '--cd', '/x']], [['--cd=/x'], [...P, '--cd=/x']],
-  [['resume', '-C', '/x', 'id'], ['resume', ...P, '-C', '/x', 'id']], [['-C', '/x', 'resume'], ['-C', '/x', 'resume', ...P]], [['-C', 'exec'], [...P, '-C', 'exec']],
+  [['resume', '-C', '/x', 'id'], ['resume', ...P, '-C', '/x', 'id']], [['-C', '/x', 'resume'], ['-C', '/x', 'resume', ...P]], [['-C', 'exec'], [...P, '-C', 'exec']], [['-C\n/x', 'hi'], [...P, '-C\n/x', 'hi']],
   // Values and prompts are never subcommands or options.
   [['-m', 'resume'], [...L, '-m', 'resume']], [['-c', 'x=-C'], [...L, '-c', 'x=-C']], [['--enable', 'exec', 'hi'], [...L, '--enable', 'exec', 'hi']],
   [['-s', 'read-only', '-a', 'never'], [...L, '-s', 'read-only', '-a', 'never']], [['--model=exec'], [...L, '--model=exec']],
@@ -42,6 +42,7 @@ test('codex arguments: each command line is linked, or left as typed, as expecte
 
 test('codex arguments: a profile is recognised in every form, and only where it is an option', () => {
   for (const args of [['-p', 'work'], ['--profile', 'work', 'hi'], ['-pwork'], ['-p=work'], ['--profile=work'], ['resume', '-p', 'work']]) assert.equal(planCodex(args).profile, 'work', args.join(' '));
+  assert.equal(planCodex(['-p\nwork']).profile, '\nwork');
   for (const args of [['hi'], ['--', '-p', 'work'], ['-m', '-p']]) assert.equal(planCodex(args).profile, undefined, args.join(' '));
   assert.equal(planCodex(['exec', '-p', 'work']).kind, 'unlinked');
 });

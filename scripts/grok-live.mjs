@@ -140,7 +140,7 @@ try {
   failed = error; step('FAILED', { error: String(error?.stack ?? error) });
 } finally {
   for (const id of panes) await closePane(id);
-  await grok.close(); tools.close(); store.close();
+  await grok.close(); await tools.shut(); store.close();
   const leader = leaderPid();
   if (leader) { try { process.kill(leader); } catch {} }
   await sleep(1000);

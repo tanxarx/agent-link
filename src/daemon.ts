@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-import { lstat, open } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { isEntry } from './entry.js';
 import { Store } from './store.js';
 import { Router } from './router.js';
-import { checkSocketPath, listen, privateDirectory, removeOwnedSocket } from './ipc.js';
+import { checkSocketPath, listen, privateDirectory } from './ipc.js';
 import { stateDir, toolSocket } from './paths.js';
 import { admittedFile } from './admitted.js';
 import { Codex } from './codex.js';
@@ -57,13 +57,11 @@ export async function startDaemon(settings: DaemonSettings = {}) {
   let stopping = false; let subscriptions: Subscriptions | undefined;
   /** Set once start-up is complete: until then every request is refused with STARTING. */
   let deps: Deps | undefined;
-  const server = await listen(socket, request => serve(deps, request), (request, conn) => {
+  const tools = await listen(socket, request => serve(deps, request), (request, conn) => {
     if (request.method !== 'subscribe') return false;
     if (!deps || !subscriptions) throw new APIError('STARTING', 'daemon is starting');
     subscriptions.subscribe(request, conn); return true;
-  }).catch(async error => { await lock.release(); throw error; });
-  await lock.socket(socket);
-  const inode = (await lstat(socket)).ino;
+  }, (path, made) => lock.socket(path, made)).catch(async error => { await lock.release(); throw error; });
   let interval: NodeJS.Timeout | undefined; let discovery: Promise<void> | undefined; let projection: Promise<void> | undefined;
   let step: () => void = () => {};
   try {
@@ -121,8 +119,8 @@ export async function startDaemon(settings: DaemonSettings = {}) {
     step();
     if (tickMs !== false) interval = setInterval(() => { try { step(); } catch (error) { console.error(String(error)); } }, tickMs);
   } catch (error) {
-    stopping = true; router?.stopWakeups(); await servers?.close(); await codex?.close(); await grok?.close(); await discovery; await projection; await router?.settle(); await stubs?.close(); subscriptions?.close(); server.close(); store?.close();
-    await removeOwnedSocket(socket, inode); await lock.release(); throw error;
+    stopping = true; router?.stopWakeups(); await servers?.close(); await codex?.close(); await grok?.close(); await discovery; await projection; await router?.settle(); await stubs?.close(); subscriptions?.close(); await tools.shut(); store?.close();
+    await lock.release(); throw error;
   }
   /** What a stop would cut off, in words. */
   async function using(): Promise<string[]> {
@@ -150,8 +148,8 @@ export async function startDaemon(settings: DaemonSettings = {}) {
     if (interval) clearInterval(interval);
     await servers?.close(); await codex?.close(); await grok?.close(); await discovery; await projection; await router?.settle(); await stubs?.close();
     subscriptions?.close();
-    await new Promise<void>(resolve => server.close(() => resolve()));
-    store?.close(); await removeOwnedSocket(socket, inode); await lock.release();
+    await tools.shut(); await tools.over;
+    store?.close(); await lock.release();
   }
   return { store, router, workers, close, step: () => step(), settings: { state: dir, socket, limits, tickMs, admitted } };
 }

@@ -2,10 +2,8 @@ import { lstat, readFile, unlink, rename } from 'node:fs/promises';
 import { isAbsolute, join, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { judge, observe, readStart, startSource, systemProbe, validStart, type Probe } from './identity.js';
-import { createFile, removeMade, removeOwnedSocket } from './ipc.js';
+import { createFile, removeMade, removeOwnedSocket, type Made } from './ipc.js';
 
-/** What tells a socket from another one made later at the same path. */
-export type Made = { ino: number; birthtimeMs: number };
 /** Recovery only removes the exact recorded sockets owned by a daemon proven gone: its pid is free (ESRCH) or now
  * belongs to another process. A record whose daemon cannot be confirmed gone is left untouched. */
 export async function acquireLock(dir: string, probe: Probe = systemProbe) {
