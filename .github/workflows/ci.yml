@@ -58,10 +58,13 @@ jobs:
           retention-days: 30
 
   # That one file, installed by npm outside any checkout, on each kind of machine and on the oldest and a current Node.
+  # The Apple silicon job runs on the owner's Mac mini (label mini-tart): runner-up clones a fresh macOS VM for the job and
+  # deletes it afterwards, because GitHub's hosted Apple silicon runners often had no machine free. A pull request from
+  # another repository never reaches the Mini: it gets a hosted macos-26 runner instead.
   package:
     needs: build
     name: package (${{ matrix.os }}, Node ${{ matrix.node }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'mini-tart' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -69,7 +72,7 @@ jobs:
         include:
           - { os: ubuntu-24.04, node: 22.13.0 }
           - { os: macos-26-intel, node: 22.13.0 }
-          - { os: macos-26, node: 24 }
+          - { os: mini-tart, node: 24 }
     steps:
       # The test and the README it follows; neither the source nor its dependencies.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

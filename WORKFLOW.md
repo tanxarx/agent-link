@@ -104,6 +104,9 @@ job was not acquired" means that GitHub had no machine free and nothing was test
 
 The same Ubuntu job keeps the packed file. Three `package` jobs (Ubuntu, an Intel Mac, an Apple silicon Mac) install that exact
 file with npm outside any checkout and run [`test/packed.mjs`](test/packed.mjs) on it ([section 9](#9-package-and-release)).
+The Apple silicon job asks for the label `mini-tart`: the owner's Mac mini runs it in a fresh macOS VM that is deleted when the
+job ends. It runs one job at a time, so it can wait behind another repository's run; if it stays queued, the Mini or its
+runner is down. A pull request from another repository gets a hosted `macos-26` runner instead.
 
 To reproduce a job after building, run `node .github/test.mjs` with one of `codex-repair`, `codex-repair-2`,
 `spawn`, `spawn-2`, or `other`. Keep using `npm test` for an unpartitioned run. The repair gate also runs
