@@ -272,7 +272,8 @@ test('setup --codex-config: refused where it would change more than it says, and
   // The same for a change of an entry that Codex had accepted: it is what it was, with what the user has beside it.
   const was = makeHome(t); was.put(toml(was), CODEX); ok(await was.run(['setup', '--yes', '--codex-config'])); writeFileSync(toml(was), was.read(toml(was)) + '\n[mcp_servers.agent-link.tools.send]\napproval_mode = "approve"\n'); const both = was.read(toml(was)), record = JSON.stringify(readManifest(was.state));
   refused(await was.run(['setup', '--yes', '--codex-config', '--approve-tools'], { FAKE_REFUSES: '1', FAKE_TAKES: '1' }), /so that was taken back/); assert.equal(was.read(toml(was)), both); assert.equal(JSON.stringify(readManifest(was.state)), record);
-  // An example in a longer text is no entry.
+  // A key may be long. An example in a longer text is no entry.
+  const long = makeHome(t), keyed = `${CODEX}\n\n[mcp_servers.other.env]\n${'K'.repeat(1001)} = "1"\n`; long.put(toml(long), keyed); ok(await long.run(['setup', '--yes', '--codex-config'])); ok(await long.run(['uninstall', '--yes'])); assert.equal(long.read(toml(long)), keyed);
   const told = makeHome(t), text = `developer_instructions = """\n["mcp_servers"."agent-link"]\ncommand = "x"\n"""\n${CODEX}`; told.put(toml(told), text); ok(await told.run(['setup', '--yes', '--codex-config'])); assert.ok(told.read(toml(told)).startsWith(text)); ok(await told.run(['uninstall', '--yes'])); assert.equal(told.read(toml(told)), text);
   const fresh = makeHome(t); mkdirSync(join(fresh.home, '.codex')); before = fresh.tree(); ok(await fresh.run(['setup', '--yes', '--codex-config'])); assert.equal(statSync(toml(fresh)).mode & 0o777, 0o600); ok(await fresh.run(['uninstall', '--yes'])); assert.deepEqual(fresh.tree(), before);
   // The last line had no end, and the next table was written right behind the block: both stay readable.

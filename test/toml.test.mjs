@@ -8,6 +8,7 @@ import { tomlKeys } from '../dist/toml.js';
 const names = text => tomlKeys(text).map(k => `${k.opens ? '#' : ''}${k.path.join('|')}`);
 test('toml: tables and keys by their full name, however they are written', () => {
   assert.deepEqual(names('a = 1\nb.c = "x" # d = 1\r\n[t]\nk = [1,\n  2, # x = 1\n]\n[ "q r" . \'s\' ]\n"\\u0061\\U00000062\\x63" = {\n  z = 1 }\n[[l]]\nn = 1'), ['a', 'b|c', '#t', 't|k', '#q r|s', 'q r|s|abc', '#l', 'l|n']);
+  for (const long of ['k'.repeat(1001), 'k'.repeat(100_000)]) assert.deepEqual(names(`[mcp_servers.other.env]\n${long} = "1"\n`), ['#mcp_servers|other|env', `mcp_servers|other|env|${long}`]);
   assert.deepEqual(names('\n# only a comment'), []); assert.deepEqual(names(''), []);
 });
 test('toml: what stands in a string is not a key', () => {
