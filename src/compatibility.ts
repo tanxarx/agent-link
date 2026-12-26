@@ -25,7 +25,7 @@ export async function backendRefusal(): Promise<string | undefined> {
   try {
     const { codex_backend: backend, proxy } = await call(toolSocket(), { method: 'status' });
     if (!backend || !proxy) return;
-    const release = await serverRelease(backend, 2000);
+    const release = await serverRelease(backend, 3000);
     const admitted = readAdmitted(admittedFile(dirname(proxy)));
     return release && !codexAdmitted(release, admitted) ? codexRefusal(release, admitted).reason : undefined;
   } catch { return; }

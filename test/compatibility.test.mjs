@@ -87,7 +87,7 @@ test('compatibility: a Codex server that never answers holds the launcher up for
     const started = Date.now(); let after;
     try { assert.deepEqual(await m.cli('ensure'), { code: 0, stdout: m.proxy + '\n', stderr: '' }); after = Date.now() - started; }
     finally { for (const c of open) c.destroy(); await new Promise(done => http.close(done)); }
-    assert.ok(after < 4500, `${after} ms`); // the limit is 2 s; ws gives a handshake 5 s
+    assert.ok(after < 4900, `${after} ms`); // the limit is 3 s; ws gives a handshake 5 s
   }
 });
 
