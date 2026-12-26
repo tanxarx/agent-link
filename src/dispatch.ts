@@ -74,7 +74,7 @@ export const OWNER_HANDLERS: Record<string, ((deps: Deps, request: any) => unkno
   workers: (d, r) => d.workers.list(r),
   escalations: d => d.workers.escalations(),
   /** `agent-link codex`: the proxy socket of an app-server that agent-link owns, started if it is not running. */
-  'codex.serve': (d, r) => { if (!d.servers) throw new APIError('CODEX_DISABLED', 'Codex is turned off in config.json'); return d.servers.open(r); },
+  'codex.serve': (d, r) => { if (!d.servers) throw new APIError('CODEX_DISABLED', 'this daemon runs no Codex server'); return d.servers.open(r); },
   /** What `daemon.stop` would cut off now. Changes nothing. */
   'daemon.usage': async d => ({ using: await d.using?.() ?? [] }),
   /** `agent-link stop`: `using` says what is in use. If it is empty, or with `force`, the daemon ends right after this answer. */

@@ -3,7 +3,7 @@
 // FAKE_VERSION (0.180.0) · FAKE_ENTRY=1: config.toml has an agent-link entry; =broken: it cannot be read ·
 // FAKE_SERVER_EXIT: the app-server prints a reason and ends · FAKE_LOADED: a file; while it exists a thread is loaded ·
 // FAKE_MUTE: a file; while it exists the app-server runs without answering · FAKE_DAEMON_GONE=1: `daemon start` succeeds with no server ·
-// FAKE_WORKING=1: that thread runs a turn · FAKE_TUI_HOLD: a file; the TUI connects and stays until it is gone.
+// FAKE_SLOW_END: ms from SIGTERM to its end · FAKE_WORKING=1: that thread runs a turn · FAKE_TUI_HOLD: a file; the TUI connects and stays until it is gone.
 import { appendFileSync, existsSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
@@ -55,7 +55,7 @@ if (kind === 'server' || kind === 'background') {
   const real = join(dirname(socket), 'r' + basename(socket).slice(-8)); // never longer than what was asked for
   rmSync(real, { force: true });
   server.listen(real, () => symlinkSync(real, socket));
-  process.on('SIGTERM', () => { rmSync(socket, { force: true }); process.exit(0); });
+  process.on('SIGTERM', () => setTimeout(() => { rmSync(socket, { force: true }); process.exit(0); }, Number(env.FAKE_SLOW_END ?? 0)));
 } else if (env.FAKE_TUI_HOLD) {
   const { default: WebSocket } = await import('ws');
   let c; const connect = () => { c = new WebSocket('ws://localhost/', { createConnection: () => reach(argv[argv.indexOf('--remote') + 1].slice('unix://'.length)) }); c.on('error', () => {}); c.on('close', () => setTimeout(connect, 200)); };

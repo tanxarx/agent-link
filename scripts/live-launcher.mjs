@@ -9,9 +9,10 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import assert from 'node:assert/strict';
+import { serverProcesses } from '../dist/codex-server.js';
 import { observe } from '../dist/identity.js';
 import { call } from '../dist/ipc.js';
-import { signalOwn } from '../test/own.mjs';
+import { signalOwn, signalServer } from '../test/own.mjs';
 
 const signIn = process.argv.includes('--sign-in');
 const real = realpathSync(process.env.CODEX_BIN ?? join(homedir(), '.local/bin/codex'));
@@ -39,7 +40,7 @@ const joined = async () => (await owner('list')).filter(e => e.harness === 'code
 const servers = async () => (await owner('status')).codex_servers;
 const read = f => { try { return JSON.parse(readFileSync(join(state, f), 'utf8')); } catch { return {}; } };
 /** Ends the daemon, or the Codex server with this pid: only the process that this run's own records name. */
-const crash = pid => signalOwn(pid === undefined ? read('daemon.json') : read('codex-servers.json').servers.find(r => r.pid === pid), 'SIGKILL');
+const crash = pid => pid === undefined ? signalOwn(read('daemon.json'), 'SIGKILL') : signalServer(read('codex-servers.json'), pid, 'SIGKILL');
 const ours = () => execFileSync('ps', ['-axo', 'pid,command'], { encoding: 'utf8' }).split('\n').filter(l => l.includes(root + '/') && !l.includes('terminal.py'));
 
 const windows = [];
@@ -205,7 +206,8 @@ try {
   if (stopped) console.log(stopped);
   else { // only what this run's own records name
     process.exitCode = 1;
-    for (const p of [read('daemon.json'), ...(read('codex-servers.json').servers ?? [])]) if (p.pid && observe(p) === 'same') process.kill(p.pid, 'SIGTERM');
+    const d = read('daemon.json'); if (d.pid && observe(d) === 'same') signalOwn(d, 'SIGTERM');
+    for (const r of read('codex-servers.json').servers ?? []) for (const pid of (r.server && serverProcesses(r.server.up)) ?? []) process.kill(pid, 'SIGTERM');
   }
   model.close(); model.closeAllConnections?.();
   for (let i = 0; i < 40 && ours().length; i++) await sleep(250);

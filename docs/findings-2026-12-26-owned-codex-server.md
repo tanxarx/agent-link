@@ -66,8 +66,9 @@ answer with the real account and Codex home, on isolated agent-link state.
   daemon knows each window by its pid and start time, connected or not. A daemon that ends leaves a server in
   use running for the next daemon; if none comes, a helper that waits on a pipe from the daemon ends it. `agent-link stop` refuses
   while a linked session is open, unless `--force` is given.
-- **Only its own.** agent-link ends a server through the handle of the child it started, or by a recorded pid that has the recorded start
-  time at that moment, and never signals a group. What it cannot prove is its own, it leaves alone and reports.
+- **Only its own.** Each server listens at a random path that agent-link writes down before the start and that is on the command line of
+  the server and of any wrapper script around it. Only processes that have this path at that moment are ended, one by one, never a
+  group. No pid is recorded for a server. What agent-link cannot prove is its own, it leaves alone and reports.
 - **Socket names** are made from the Codex program, version and `CODEX_HOME`, which are also compared on every use. A TUI reconnects by
   path, so a free number could have brought it to another account's server after a restart.
 - **Socket paths.** Everything stays in the state directory, with names five characters longer than `codex.sock`. A path over the

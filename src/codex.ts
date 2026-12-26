@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http';
-import { lstat, chmod } from 'node:fs/promises';
+import { lstat, chmod, link, unlink } from 'node:fs/promises';
 import { watchFile, unwatchFile } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Socket } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import WebSocket, { WebSocketServer } from 'ws';
@@ -251,8 +251,12 @@ export class Codex implements Adapter {
         if (this.stopping || this.held || socket.destroyed) socket.destroy(); else connect(target);
       }, error => { this.diagnostic(String(error)); socket.destroy(); });
     });
-    await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(path, resolve); });
-    await chmod(path, 0o600);
+    // Bound under a name of its own and then linked to the path. A link never replaces what is there, and Node, which removes
+    // the name it bound when the server closes, cannot remove what somebody put at the path since: `removeOwnedSocket` looks.
+    const bound = join(dirname(path), `.${randomUUID().slice(0, 8)}`);
+    await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(bound, resolve); });
+    try { await chmod(bound, 0o600); await link(bound, path); } catch (error) { server.close(); throw error; }
+    await unlink(bound);
     return { server, inode: (await lstat(path)).ino };
   }
   private attach(tunnel: Tunnel, socket: Socket) {

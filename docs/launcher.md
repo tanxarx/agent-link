@@ -29,8 +29,8 @@ after the last window closes. If it dies, the next reconnecting terminal starts 
 daemon was replaced and until the next launch, with that daemon's environment). A daemon that ends leaves a server in
 use running for the next daemon to take over. If none comes, a small helper (`src/codex-reaper.ts`) ends the server once Codex has
 unloaded its sessions. `agent-link stop` refuses while a linked session is open; `--force` cuts it
-off. agent-link ends a process only if it started it, or if the recorded pid has the recorded start time at that moment, and never its
-group. It removes a socket link only if it is exactly the recorded one. Anything else is left alone, with a line in `daemon.log`. No approval, sandbox or hook setting is passed, so
+off. agent-link knows a server by its random socket path, which it writes down before the start and which is on the server's command
+line: it ends only processes that have it at that moment, one by one, never a group. It removes a socket link only if it is exactly the recorded one. Anything else is left alone, with a line in `daemon.log`. No approval, sandbox or hook setting is passed, so
 Codex asks before it uses an agent-link tool. [Evidence and limits](findings-2026-12-26-owned-codex-server.md).
 
 ### What other parts of agent-link may use

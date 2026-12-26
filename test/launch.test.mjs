@@ -12,10 +12,10 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, 
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Codex } from '../dist/codex.js';
-import { CodexServers, reap } from '../dist/codex-server.js';
+import { CodexServers, reap, serverProcesses, stopLeft } from '../dist/codex-server.js';
 import { readStart } from '../dist/identity.js';
 import { call, socketFits } from '../dist/ipc.js';
-import { endOwn, signalOwn } from './own.mjs';
+import { endOwn, signalOwn, signalServer } from './own.mjs';
 import { chooseServer } from '../dist/launch.js';
 import { Router } from '../dist/router.js';
 import { Store } from '../dist/store.js';
@@ -40,7 +40,7 @@ function setup(t, config = { peers: false, grok: false }) {
   });
   const record = name => { try { return JSON.parse(readFileSync(join(state, name), 'utf8')); } catch { return undefined; } }, daemon = () => record('daemon.json')?.pid;
   /** Signals the daemon or a Codex server of this test. */
-  const kill = (pid, signal = 'SIGKILL') => signalOwn([record('daemon.json'), ...(record('codex-servers.json')?.servers ?? [])].find(p => p?.pid === pid), signal);
+  const kill = (pid, signal = 'SIGKILL') => record('daemon.json')?.pid === pid && pid !== process.pid ? signalOwn(record('daemon.json'), signal) : signalServer(record('codex-servers.json'), pid, signal);
   const first = []; // what has to end before the folder goes
   t.after(async () => { for (const end of first) await end(); endOwn([record('daemon.json')]); endOwn([...calls('server'), ...calls('background')]); rmSync(dir, { recursive: true, force: true }); });
   return { dir, state, bin, work, env, calls, run, first, kill, status: () => call(join(state, 'tools.sock'), { method: 'status' }), daemon };
@@ -181,6 +181,8 @@ test('agent-link codex: an install set up for Codex\'s own server stays on it, a
   assert.match((await bad.run('agent-link codex hi')).err, /codex\.server in .* must be "own" or "managed"/);
 });
 
+/** The processes of each recorded server. */
+const recorded = s => JSON.parse(readFileSync(join(s.state, 'codex-servers.json'), 'utf8')).servers.map(r => serverProcesses(r.server.up));
 const helpers = s => execFileSync('ps', ['-axo', 'command'], { encoding: 'utf8' }).split('\n').filter(l => l.includes('codex-reaper') && l.includes(s.state) && !l.includes('ps -axo'));
 /** The server manager with a short unused time, in this process. */
 async function manager(s, keep = 150, start = readStart(process.pid)) {
@@ -232,34 +234,52 @@ test('owned Codex server: a later daemon takes over a used one; an unused one, a
   rmSync(hold); rmSync(loaded); await until('ended', () => !alive(pid)); await second.close(); assert.ok(!existsSync(record));
 });
 
-/** A process that is not agent-link's, leading a group of its own with a child in it. */
-async function stranger(s) {
-  const p = spawn('/bin/sh', ['-c', 'sleep 300 & echo $!; wait'], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
-  const child = Number(await new Promise(r => p.stdout.once('data', d => r(String(d))))); s.first.push(() => { if (p.exitCode === null && p.signalCode === null) process.kill(-p.pid, 'SIGKILL'); }); // our child still, so its group is too
-  return { pid: p.pid, unharmed: () => alive(p.pid) && alive(child) };
+/** Processes that are not agent-link's and look a little like its servers: another path, and the right path but not to listen. */
+function strangers(s, up) {
+  const all = [['--listen', `unix://${up.slice(0, -1)}f`], ['-f', up], ['--listen', `unix://${up}.old`]].map(args => spawn('/bin/sh', ['-c', 'while :; do sleep 1; done', 'sh', ...args], { detached: true, stdio: 'ignore' }));
+  s.first.push(() => { for (const p of all) p.kill('SIGKILL'); });
+  return () => all.every(p => p.exitCode === null && p.signalCode === null);
 }
 const nameFor = (bin, version, home) => createHash('sha256').update(JSON.stringify([bin, version, home])).digest('hex').slice(0, 12);
 
-test('only its own: a recorded pid that now belongs to someone else is never signalled, nor its group, nor a file at the recorded path removed', async t => {
-  const s = setup(t), other = await stranger(s), record = join(s.state, 'codex-servers.json'), up = join(s.state, 'up-0123456789ab'), mine = join(s.dir, 'mine');
-  const home = join(s.dir, '.codex'), start = readStart(other.pid); writeFileSync(mine, 'mine');
-  const put = more => { rmSync(up, { force: true }); symlinkSync(mine, up); writeFileSync(record, JSON.stringify({ servers: [{ n: nameFor(fake, '0.180.0', home), bin: fake, version: '0.180.0', home, up, link: { ino: 1, target: '/gone' }, windows: [], pid: other.pid, ...more }] })); };
-  const intact = what => { assert.ok(other.unharmed(), what); assert.equal(readFileSync(up, 'utf8'), 'mine', what); };
-  // Another process has the pid now: every way that ends servers.
-  const reused = { start: 'Wed Dec  9 05:05:42 2015' };
-  put(reused); await reap(s.state, 'gone', 50); intact('the reaper'); assert.deepEqual(JSON.parse(readFileSync(record, 'utf8')).servers, [], 'its record is dropped');
-  for (const line of ['agent-link stop', 'agent-link stop --force']) { put(reused); assert.equal((await s.run(line)).status, 0); intact(line); }
-  put(reused); const m = await manager(s); await m.servers.adopt(); intact('a new daemon'); assert.deepEqual(m.servers.list(), []); await m.close();
-  // The start time cannot be compared: not even --force signals it, and it says so.
-  put({ start: 'unreadable' }); const kept = await s.run('agent-link stop --force');
-  assert.equal(kept.status, 0); assert.match(kept.err, new RegExp(`left alone: the Codex server with process ${other.pid}: it did not end, or it could not be identified for certain`)); intact('an unclear start'); assert.match(readFileSync(record, 'utf8'), /unreadable/);
-  put({ start: 'unreadable' }); assert.match((await s.run('agent-link stop')).err, /nothing was stopped/); intact('without --force');
-  assert.ok(start); rmSync(record);
+test('only its own: other processes and a file at the recorded path survive every way that ends servers', async t => {
+  const s = setup(t), record = join(s.state, 'codex-servers.json'), up = join(s.state, 'up-0123456789ab'), mine = join(s.dir, 'mine'), unharmed = strangers(s, up);
+  const home = join(s.dir, '.codex'), servers = () => JSON.parse(readFileSync(record, 'utf8')).servers; writeFileSync(mine, 'mine');
+  const put = () => { rmSync(up, { force: true }); symlinkSync(mine, up); writeFileSync(record, JSON.stringify({ servers: [{ n: nameFor(fake, '0.180.0', home), bin: fake, version: '0.180.0', home, windows: [], server: { up, link: { ino: 1, target: '/gone' } } }] })); };
+  const intact = what => { assert.ok(unharmed(), what); assert.equal(readFileSync(up, 'utf8'), 'mine', what); };
+  put(); await reap(s.state, 'gone', 50); intact('the reaper'); assert.deepEqual(servers(), [], 'the record of a server that does not run goes');
+  for (const line of ['agent-link stop', 'agent-link stop --force']) { put(); assert.equal((await s.run(line)).status, 0); intact(line); }
+  put(); const m = await manager(s); await m.servers.adopt(); intact('a new daemon'); assert.deepEqual(m.servers.list(), []); await m.close();
+  // Nobody can tell: even --force signals nothing, and says so.
+  const bad = join(s.dir, 'bad'); mkdirSync(bad); writeFileSync(join(bad, 'ps'), '#!/bin/sh\nexit 1\n'); chmodSync(join(bad, 'ps'), 0o755); const PATH = `${bad}:${s.env.PATH}`;
+  put(); assert.match((await s.run('agent-link stop', { PATH })).err, /nothing was stopped, because this is in use:\n  a Codex server that does not answer/); intact('without --force');
+  const kept = await s.run('agent-link stop --force', { PATH }); assert.match(kept.err, /left alone: the Codex server at .*up-0123456789ab: it did not end, or it could not be identified for certain/); intact('with --force'); assert.equal(servers().length, 1);
+  rmSync(record);
+});
+
+test('only its own: a server behind a wrapper script is ended with it', async t => {
+  const s = setup(t), wrapper = join(s.dir, 'wrapper'); writeFileSync(wrapper, `#!/bin/sh\n'${fake}' "$@" &\nwait\n`); chmodSync(wrapper, 0o755);
+  const m = await manager(s, 60_000); await m.open({}, { bin: wrapper }); const [server] = s.calls('server'); assert.notEqual(server.pid, m.servers.list()[0].pid, 'the wrapper is the child');
+  await m.servers.close(true); await until('both ended', () => !alive(server.pid)); assert.ok(!existsSync(join(s.state, 'codex-servers.json')));
+});
+
+test('only its own: closing a proxy leaves a socket that somebody put at its path', async t => {
+  const s = setup(t), m = await manager(s, 60_000), { proxy } = await m.open(); rmSync(proxy);
+  const { createServer } = await import('node:net'); const other = createServer(); await new Promise(r => other.listen(proxy, r)); s.first.push(() => new Promise(r => other.close(r)));
+  const { ino } = lstatSync(proxy); await m.close(); assert.equal(lstatSync(proxy).ino, ino);
+});
+
+test('only its own: a stop that started without a daemon leaves the rest to one that starts meanwhile', async t => {
+  const s = setup(t), m = await manager(s, 60_000), a = await m.open({ FAKE_SLOW_END: '1500' }, { home: join(s.dir, 'a') }), b = await m.open({}, { home: join(s.dir, 'b') });
+  const record = readFileSync(join(s.state, 'codex-servers.json')); m.servers.entries.length = 0; await m.close(); writeFileSync(join(s.state, 'codex-servers.json'), record); // as after a killed daemon
+  const stopping = stopLeft(s.state, false); await sleep(700); writeFileSync(join(s.state, 'daemon.json'), JSON.stringify({ pid: process.pid, start: readStart(process.pid), owner: 'new' }));
+  const { ended, kept } = await stopping; assert.deepEqual([ended, kept.length], [1, 1]); assert.match(kept[0], /a new agent-link daemon has taken over/); assert.ok(!alive(a.pid) && alive(b.pid));
+  rmSync(join(s.state, 'daemon.json')); assert.equal((await stopLeft(s.state, false)).ended, 1); assert.ok(!alive(b.pid));
 });
 
 test('only its own: what a server left at its path goes only if it is the recorded one', async t => {
   const s = setup(t), record = () => JSON.parse(readFileSync(join(s.state, 'codex-servers.json'), 'utf8')), m = await manager(s);
-  const a = await m.open(), before = record(), { up, link } = before.servers[0]; assert.ok(link.ino && link.target);
+  const a = await m.open(), before = record(), { up, link } = before.servers[0].server; assert.ok(link.ino && link.target);
   s.kill(a.pid); await until('its leftover gone', () => !lstatSync(up, { throwIfNoEntry: false })); await until('given up', () => !m.servers.list().length); await m.close();
   // The same record again, with links that somebody else put there: even one with the same target is another file.
   for (const target of ['/nowhere', link.target]) {
@@ -376,7 +396,7 @@ test('owned Codex server: one that runs without answering is left alone and on r
   const first = await manager(s), { pid, proxy } = await first.open({ FAKE_MUTE: mute, FAKE_LOADED: loaded }); await first.close(); assert.ok(alive(pid));
   writeFileSync(mute, '');
   const second = await manager(s); await second.servers.adopt();
-  assert.deepEqual(second.servers.list(), []); assert.ok(alive(pid)); assert.match(readFileSync(join(s.state, 'codex-servers.json'), 'utf8'), new RegExp(`"pid":${pid}`));
+  assert.deepEqual(second.servers.list(), []); assert.ok(alive(pid)); assert.equal(recorded(s).length, 1);
   await assert.rejects(second.open(), /does not answer, and it may still be working, so it was left alone/); assert.ok(alive(pid));
   rmSync(mute); assert.deepEqual([(await second.open()).pid, proxy], [pid, proxy], 'and used again once it answers');
   rmSync(loaded);
@@ -384,14 +404,14 @@ test('owned Codex server: one that runs without answering is left alone and on r
 });
 
 test('owned Codex server: when ps fails or its proxy cannot be opened, a takeover waits and nothing is forgotten', async t => {
-  const s = setup(t), loaded = join(s.dir, 'loaded'), record = () => JSON.parse(readFileSync(join(s.state, 'codex-servers.json'), 'utf8')).servers.map(r => r.pid); writeFileSync(loaded, '');
+  const s = setup(t), loaded = join(s.dir, 'loaded'), record = () => recorded(s).flat(); writeFileSync(loaded, '');
   const first = await manager(s), { pid, proxy } = await first.open({ FAKE_LOADED: loaded }); await first.close();
   const daemonStart = readStart(process.pid), bad = join(s.dir, 'bad'), { PATH } = process.env; mkdirSync(bad); writeFileSync(join(bad, 'ps'), '#!/bin/sh\nexit 1\n'); chmodSync(join(bad, 'ps'), 0o755);
   writeFileSync(proxy, 'in the way');
   process.env.PATH = `${bad}:${PATH}`; s.first.push(() => { process.env.PATH = PATH; });
   const second = await manager(s, 150, daemonStart); await second.servers.adopt(); await sleep(400);
-  assert.deepEqual([second.servers.list(), record()], [[], [pid]]); assert.ok(alive(pid));
-  process.env.PATH = PATH; await sleep(600); assert.deepEqual([second.servers.list(), record()], [[], [pid]], 'the proxy path is taken');
+  assert.deepEqual(second.servers.list(), []); assert.ok(alive(pid));
+  process.env.PATH = PATH; assert.deepEqual(record(), [pid]); await sleep(600); assert.deepEqual([second.servers.list(), record()], [[], [pid]], 'the proxy path is taken');
   await assert.rejects(second.open(), /left alone/); assert.equal(readFileSync(proxy, 'utf8'), 'in the way');
   rmSync(proxy); await until('taken over', () => second.servers.list()[0]?.pid === pid); assert.ok(lstatSync(proxy).isSocket());
   rmSync(loaded); await until('ended', () => !alive(pid));
@@ -413,7 +433,7 @@ test('owned Codex server: after a takeover, one that dies is still started again
 
 test('owned Codex server: one that is ending stays on record until it has ended', async t => {
   const s = setup(t), m = await manager(s, 60_000), a = await m.open({}, { home: join(s.dir, 'a') }), b = await m.open({}, { home: join(s.dir, 'b') });
-  const pids = () => JSON.parse(readFileSync(join(s.state, 'codex-servers.json'), 'utf8')).servers.map(r => r.pid).sort(); let go; const gate = new Promise(r => { go = r; }), { unlisten } = m.codex;
+  const pids = () => recorded(s).flat().sort(); let go; const gate = new Promise(r => { go = r; }), { unlisten } = m.codex;
   m.codex.unlisten = async function (path) { await gate; return unlisten.call(this, path); };
   const dropped = m.servers.drop(m.servers.entries[0]); await m.open({}, { home: join(s.dir, 'b') });
   assert.ok(alive(a.pid)); assert.deepEqual(pids(), [a.pid, b.pid].sort()); go(); await dropped; assert.ok(!alive(a.pid)); assert.deepEqual(pids(), [b.pid]);
@@ -427,10 +447,10 @@ test('owned Codex server: a daemon that ends normally leaves a used one, which s
 });
 
 test('owned Codex server: one that cannot be put on record does not stay, and the next launch tries again', async t => {
-  const s = setup(t), m = await manager(s, 60_000), temporary = join(s.state, `codex-servers.json.${process.pid}.tmp`);
-  mkdirSync(temporary); await assert.rejects(m.open(), { code: 'EISDIR' }); // the write fails, as on a full disk
-  const [first] = s.calls('server'); if (first) await until('ended again', () => !alive(first.pid)); assert.ok(!existsSync(join(s.state, 'codex-servers.json')) || !/pid/.test(readFileSync(join(s.state, 'codex-servers.json'), 'utf8')));
-  rmSync(temporary, { recursive: true }); const { pid } = await m.open(); assert.ok(alive(pid)); assert.match(readFileSync(join(s.state, 'codex-servers.json'), 'utf8'), new RegExp(`"pid":${pid}`));
+  const s = setup(t), m = await manager(s, 60_000), { persist } = m.servers;
+  m.servers.persist = async () => { throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' }); };
+  await assert.rejects(m.open(), { code: 'ENOSPC' }); assert.deepEqual(s.calls('server'), [], 'none was started');
+  m.servers.persist = persist; const { pid } = await m.open(); assert.ok(alive(pid)); assert.deepEqual(recorded(s), [[pid]]);
 });
 
 test('owned Codex server: closing a daemon inside a longer-lived process still gets its server ended', async t => {
@@ -438,6 +458,38 @@ test('owned Codex server: closing a daemon inside a longer-lived process still g
   const { pid } = await m.open({ FAKE_LOADED: loaded }); await m.close(); assert.ok(alive(pid)); // this process goes on
   await until('the helper watches', () => helpers(s).length); await sleep(500); assert.ok(alive(pid)); rmSync(loaded);
   await until('its server ended', () => !alive(pid)); await until('no helper left', () => !helpers(s).length);
+});
+
+test('owned Codex server: one that a dying daemon had only just started is found by its path and ended', async t => {
+  const s = setup(t), m = await manager(s, 60_000), { persist } = m.servers; let writes = 0, go; const stuck = new Promise(r => { go = r; }); s.first.unshift(() => go());
+  m.servers.persist = (...args) => ++writes === 1 ? persist(...args) : stuck; // the daemon gets no further than its first record
+  m.open().catch(() => {}); const [server] = await until('started', () => s.calls('server').length && s.calls('server')); await sleep(200);
+  const [only] = JSON.parse(readFileSync(join(s.state, 'codex-servers.json'), 'utf8')).servers; assert.deepEqual(Object.keys(only.server), ['up']);
+  rmSync(join(s.state, 'daemon.json')); await reap(s.state, 'gone', 50); await until('ended', () => !alive(server.pid));
+});
+
+test('owned Codex server: a window that cannot be identified is an error, not a gap in the record', async t => {
+  const s = setup(t), m = await manager(s), bad = join(s.dir, 'bad'), { PATH } = process.env; mkdirSync(bad); writeFileSync(join(bad, 'ps'), '#!/bin/sh\nexit 1\n'); chmodSync(join(bad, 'ps'), 0o755);
+  process.env.PATH = `${bad}:${PATH}`; try { await assert.rejects(m.open({}, { pid: process.pid }), { code: 'WINDOW_UNKNOWN' }); } finally { process.env.PATH = PATH; }
+  assert.deepEqual(s.calls('server'), []);
+});
+
+test('owned Codex server: a new daemon with Codex turned off still ends what the last one left', async t => {
+  const s = setup(t), loaded = join(s.dir, 'loaded'); writeFileSync(loaded, '');
+  assert.equal((await s.run('agent-link codex hi', { FAKE_LOADED: loaded })).status, 7); const [server] = s.calls('server'); s.kill(s.daemon());
+  writeFileSync(join(s.state, 'config.json'), JSON.stringify({ codex: false, peers: false, grok: false }));
+  const daemon = spawn(process.execPath, ['dist/daemon.js'], { env: s.env, stdio: 'ignore' }); s.first.push(() => { daemon.kill(); return new Promise(r => daemon.once('exit', r)); });
+  await until('the new daemon', async () => (await s.status().catch(() => undefined))); await sleep(1500); assert.ok(alive(server.pid), 'not while a session is loaded');
+  assert.match((await s.run('agent-link codex hi')).err, /Codex is turned off/);
+  rmSync(loaded); await until('ended', () => !alive(server.pid));
+});
+
+test('owned Codex server: one that died while no daemon ran is started again for its open window', async t => {
+  const s = setup(t), hold = join(s.dir, 'hold'), was = process.env.FAKE_LOG; writeFileSync(hold, ''); process.env.FAKE_LOG = s.env.FAKE_LOG; s.first.push(() => { if (was === undefined) delete process.env.FAKE_LOG; });
+  const window = spawn('/bin/sleep', ['60'], { stdio: 'ignore' }); s.first.push(() => window.kill('SIGKILL'));
+  const first = await manager(s), { pid, proxy } = await first.open({}, { pid: window.pid }); await first.close(); assert.ok(alive(pid)); s.kill(pid); await until('dead', () => !alive(pid));
+  const second = await manager(s, 60_000); await second.servers.adopt(); assert.ok(lstatSync(proxy).isSocket(), 'the window finds its proxy'); assert.deepEqual(await second.servers.using(), ['1 open Codex window']);
+  const p = tui(s, proxy, hold); s.first.push(() => p.kill('SIGKILL')); await until('a server for it', () => second.servers.list()[0]?.linked === 1); rmSync(hold);
 });
 
 test('owned Codex server: its name follows account and version', async t => {
