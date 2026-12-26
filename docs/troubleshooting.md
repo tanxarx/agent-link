@@ -34,7 +34,7 @@ read (`CLAUDE_UNREADABLE`, `CLAUDE_SETTINGS_UNREADABLE`, and for what `agent-lin
 | Still the old version after an update | `OLD_DAEMON`, `SERVICE_OTHER_INSTALL` | `agent-link restart` |
 | A message was accepted, and nothing came back | `MAIL_AWAITING_APPROVAL`, `MAIL_UNCERTAIN`, `MAIL_EXPIRED`, `MAIL_FAILED` | See [below](#what-a-messages-state-means) |
 | Ubuntu on Windows (WSL2) | `PROGRAM_ON_WINDOWS`, `STATE_ON_WINDOWS`, `SESSION_ON_WINDOWS` | [Platforms](platforms.md#rules-for-wsl2) |
-| Something that `agent-link setup` made is gone, or is not as setup made it | `SETUP_GONE`, `SETUP_CHANGED` | See [below](#what-setup-made) |
+| Something that `agent-link setup` made is gone, or is not as setup made it | `SETUP_GONE`, `SETUP_CHANGED`, `SETUP_COPY` | See [below](#what-setup-made) |
 | Doctor itself could not finish | `CHECK_FAILED` | Report it |
 
 ## Claude Code is open and does not answer
@@ -56,6 +56,8 @@ Claude Code asks. If you or your organisation turned messages off, agent-link le
   else setup made.
 - **Changed** (`SETUP_CHANGED`, marked `·`): your version counts. Setup and uninstall leave it as it is, and nothing needs attention. The settings file is the usual
   case, because you may [change it](configuration.md).
+- **A copy** (`SETUP_COPY`, marked `·`): before setup changes Codex's `config.toml`, it copies that file into the state directory. The copy is gone or was changed.
+  Nothing needs it.
 - **Not run** (`SETUP_NOT_RUN`, marked `·`): agent-link works without setup. What setup would do is in [Setup and uninstall](setup.md).
 
 ## What a message's state means

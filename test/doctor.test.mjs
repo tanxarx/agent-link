@@ -417,6 +417,12 @@ test('setup: doctor says when it has not run, what of it is gone or changed, and
   assert.ok(now.out.includes(`· the file ${config} is not as agent-link setup made it`)); for (const x of now.checks) assert.ok(x.action && x.verify, x.code);
   assert.equal((await h.run(['setup', '--yes'])).status, 0);
   now = await of(); assert.deepEqual(now.checks.map(x => x.code), ['SETUP_CHANGED'], 'setup made the link again and left the settings alone');
+  // The copy of the user's configuration that setup made before it added the entry.
+  mkdirSync(join(h.home, '.codex'), { recursive: true }); writeFileSync(join(h.home, '.codex/config.toml'), 'model = "mine"\n'); writeFileSync(config, '{ "grok": false, "codex": { "server": "own" } }');
+  assert.equal((await h.run(['setup', '--yes', '--codex-config'])).status, 0); now = await of(); assert.deepEqual(now.checks.map(x => x.code), ['SETUP_CHANGED']);
+  const copy = JSON.parse(readFileSync(record, 'utf8')).entries.find(e => e.kind === 'block').backups[0].path;
+  appendFileSync(copy, '# mine\n'); now = await of(); assert.deepEqual(now.checks.map(x => [x.code, x.level]).sort(), [['SETUP_CHANGED', 'info'], ['SETUP_COPY', 'info']]); assert.match(now.out, /was changed since/);
+  rmSync(copy); now = await of(); assert.ok(now.out.includes(`${copy}, which agent-link setup made before it changed that file, is gone`), now.out);
   // A record that cannot be used is a check that could not be made, with the reason, on screen and in the report.
   for (const [text, why] of [['{', /is not the record that agent-link setup writes/], ['{"format":2}', /was written by a newer agent-link/]]) {
     writeFileSync(record, text); now = await of();
