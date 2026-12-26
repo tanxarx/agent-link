@@ -4,15 +4,15 @@ import { spawn } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { cases } from '../.github/partition.mjs';
-import { jobs, plan } from '../.github/plan.mjs';
+import { jobs, notOnLinux, plan } from '../.github/plan.mjs';
 
 test('CI: partitions cover new and repeated cases exactly once, and ordinary imports run them all', () => {
   // Exercise the actual matrix, including a missing machine, a new file and more cases than fit evenly.
   const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
   const parts = [...workflow.matchAll(/^ +part: \[([^\]]+)\]/gm)].flatMap(m => m[1].split(/,\s*/));
-  assert.deepEqual(parts.sort(), [...jobs].sort());
+  assert.deepEqual(parts.sort(), [...jobs, 'linux'].sort());
   const files = [...readdirSync('test'), 'a new file.test.mjs'];
-  const inputs = parts.flatMap(part => plan(part, files));
+  const inputs = jobs.flatMap(part => plan(part, files));
   const register = lane => {
     const seen = [];
     const url = 'file:///test/example.test.mjs' + (lane ? '?part=' + lane : '');
@@ -31,23 +31,45 @@ test('CI: partitions cover new and repeated cases exactly once, and ordinary imp
   for (const bad of ['1/1', '-1/2', '0/0', 'wrong']) assert.throws(() => register(bad));
 });
 
-test('CI: a test that hangs is named in the log while it hangs, and what came before it is there', { skip: process.platform === 'win32' }, async t => {
+/** The workflow's own test step in a folder with these test files. `log()` is what has come out so far. */
+function step(t, part, files, env = {}) {
   mkdirSync('.build/runtime', { recursive: true, mode: 0o700 });
   const dir = mkdtempSync(resolve('.build/runtime/ci-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
   cpSync('.github', join(dir, '.github'), { recursive: true }); mkdirSync(join(dir, 'test'));
-  writeFileSync(join(dir, 'test/a.test.mjs'), "import { test } from 'node:test'; test('quick', () => {});");
-  // Two hanging files: node --test prints nothing of the later one, and of neither which test has started.
-  for (const [file, name] of [['b', 'first hang'], ['c', 'second hang']])
-    writeFileSync(join(dir, `test/${file}.test.mjs`), `import { test } from 'node:test'; test('done before', () => {}); test('${name}', () => new Promise(() => setInterval(() => {}, 1000)));`);
-  // The workflow's own step, with its filter.
-  const step = /- name: Test\n +shell: bash\n +run: \|\n((?: {10}.*\n|\n)+)/.exec(readFileSync('.github/workflows/ci.yml', 'utf8'))[1].replaceAll('${{ matrix.part }}', 'other');
-  const { NODE_TEST_CONTEXT, ...env } = process.env; // this process's own runner
-  const run = spawn('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', step], { cwd: dir, detached: true, env: { ...env, AGENT_LINK_CI_QUIET: '500' }, stdio: ['ignore', 'pipe', 'inherit'] });
+  for (const [file, body] of Object.entries(files)) writeFileSync(join(dir, `test/${file}.test.mjs`), `import { test } from 'node:test'; ${body}`);
+  const script = /- name: Test\n +shell: bash\n +run: \|\n((?: {10}.*\n|\n)+)/.exec(readFileSync('.github/workflows/ci.yml', 'utf8'))[1].replaceAll('${{ matrix.part }}', part);
+  const { NODE_TEST_CONTEXT, ...rest } = process.env; // this process's own runner
+  const run = spawn('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], { cwd: dir, detached: true, env: { ...rest, ...env }, stdio: ['ignore', 'pipe', 'inherit'] });
   t.after(() => { try { process.kill(-run.pid, 'SIGKILL'); } catch {} });
   let log = ''; run.stdout.on('data', d => { log += d; });
-  const named = name => new RegExp(`^# Still running after \\d+ s: ${name}$`, 'm').test(log);
+  return { run, log: () => log, exit: new Promise(done => run.once('close', done)) };
+}
+
+for (const part of ['other', 'linux']) test(`CI: a test that hangs is named in the log of ${part} while it hangs, and what came before it is there`, async t => {
+  // Two hanging files: node --test prints nothing of the later one, and of neither which test has started.
+  const hang = name => `test('done before', () => {}); test('${name}', () => new Promise(() => setInterval(() => {}, 1000)));`;
+  const { run, log } = step(t, part, { a: "test('quick', () => {});", b: hang('first hang'), c: hang('second hang') }, { AGENT_LINK_CI_QUIET: '500' });
+  const named = name => new RegExp(`^# Still running after \\d+ s: ${name}$`, 'm').test(log());
   for (const end = Date.now() + 30_000; Date.now() < end && !(named('b.test.mjs: first hang') && named('c.test.mjs: second hang')); ) await new Promise(r => setTimeout(r, 50));
   // Read while everything still runs, so nothing here was flushed by an exit.
-  assert.equal(run.exitCode, null); assert.ok(named('b.test.mjs: first hang') && named('c.test.mjs: second hang'), log);
-  assert.match(log, /^ok 1 - quick$/m); assert.doesNotMatch(log, /running after \d+ s: a\.test/);
+  assert.equal(run.exitCode, null); assert.ok(named('b.test.mjs: first hang') && named('c.test.mjs: second hang'), log());
+  assert.match(log(), /^ok 1 - quick$/m); assert.doesNotMatch(log(), /running after \d+ s: a\.test/);
+});
+
+test('CI: a job passes only when every test passed; the Linux job may also skip one, with a printed reason', async t => {
+  const good = "test('good', () => {});", cases = [['other', good, 0], ['other', `${good} test('bad', () => { throw new Error('no'); });`, 1],
+    ['other', `${good} test('left out', { skip: 'a reason' }, () => {});`, 1], ['linux', `${good} test('left out', { skip: 'a reason' }, () => {});`, 0],
+    ['linux', `${good} test('left out', { skip: true }, () => {});`, 1], ['linux', `${good} test('bad', () => { throw new Error('no'); });`, 1]];
+  for (const [part, body, code] of cases) {
+    const s = step(t, part, { a: body });
+    assert.equal(await s.exit, code, `${part}: ${body}\n${s.log()}`);
+  }
+});
+
+test('CI: the Linux job runs every test file, a new one too, except those left out by name for a reason', () => {
+  const files = [...readdirSync('test').filter(f => f.endsWith('.test.mjs')), 'a new file.test.mjs'], run = plan('linux', files).map(i => i.file);
+  assert.deepEqual([...run, ...notOnLinux.keys()].sort(), files.sort(), 'each file once, and no reason for a file that is gone');
+  for (const [file, reason] of notOnLinux) assert.ok(reason.length > 20, file);
+  for (const core of ['messaging', 'linux', 'router', 'codex-proxy', 'stubs', 'peer-deliver', 'cli', 'lock-daemon', 'mcp']) assert.ok(run.includes(`${core}.test.mjs`), core);
+  assert.doesNotMatch(readFileSync('.github/workflows/ci.yml', 'utf8'), /secrets\./);
 });

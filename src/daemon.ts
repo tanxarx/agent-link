@@ -6,11 +6,11 @@ import { fileURLToPath } from 'node:url';
 import { isEntry } from './entry.js';
 import { Store } from './store.js';
 import { Router } from './router.js';
-import { listen, privateDirectory, removeOwnedSocket } from './ipc.js';
+import { checkSocketPath, listen, privateDirectory, removeOwnedSocket } from './ipc.js';
 import { stateDir, toolSocket } from './paths.js';
 import { admittedFile } from './admitted.js';
 import { Codex } from './codex.js';
-import { Peers } from './peers.js';
+import { Peers, chooseSocketDir, claudeSocketDirs } from './peers.js';
 import { Stubs } from './stubs.js';
 import { acquireLock } from './lock.js';
 import { Grok, type GrokOptions } from './grok.js';
@@ -53,8 +53,10 @@ export async function startDaemon(settings: DaemonSettings = {}) {
   const limits = { ...DEFAULT_LIMITS, ...settings.limits };
   const cadence = settings.tickMs, tickMs = cadence ?? 300;
   const admitted = settings.admitted ?? admittedFile(dir);
+  checkSocketPath(socket);
   await privateDirectory(dir);
   const config = await configuration(dir);
+  if (config.codex !== false) checkSocketPath(join(dir, 'codex.sock'));
   const lock = await acquireLock(dir);
   let store: Store | undefined; let router: Router | undefined;
   let peers: Peers | undefined; let stubs: Stubs | undefined; let codex: Codex | undefined; let grok: Grok | undefined;
@@ -87,15 +89,8 @@ export async function startDaemon(settings: DaemonSettings = {}) {
     const service = store.join({ native: 'agent-link-status', harness: 'service', name: 'agent-link', cwd: process.cwd(), binding: 'local-service', seen: Date.now() });
     if (config.peers !== false) {
       const registry = config.peers?.registry ?? join(homedir(), '.claude', 'sessions');
-      const dirs = [join(tmpdir(), 'cc-socks'), `/tmp/cc-socks`, `/tmp/cc-socks-${process.getuid?.()}`];
-      let socketDir = config.peers?.socketDir;
-      if (!socketDir) {
-        for (const dir of dirs) {
-          const stat = await lstat(dir).catch(() => undefined);
-          if (stat?.isDirectory() && stat.uid === process.getuid?.() && !(stat.mode & 0o077)) { socketDir = dir; break; }
-        }
-        socketDir ??= `/tmp/cc-socks-${process.getuid?.()}`;
-      }
+      const dirs = claudeSocketDirs(process.env, tmpdir(), process.getuid?.());
+      const socketDir = config.peers?.socketDir ?? await chooseSocketDir(process.env, dirs, process.getuid?.());
       peers = new Peers(store, registry, [...dirs, socketDir], id => stubs?.socket(id), () => projection);
       stubs = new Stubs(router, peers, registry, socketDir);
       router.adapters.set('claude', peers); router.adapters.set('pi', peers);

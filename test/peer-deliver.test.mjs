@@ -17,6 +17,7 @@ import { setImmediate as macrotask, setTimeout as sleep } from 'node:timers/prom
 import { Store } from '../dist/store.js';
 import { startDaemon } from '../dist/daemon.js';
 import { Peers, processStart } from '../dist/peers.js';
+import { linux } from './platform.mjs';
 
 const NO_STUB = { state: 'refused', reason: 'sender has no live peer stub' };
 const GONE = { state: 'gone', reason: 'native peer binding is no longer live' };
@@ -79,7 +80,7 @@ test('recipient check: only the entry named by the binding is read, whatever the
   for (const pid of [target.pid, null, undefined, others[0].pid]) {
     work.length = 0; target.frames.length = 0;
     assert.deepEqual(await peers.deliver({ ...target.endpoint, pid }, message, 'hello'), { state: 'delivered' });
-    assert.deepEqual(work, [`stat ${target.pid}.json`, `read ${target.pid}.json`, 'stat b.sock', `ps ${target.pid}`,
+    assert.deepEqual(work, [`stat ${target.pid}.json`, `read ${target.pid}.json`, 'stat b.sock', ...(linux ? [] : [`ps ${target.pid}`]),
       'connect b.sock', 'connect b.sock'], `pid field ${pid}: one entry, one probe, one frame`);
     assert.equal(target.frames.length, 1);
     const [frame] = target.frames;
@@ -129,8 +130,9 @@ test('recipient check: a binding that does not begin with a pid and a colon read
 
 // Each case starts from a recipient that was just delivered to and breaks one thing. The endpoint keeps its binding.
 const INVALID = {
-  'entry writable by the group': p => fs.chmod(p.file, 0o620),
-  'entry writable by others': p => fs.chmod(p.file, 0o602),
+  // Only where someone else can reach it: Claude leaves its entry group-writable on a system whose umask is 002.
+  'entry writable by the group, in a folder it can enter': async (p, f) => { await fs.chmod(p.file, 0o620); await fs.chmod(f.registry, 0o710); },
+  'entry writable by others, in a folder they can enter': async (p, f) => { await fs.chmod(p.file, 0o602); await fs.chmod(f.registry, 0o701); },
   'entry is a symbolic link': async p => { await fs.rename(p.file, `${p.file}.real`); await fs.symlink(`${p.file}.real`, p.file); },
   'entry is missing': p => fs.rm(p.file),
   'entry is not JSON': p => fs.writeFile(p.file, '{'),

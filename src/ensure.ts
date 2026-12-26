@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
-import { open } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { open, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -17,12 +18,20 @@ export async function ensureDaemon(): Promise<string> {
     const daemon = spawn(process.execPath, [fileURLToPath(new URL('./daemon.js', import.meta.url))], {
       detached: true, stdio: ['ignore', log.fd, log.fd], env: process.env,
     });
+    let ended = false; daemon.once('exit', () => { ended = true; });
     daemon.on('error', error => console.error(String(error))); daemon.unref(); await log.close();
     for (let i = 0; i < 100; i++) {
       try { status = await call(toolSocket(), { method: 'status' }, 500); break; }
       catch { await sleep(100); }
+      // It gave up, and no other daemon (one started at the same moment) holds the state directory: nothing will answer.
+      if (ended && !existsSync(join(stateDir(), 'daemon.json'))) break;
     }
   }
-  if (!status?.proxy) throw new Error(`Codex proxy unavailable; inspect ${join(stateDir(), 'daemon.log')}`);
+  if (!status) {
+    // The daemon's own last words (for example that `ps` cannot run here) are the useful part.
+    const last = (await readFile(join(stateDir(), 'daemon.log'), 'utf8').catch(() => '')).trim().split('\n').at(-1);
+    throw new Error(`the agent-link daemon did not start${last ? `: ${last}` : ''}\nFull log: ${join(stateDir(), 'daemon.log')}`);
+  }
+  if (!status.proxy) throw new Error(`Codex proxy unavailable; inspect ${join(stateDir(), 'daemon.log')}`);
   return status.proxy;
 }

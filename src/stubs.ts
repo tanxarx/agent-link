@@ -8,7 +8,7 @@ import { processStart, stripEnvelope } from './peers.js';
 import type { Peers } from './peers.js';
 import { Router } from './router.js';
 import type { Endpoint } from './store.js';
-import { removeOwnedSocket, privateDirectory } from './ipc.js';
+import { checkSocketPath, removeOwnedSocket, privateDirectory } from './ipc.js';
 
 type Stub = { endpoint: Endpoint; socket: string; inode: number; server: Server; anchor: ChildProcess; registry: string; owner: string };
 // The real PID a stub's registry entry names. It only blocks on our pipe, so it exits when the daemon ends the pipe or dies.
@@ -40,6 +40,7 @@ export class Stubs {
     try {
       // Never unlink or overwrite an existing process/socket, even one with our chosen name.
       if (await lstat(socket).then(() => true, () => false)) throw new Error(`stub socket collision: ${socket}`);
+      checkSocketPath(socket);
       server = createServer(conn => {
         let buffer = ''; conn.setEncoding('utf8'); conn.setTimeout(5000, () => conn.destroy()); conn.on('error', () => {});
         conn.on('data', chunk => {

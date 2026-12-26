@@ -15,7 +15,7 @@
     "dist/pane-session.js", "dist/paths.js", "dist/peer-pid.js", "dist/peers.js", "dist/procs.js", "dist/router.js",
     "dist/rpc.js", "dist/spawn.js", "dist/stop.js", "dist/store.js", "dist/stubs.js", "dist/version.js",
     "dist/workers.js",
-    "commit.json", "skills/agent-link/SKILL.md", "docs/compatibility.md", "docs/launcher.md", "docs/owner-api.md", "docs/spawn.md", "CHANGELOG.md", "THIRD_PARTY.md"
+    "commit.json", "skills/agent-link/SKILL.md", "docs/compatibility.md", "docs/launcher.md", "docs/owner-api.md", "docs/platforms.md", "docs/spawn.md", "docs/wsl2-check.md", "CHANGELOG.md", "THIRD_PARTY.md"
   ],
   "scripts": {
     "prepack": "node scripts/prepack.mjs", "postpack": "node scripts/prepack.mjs --clean",

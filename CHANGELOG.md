@@ -13,6 +13,9 @@ Not released yet.
   what an installed copy needs. It is not on the npm registry yet: the README shows how to install it from a packed file.
 - **`agent-link --version`.** A build that is not exactly a release also names its commit.
 - **`agent-link stop`** stops the daemon that your state directory's own record names, and nothing else.
+- **Messaging on Linux.** agent-link finds Claude Code sessions on Linux, and its messaging tests run on Ubuntu for every change. Real
+  sessions inside WSL2 have not been tried: WSL2 verification is pending. [Platforms](docs/platforms.md) says what works where, and
+  [the WSL2 check](docs/wsl2-check.md) is the run that is missing.
 - **First setup on macOS** in the README works on any Mac: plain Terminal, any folder, no Superset. It separates what is required
   from what is optional and shows a first request in both directions.
 
@@ -30,6 +33,11 @@ Not released yet.
 - An answer that finished just before the next message arrived could be lost ([#35](https://github.com/tanxarx/agent-link/pull/35)).
 - When forwarding that answer failed, it was dropped and the sender got an expiry notice instead. It is now tried again until it is
   recorded once, and the request is never run a second time ([#46](https://github.com/tanxarx/agent-link/pull/46)).
+
+- `agent-link spawn` waited 90 seconds and failed on systems other than macOS. It now says at once that worker spawning is macOS-only,
+  and creates nothing.
+- When the daemon could not start, `agent-link ensure` only named a log file. It now gives the reason, for example that `ps` cannot run.
+- A state directory whose path is too long for a socket is refused with that reason.
 
 ### Changed
 

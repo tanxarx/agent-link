@@ -31,10 +31,10 @@ jobs:
           # The package as npm would publish it. Packing builds dist/ from clean, so the suite below tests the same JS.
           npm pack --pack-destination "$RUNNER_TEMP"
           # The locked packages are pure JS. If a platform-specific dependency arrives, send
-          # only the source tree and let each Mac perform its own native install and build.
+          # only the source tree and let each test machine perform its own native install and build.
           inputs=()
           if node .github/portable.mjs; then
-            # The macOS tests exercise the built JS. Drop the compiler and type declarations after checking.
+            # The tests exercise the built JS. Drop the compiler and type declarations after checking.
             npm prune --omit=dev --offline --ignore-scripts --no-audit --no-fund
             inputs=(dist node_modules)
           fi
@@ -193,21 +193,19 @@ jobs:
       - name: Test
         shell: bash
         run: |
-          # Keep names, timings and diagnostics. Large bursts of redundant TAP lines have been
-          # truncated in hosted logs. Check completeness here before the log leaves the runner.
           # Explicit bash also sets pipefail, so a failing test process still fails the job.
-          # Flush each line: awk keeps output for a pipe back, and a cancelled job loses what it holds.
-          node .github/test.mjs "${{ matrix.part }}" | awk '
-            /^# tests / { total = $3 }
-            /^# pass / { passed = $3 }
-            /^# Subtest: / || /^  (---|\.\.\.|type: )/ { next }
-            { print; fflush() }
-            END {
-              if (total < 1 || passed != total) {
-                print "Expected every registered test to pass, got " (passed + 0) " of " (total + 0)
-                exit 1
-              }
-            }'
+          node .github/test.mjs "${{ matrix.part }}" | node .github/log.mjs "${{ matrix.part }}"
+
+  # The messaging core on Linux, from the same archive. No WSL2 machine is involved: see docs/platforms.md.
+  linux:
+    needs: build
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        part: [linux]
+    steps: *test-steps
 
   spawn:
     needs: [build, tmux]

@@ -3,7 +3,8 @@
 What this version of agent-link was checked with, and what to do when your Codex is refused. Package version and commit:
 `agent-link --version`.
 
-**Platforms:** macOS preview. WSL2 verification pending. Native Windows and WSL1 are not supported.
+**Platforms:** macOS preview. WSL2 verification pending. [Platforms](platforms.md) says what works where. Everything below was checked
+on macOS.
 
 ## Codex
 

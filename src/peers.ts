@@ -1,24 +1,53 @@
 // Claude peer wire format derived from pi-claude-link (MIT); see THIRD_PARTY.md.
 import { readdir, readFile, lstat } from 'node:fs/promises';
-import { join, dirname, resolve } from 'node:path';
+import { join, dirname, isAbsolute, resolve } from 'node:path';
 import { connect } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { Store, type Endpoint, type Message, type Candidate } from './store.js';
 import type { Adapter, Delivery } from './router.js';
+import { readStat } from './identity.js';
 
 export type Peer = { pid: number; sessionId: string; name: string; cwd: string; sock: string; procStart: string; harness: 'pi' | 'claude'; status: string };
+const psStart = (pid: number, env: NodeJS.ProcessEnv) => execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env }).trim();
+/** A process's start as Claude Code writes it in its registry: on Linux the kernel's tick count, elsewhere a UTC date. */
 export function processStart(pid: number): string | undefined {
   if (!Number.isSafeInteger(pid) || pid <= 0) return;
-  try { return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }).trim() || undefined; }
+  if (process.platform === 'linux') return readStat(pid)?.ticks;
+  try { return psStart(pid, { ...process.env, TZ: 'UTC' }) || undefined; }
   catch { return; }
 }
-function startMatches(pid: number, claimed: string, utc: string): boolean {
-  if (claimed === utc) return true;
+function startMatches(pid: number, claimed: string, own: string): boolean {
+  if (claimed === own) return true;
+  if (process.platform === 'linux') {
+    // A tick count that differs is another process. pi-claude-link writes a date on every system.
+    if (/^\d+$/.test(claimed)) return false;
+    try { if (claimed === psStart(pid, { ...process.env, TZ: 'UTC' })) return true; } catch { return false; }
+  }
   // Claude stores UTC; pi-claude-link historically inherited the process timezone.
   // Verify that exact local representation too, never treat an arbitrary date as a live PID.
-  try { return claimed === execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' }).trim(); }
+  try { return claimed === psStart(pid, process.env); }
   catch { return false; }
+}
+/** Where Claude Code puts its session sockets, in its own order: $XDG_RUNTIME_DIR (set in most Linux logins, WSL included),
+ * $CLAUDE_CODE_TMPDIR or the temp folder, and /tmp/cc-socks-<uid> when those cannot be used. The daemon may have been started
+ * without the variable a session has, so the usual Linux runtime folder is listed by its path too. */
+export function claudeSocketDirs(env: NodeJS.ProcessEnv, tmp: string, uid: number | undefined, platform: NodeJS.Platform = process.platform): string[] {
+  const bases = [env.XDG_RUNTIME_DIR, env.CLAUDE_CODE_TMPDIR, tmp, platform === 'linux' ? `/run/user/${uid}` : undefined, '/tmp'];
+  return [...new Set([...bases.filter((b): b is string => !!b && isAbsolute(b)).map(b => join(b, 'cc-socks')), `/tmp/cc-socks-${uid}`])];
+}
+/** The folder for agent-link's own sockets: the first of those that is already there and private, so that Claude finds a
+ * peer's socket beside its own. A runtime folder is private by definition, so there it is made when Claude has not yet. */
+export async function chooseSocketDir(env: NodeJS.ProcessEnv, dirs: string[], uid: number | undefined): Promise<string> {
+  const own = async (path: string) => { const s = await lstat(path).catch(() => undefined); return !!s?.isDirectory() && s.uid === uid && !(s.mode & 0o077); };
+  // Claude does not use a folder that would make a socket path longer than 103 bytes, on any system.
+  const short = dirs.filter(dir => Buffer.byteLength(join(dir, '4194304.sock')) <= 103);
+  for (const dir of short) {
+    if (await own(dir)) return dir;
+    if (env.XDG_RUNTIME_DIR && dir === join(env.XDG_RUNTIME_DIR, 'cc-socks') && await own(dirname(dir)) &&
+      !await lstat(dir).catch(() => undefined)) return dir;
+  }
+  return `/tmp/cc-socks-${uid}`;
 }
 export async function socketAlive(socket: string): Promise<boolean> {
   return new Promise(resolve => {
@@ -30,6 +59,7 @@ export async function socketAlive(socket: string): Promise<boolean> {
 export async function scanPeers(registry: string, allowedDirs: string[], rejected?: (row: Omit<Candidate, 'since'>) => void): Promise<Peer[]> {
   return readPeers(registry, allowedDirs, await readdir(registry).catch(() => []), rejected);
 }
+const privateFolder = async (dir: string) => { const s = await lstat(dir); return s.isDirectory() && s.uid === process.getuid?.() && !(s.mode & 0o077); };
 /** Reads and validates the named registry files only; the registry is not listed. */
 async function readPeers(registry: string, allowedDirs: string[], files: string[], rejected?: (row: Omit<Candidate, 'since'>) => void): Promise<Peer[]> {
   const rows: Peer[] = [];
@@ -41,7 +71,8 @@ async function readPeers(registry: string, allowedDirs: string[], files: string[
       ...(typeof input?.sessionId === 'string' ? { native: input.sessionId } : {}), code, reason });
     try {
       const f = join(registry, file); const stat = await lstat(f);
-      if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o022)) { refuse('UNSAFE_REGISTRY', 'registry entry is not a safe file owned by this user'); continue; }
+      // Claude writes its entry with the user's umask (group-writable on Ubuntu) in a folder only the user can enter.
+      if (!stat.isFile() || stat.uid !== process.getuid?.() || ((stat.mode & 0o022) && !await privateFolder(registry))) { refuse('UNSAFE_REGISTRY', 'registry entry is not a safe file owned by this user'); continue; }
       const e = input = JSON.parse(await readFile(f, 'utf8'));
       if (e.entrypoint === 'agent-link') continue;
       if (String(e.pid) !== file.slice(0, -5) || !e.sessionId || e.peerProtocol !== 1) { refuse('INVALID_REGISTRY', 'PID/session/protocol does not match the registry entry'); continue; }

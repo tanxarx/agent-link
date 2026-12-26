@@ -5,9 +5,13 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { plan } from './plan.mjs';
+import { notOnLinux, plan } from './plan.mjs';
 
 const inputs = plan(process.argv[2], readdirSync('test').sort());
+if (process.argv[2] === 'linux') {
+  console.log(`# Linux: ${inputs.length} test files run here, ${notOnLinux.size} do not:`);
+  for (const [file, reason] of notOnLinux) console.log(`# not run: ${file}: ${reason}`);
+}
 mkdirSync('.build', { recursive: true });
 const scratch = mkdtempSync('.build/ci-');
 const quiet = Number(process.env.AGENT_LINK_CI_QUIET ?? 120_000);
@@ -24,7 +28,7 @@ try {
     writeFileSync(path, [running.href, pathToFileURL(resolve('test', file)).href + (lane ? '?part=' + lane : '')].map(url => `import ${JSON.stringify(url)};\n`).join(''));
     return path;
   });
-  const concurrency = process.argv[2] === 'other' ? 4 : 5;
+  const concurrency = ['other', 'linux'].includes(process.argv[2]) ? 4 : 5;
   const child = spawn(process.execPath, ['--test', '--test-reporter=tap', '--test-concurrency=' + concurrency, ...paths], { stdio: 'inherit' });
   process.exitCode = await new Promise((done, fail) => { child.once('error', fail); child.once('exit', code => done(code ?? 1)); });
 } finally {
