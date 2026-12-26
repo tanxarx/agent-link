@@ -94,6 +94,7 @@ The second repair machine also runs the CLI tests. The two large socket suites s
 with a four-process limit. Each Mac uses its preinstalled Node 22 if
 there is a single complete installation meeting the engine requirement, with `setup-node` as a fallback.
 `other` picks up every test file without an explicit assignment in [the plan](.github/plan.mjs).
+A test that has been running for two minutes is named in the log ("Still running after"), so a job that hangs says where.
 CI has no secrets, and its logs are public. It does not
 replace the live checks, the review or a rehearsal: they need the owner's Codex, Claude or saved state. A test that
 passes here and fails there is often a time limit, since those machines are slower: find out why before raising it. "The

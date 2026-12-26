@@ -196,11 +196,12 @@ jobs:
           # Keep names, timings and diagnostics. Large bursts of redundant TAP lines have been
           # truncated in hosted logs. Check completeness here before the log leaves the runner.
           # Explicit bash also sets pipefail, so a failing test process still fails the job.
+          # Flush each line: awk keeps output for a pipe back, and a cancelled job loses what it holds.
           node .github/test.mjs "${{ matrix.part }}" | awk '
             /^# tests / { total = $3 }
             /^# pass / { passed = $3 }
             /^# Subtest: / || /^  (---|\.\.\.|type: )/ { next }
-            { print }
+            { print; fflush() }
             END {
               if (total < 1 || passed != total) {
                 print "Expected every registered test to pass, got " (passed + 0) " of " (total + 0)
