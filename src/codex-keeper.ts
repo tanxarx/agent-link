@@ -7,21 +7,22 @@
 //   When its child has ended, for whatever reason, it clears its folder and ends too.
 //
 //   It never signals anything but its own child, by the handle it holds. It removes nothing but the link that its child made, if it
-//   is still the same one and nothing answers there, and its own folder, if that is empty then.
+//   is still the same one and nothing answers there, and its own folder, if that is the same one and empty then.
 //
 // usage: codex-keeper.js <start of the folder's path> <codex program> [app-server options...]     its output on stdout: one JSON line
 import { spawn } from 'node:child_process';
 import type { Stats } from 'node:fs';
-import { lstat, mkdtemp, rmdir, unlink } from 'node:fs/promises';
+import { lstat, mkdtemp } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { LINGER_MS, threads } from './app-server.js';
+import { removeMade } from './ipc.js';
 import { socketAlive } from './peers.js';
 
 const START_MS = 20_000, linger = Number(process.env.AGENT_LINK_LINGER_MS ?? LINGER_MS);
 const [prefix, program, ...options] = process.argv.slice(2) as [string, string, ...string[]];
-const folder = await mkdtemp(prefix), socket = join(folder, 's');
+const folder = await mkdtemp(prefix), made = await lstat(folder), socket = join(folder, 's');
 process.stdout.on('error', () => {}); // the daemon is gone
 const tell = (what: object) => process.stdout.write(JSON.stringify(what) + '\n');
 
@@ -34,9 +35,8 @@ const ended = new Promise<void>(resolve => {
     if (!link) tell({ failed: why });
     // Codex removes its link when it closes. One that was killed leaves it. If something still answers there, the child was only a
     // script around a Codex that goes on: its link stays, and the daemon says so.
-    const left = await socketAlive(socket) ? undefined : await lstat(socket).catch(() => undefined);
-    if (link && left?.ino === link.ino && left.birthtimeMs === link.birthtimeMs) await unlink(socket).catch(() => {});
-    await rmdir(folder).catch(error => console.error(`agent-link: left ${folder} alone: ${String(error)}`));
+    if (!await socketAlive(socket)) await removeMade(socket, link);
+    if (!await removeMade(folder, made)) console.error(`agent-link: left ${folder} alone: it is not empty, or not the one that was made`);
     resolve();
   };
   server.once('error', error => finish(String(error)));
@@ -52,7 +52,7 @@ function end() {
 }
 async function orphaned() {
   for (const until = Date.now() + linger; link && !over && !ending && Date.now() < until; await sleep(1000))
-    if (await threads(socket).then(t => t.working === 0, () => false)) break; // no answer: it may be working, so it gets its time
+    if (await threads(socket).then(t => !t.working.length, () => false)) break; // no answer: it may be working, so it gets its time
   await end();
 }
 let said = '';

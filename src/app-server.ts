@@ -15,12 +15,12 @@ export const serverVersion = (socket: string): Promise<string | undefined> =>
   ask(socket, async (_, hello) => /^[^/]+\/(\d+\.\d+\.\d+[^\s();]*)/.exec(hello?.userAgent ?? '')?.[1]);
 /** `loaded`: threads in the server's memory; Codex unloads one about a minute after its last window left, and never while a turn
  * runs. `working`: the ones whose turn is running. `waiting`: the ones whose turn waits for a person (an approval, a question). */
-export const threads = (socket: string): Promise<{ loaded: number; working: number; waiting: number }> => ask(socket, async rpc => {
+export const threads = (socket: string): Promise<{ loaded: number; working: string[]; waiting: string[] }> => ask(socket, async rpc => {
   const { data } = await rpc.call('thread/loaded/list', {}, 5000);
-  let working = 0, waiting = 0;
+  const working: string[] = [], waiting: string[] = [];
   for (const threadId of data) {
     const status = (await rpc.call('thread/read', { threadId }, 5000)).thread?.status;
-    if (status?.type === 'active') if (status.activeFlags?.length) waiting++; else working++;
+    if (status?.type === 'active') (status.activeFlags?.length ? waiting : working).push(threadId);
   }
   return { loaded: data.length, working, waiting };
 });

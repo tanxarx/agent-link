@@ -1,17 +1,17 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { lstat, open, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { lstat, open, readdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Codex } from './codex.js';
 import { admittedRange, codexAdmitted } from './admitted.js';
-import { LINGER_MS, threads } from './app-server.js';
+import { LINGER_MS, serverVersion, threads } from './app-server.js';
 import { ownServerEnv } from './codex-env.js';
 import { APIError } from './errors.js';
 import { observeAll, readStart, startSource, systemProbe } from './identity.js';
-import { checkSocketPath } from './ipc.js';
+import { checkSocketPath, removeMade } from './ipc.js';
 import type { Made } from './lock.js';
 import { socketAlive } from './peers.js';
 export { serverVersion } from './app-server.js';
@@ -19,11 +19,14 @@ export { serverVersion } from './app-server.js';
 /** What makes a server the right one for a launch. */
 type Which = { bin: string; version: string; home: string };
 /** A terminal's Codex process: the launcher, which became it. With its start time, so that a reused pid is not taken for it. */
-type Window = Which & { pid: number; start: string };
+type Window = Which & { real?: string; pid: number; start: string };
 /** A running server, as its keeper (src/codex-keeper.ts) reports it. The keeper is the only one that can end it: `end` asks it to,
  * and resolves to whether it did. `kept`: false once the keeper is gone although its server still answers. */
-type Server = { socket: string; pid: number; kept: boolean; end(): Promise<boolean>; release(): void };
-type Entry = Which & { name: string; proxy: string; env: NodeJS.ProcessEnv; server?: Server; starting?: Promise<Server>; failed?: number; used: number;
+type Server = { socket: string; pid: number; version: string; kept: boolean; end(): Promise<boolean>; release(): void };
+type Entry = Which & { name: string; proxy: string; env: NodeJS.ProcessEnv;
+  /** The release behind `bin` when it is a link to one, as Codex's own installer makes it. An update moves the link; a window that is
+   * open then still needs the release it runs. */
+  real?: string; server?: Server; starting?: Promise<Server>; failed?: number; used: number;
   /** Launches that are waiting for it. */
   opening: number;
   /** Until no server that an earlier daemon started for this can hold a session any more. */
@@ -42,8 +45,8 @@ const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const still = (list: Window[]) => { const seen = list.length ? observeAll(list) : []; return list.filter((_, i) => !['absent', 'different'].includes(seen[i])); };
 
 /** Starts a keeper and with it a server. Rejects with the reason when the server does not come up. */
-async function startServer(dir: string, tools: string, { bin, name }: Entry, env: NodeJS.ProcessEnv, gone: (server: Server) => void): Promise<Server> {
-  const file = join(dir, 'codex-server.log'), log = await open(file, 'a', 0o600), from = (await stat(file)).size;
+async function startServer(dir: string, tools: string, { bin: named, real, version, name }: Entry, env: NodeJS.ProcessEnv, gone: (server: Server) => void): Promise<Server> {
+  const bin = real && existsSync(real) ? real : named, file = join(dir, 'codex-server.log'), log = await open(file, 'a', 0o600), from = (await stat(file)).size;
   const set = (key: string, value: unknown) => ['-c', `mcp_servers.agent-link.${key}=${JSON.stringify(value)}`];
   // agent-link's tools come with the server, not from the user's config.toml. Nothing is pre-approved: Codex asks before it uses
   // one, as for any other server, and no approval, sandbox or hook setting is passed.
@@ -62,7 +65,7 @@ async function startServer(dir: string, tools: string, { bin, name }: Entry, env
     throw new APIError('CODEX_SERVER_FAILED', `the Codex app-server (${bin}) did not start: ${first.failed}${said ? `\n${said}` : ''}`);
   }
   const server: Server = {
-    socket: first.socket, pid: first.pid, kept: true,
+    socket: first.socket, pid: first.pid, version, kept: true,
     async end() {
       keeper.stdin!.end('end\n');
       return Promise.race([ended.then(async () => !await socketAlive(server.socket)), sleep(10_000, false, { ref: false })]);
@@ -94,7 +97,7 @@ export class CodexServers {
   constructor(readonly dir: string, readonly tools: string, readonly codex: Codex, readonly recordSocket: (path: string, made: Made) => Promise<void>,
     readonly keep = KEEP_MS) { this.file = join(dir, 'codex-windows.json'); }
 
-  list() { return [...this.entries.values()].map(e => ({ version: e.version, home: e.home, pid: e.server?.pid ?? null, linked: this.codex.linked(e.proxy) })); }
+  list() { return [...this.entries.values()].map(e => ({ version: e.server?.version ?? e.version, home: e.home, pid: e.server?.pid ?? null, linked: this.codex.linked(e.proxy) })); }
 
   /** `{ bin, version, home, env, pid }` from the launcher -> `{ proxy }`, the socket to connect the TUI to. `pid`: the launcher, which
    * becomes the TUI, so the daemon knows its window. */
@@ -105,20 +108,23 @@ export class CodexServers {
     if (!codexAdmitted(version, this.codex.admitted))
       throw new APIError('UNTESTED_VERSION', `Codex ${version} is outside the tested ${admittedRange(this.codex.admitted)} range`);
     const start = await this.startOf(pid), name = nameOf(which);
+    const real = await realpath(bin).then(path => path !== bin && basename(path) === basename(bin) ? { real: path } : {}, () => ({}));
     while (this.closing.has(name)) await this.closing.get(name);
     if (this.stopped || this.held) throw new APIError('STOPPING', 'the daemon is being stopped; try again');
     const other = this.entries.get(name);
     if (other && (other.bin !== bin || other.version !== version || other.home !== home))
       throw new APIError('CODEX_SERVER_MISMATCH', `the Codex server at ${name} is for Codex ${other.version} with the home ${other.home}, not for ${version} with ${home}; it is not shared`);
-    const window = start === undefined ? undefined : { ...which, pid, start };
+    const window = start === undefined ? undefined : { ...which, ...real, pid, start };
     if (window) this.windows.push(window);
     let entry: Entry | undefined;
     try {
       entry = other ?? await this.offer(which, env); entry.opening++;
-      entry.env = env; entry.failed = undefined;
+      Object.assign(entry, { env, real: undefined, ...real, failed: undefined });
+      // On record before it opens: a window that is not would find nothing to come back to after a restart.
+      await this.save().catch(error => { throw new APIError('CODEX_WINDOW_UNSAVED', `could not write ${this.file}, which open windows need when the daemon restarts: ${error instanceof Error ? error.message : String(error)}`); });
       if (entry.earlier && !await Promise.race([entry.earlier.then(() => true), sleep(8000, false, { ref: false })]))
         throw new APIError('CODEX_SERVER_ENDING', 'the agent-link daemon was restarted while a Codex turn was running; its Codex server ends when that turn is over, 10 minutes after the restart at the latest. Try again then');
-      await this.ready(entry); await this.save();
+      await this.ready(entry);
       return { proxy: entry.proxy };
     } catch (error) { this.windows = this.windows.filter(w => w !== window); throw error; }
     finally { if (entry) { entry.opening--; entry.used = Date.now(); } }
@@ -133,17 +139,17 @@ export class CodexServers {
   }
   /** The proxy socket for one kind of server. The server itself starts when the first window connects or a launch asks for it. */
   private offering = new Map<string, Promise<Entry>>();
-  private offer(which: Which, env: NodeJS.ProcessEnv): Promise<Entry> {
+  private offer(which: Which, env: NodeJS.ProcessEnv, real?: string): Promise<Entry> {
     const name = nameOf(which);
     let offered = this.offering.get(name);
     if (!offered) this.offering.set(name, offered = (async () => {
-      const entry: Entry = { ...which, name, env, proxy: join(this.dir, `cx-${name}`), used: Date.now(), opening: 0 };
+      const entry: Entry = { ...which, real, name, env, proxy: join(this.dir, `cx-${name}`), used: Date.now(), opening: 0 };
       checkSocketPath(entry.proxy); checkSocketPath(join(this.dir, `${folderOf(name)}XXXXXX`, 's'));
       entry.earlier = this.earlierEnded(name).catch(report).finally(() => { entry.earlier = undefined; }); // before anyone can connect
-      await this.recordSocket(entry.proxy, await this.codex.listen(entry.proxy, async () => {
+      await this.codex.listen(entry.proxy, async () => {
         if (entry.earlier) throw undefined; // the window tries again every second
         return (await this.ready(entry)).socket;
-      }));
+      }, this.recordSocket);
       this.entries.set(name, entry); return entry;
     })().finally(() => { this.offering.delete(name); }));
     return offered;
@@ -169,9 +175,17 @@ export class CodexServers {
     if (e.server) return Promise.resolve(e.server);
     if (e.starting) return e.starting;
     if (this.stopped || this.closing.has(e.name) || this.entries.get(e.name) !== e) return Promise.reject(new Error('the Codex server is being ended'));
-    if (e.failed && Date.now() - e.failed < 3000) return Promise.reject(new Error('the Codex server did not start'));
+    if (e.failed && Date.now() - e.failed < 3000) return Promise.reject(undefined); // said already
     return e.starting = startServer(this.dir, this.tools, e, e.env, server => { void this.lost(e, server); })
-      .then(server => { e.used = Date.now(); return e.server = server; }, error => { e.failed = Date.now(); throw error; })
+      .then(async server => {
+        // The program may have been updated since the version in the entry was read. An untested one would let the window in unlinked.
+        const runs = await serverVersion(server.socket).catch(() => undefined);
+        if (!codexAdmitted(runs, this.codex.admitted)) {
+          await server.end();
+          throw new APIError('UNTESTED_VERSION', `${e.bin} is now Codex ${runs ?? 'of an unknown version'}, outside the tested ${admittedRange(this.codex.admitted)} range, so the windows of ${e.version} cannot come back to it`);
+        }
+        server.version = runs!; e.used = Date.now(); return e.server = server;
+      }).then(server => server, error => { e.failed = Date.now(); throw error; })
       .finally(() => { e.starting = undefined; });
   }
   /** A keeper ended. Its server ended too, unless the keeper was killed or the server is behind a script that ended alone: then it is used for as long as it answers, and
@@ -186,38 +200,42 @@ export class CodexServers {
   async restore() {
     const file = await lstat(this.file).catch(error => { if (error.code !== 'ENOENT') throw error; }); if (!file) return;
     const text = file.isFile() ? await readFile(this.file, 'utf8') : ''; let list: any; try { list = JSON.parse(text).windows; } catch { /* below */ }
-    if (!Array.isArray(list) || !list.every(w => [w?.bin, w?.version, w?.home, w?.start].every(v => typeof v === 'string') && Number.isSafeInteger(w.pid))) {
-      report(`${this.file} is not a list of windows that this agent-link can read, so it was left alone; windows that are open now will not find their server after a restart`); return;
+    if (!Array.isArray(list) || !list.every(w => [w?.bin, w?.version, w?.home, w?.start, w?.real ?? ''].every(v => typeof v === 'string') && Number.isSafeInteger(w.pid))) {
+      report(`${this.file} is not a list of windows that this agent-link can read, so it was left alone; no window can be opened until it is moved away`); return;
     }
     this.made = file; this.saved = JSON.stringify(list); this.windows = still(list);
     // The first daemon's environment is not on disk; until the next launch, this daemon's own has to do.
-    for (const w of this.windows) if (!this.entries.has(nameOf(w))) await this.offer({ bin: w.bin, version: w.version, home: w.home }, { ...ownServerEnv(), CODEX_HOME: w.home }).catch(report);
-    await this.save();
+    for (const w of this.windows) if (!this.entries.has(nameOf(w))) await this.offer({ bin: w.bin, version: w.version, home: w.home }, { ...ownServerEnv(), CODEX_HOME: w.home }, w.real).catch(report);
+    await this.save().catch(this.unsaved);
   }
   private save(): Promise<void> {
-    return this.saving = this.saving.then(async () => {
+    return this.saving = this.saving.catch(() => {}).then(async () => {
       const windows = JSON.stringify(this.windows); if (windows === this.saved) return;
-      this.saved = windows; // also when it fails: said once for each change, not every few seconds
-      const temporary = `${this.file}.${randomBytes(6).toString('hex')}`;
-      await writeFile(temporary, `{"windows":${windows}}`, { mode: 0o600, flag: 'wx' });
+      const temporary = `${this.file}.${randomBytes(6).toString('hex')}`; let made: Made | undefined;
       try {
-        const made = await lstat(temporary), there = await lstat(this.file).catch(error => { if (error.code !== 'ENOENT') throw error; });
+        await writeFile(temporary, `{"windows":${windows}}`, { mode: 0o600, flag: 'wx' }); made = await lstat(temporary);
+        const there = await lstat(this.file).catch(error => { if (error.code !== 'ENOENT') throw error; });
         if (there && (there.ino !== this.made?.ino || there.birthtimeMs !== this.made.birthtimeMs)) throw new Error('another file is there, and it was left alone');
-        await rename(temporary, this.file); this.made = made;
-      } catch (error) { await unlink(temporary).catch(() => {}); throw error; }
-    }).catch(error => report(`could not write ${this.file}, so windows that are open now will not find their server after a restart: ${String(error)}`));
+        await rename(temporary, this.file); this.made = made; this.saved = windows;
+      } catch (error) { await removeMade(temporary, made); throw error; }
+    });
   }
+  /** Says once why the list is not up to date: the daemon tries again at every step. */
+  private said = '';
+  private unsaved = (error: unknown) => { if (this.said !== String(error)) report(`could not write ${this.file}: ${this.said = String(error)}`); };
   private of(e: Entry) { return this.windows.filter(w => nameOf(w) === e.name); }
 
   /** What `agent-link stop` would cut off here, besides the windows that are connected. Not being able to tell is an answer too. */
   async using(): Promise<string[]> {
     const cut: string[] = []; this.windows = still(this.windows);
-    for (const e of this.entries.values()) if (!this.codex.linked(e.proxy)) {
-      const open = this.of(e).length;
+    for (const e of this.entries.values()) {
+      const open = this.codex.linked(e.proxy) ? 0 : this.of(e).length; // the connected ones are named by the daemon
       if (open) cut.push(count(open, 'open Codex window'));
       else if (e.starting || e.opening) cut.push('a Codex server that is starting');
-      else if (e.server) await threads(e.server.socket).then(({ working, waiting }) => { if (working + waiting) cut.push(`${count(working + waiting, 'running Codex turn')} without a window`); },
-        () => { if (e.server) cut.push(`a Codex server (process ${e.server.pid}) that does not answer`); });
+      if (e.server) await threads(e.server.socket).then(({ working, waiting }) => {
+        const alone = [...working, ...waiting].filter(id => !this.codex.store.endpointFor('codex', id)?.joined).length;
+        if (alone) cut.push(`${count(alone, 'running Codex turn')} without a window`);
+      }, () => { if (e.server) cut.push(`a Codex server (process ${e.server.pid}) that does not answer`); });
     }
     return cut;
   }
@@ -233,7 +251,7 @@ export class CodexServers {
         if (e.server && !await threads(e.server.socket).then(t => t.loaded === 0, () => !e.server)) continue;
         if (!fresh() && !this.of(e).length && !this.stopped && !this.held) await this.drop(e);
       }
-      await this.save();
+      await this.save().catch(this.unsaved);
     })().catch(report).finally(() => { this.checked = Date.now(); this.checking = false; });
   }
   private drop(e: Entry): Promise<void> {
@@ -256,6 +274,6 @@ export class CodexServers {
     await Promise.all(this.offering.values()).catch(() => {});
     await Promise.all([...this.entries.values()].map(async e => { if (all) await this.drop(e); else { void e.starting?.then(server => server.release(), () => {}); e.server?.release(); } }));
     await Promise.all(this.closing.values());
-    this.windows = still(this.windows); await this.save();
+    this.windows = still(this.windows); await this.save().catch(this.unsaved);
   }
 }

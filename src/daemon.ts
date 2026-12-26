@@ -89,7 +89,7 @@ export async function startDaemon(settings: DaemonSettings = {}) {
     if (config.codex !== false) {
       codex = new Codex(store, router, join(dir, 'codex.sock'), backend!, undefined, admittedFile(dir));
       codex.steering = config.codex?.steer === true;
-      await codex.start(); await lock.socket(join(dir, 'codex.sock')); router.adapters.set('codex', codex);
+      await codex.start((path, made) => lock.socket(path, made)); router.adapters.set('codex', codex);
       servers = new CodexServers(dir, socket, codex, (path, made) => lock.socket(path, made)); await servers.restore();
     }
     if (config.grok !== false) {

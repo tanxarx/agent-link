@@ -41,7 +41,7 @@ Each owned server is the child of a small process of its own, [`src/codex-keeper
   A server that does not answer may be working, so it gets the 10 minutes too.
 - **How.** SIGTERM, on which Codex closes cleanly, and SIGKILL after 5 seconds, both through the handle of the child it started.
 - **What it never does.** It signals no process that it did not start, looks none up and signals no group. It removes only the socket link
-  that its own child made, and its own folder if that is empty.
+  that its own child made, and its own folder if that is empty. It checks that each is still the same one right before.
 
 **What a person sees when the daemon restarts**, for an upgrade or after a crash. The open window says "Reconnecting to server…" and
 tries every second. The new daemon offers it the same socket, but lets it in only when the old server has ended, because Codex allows
@@ -52,8 +52,12 @@ server has ended, `agent-link codex` for the same Codex says so and opens nothin
 `agent-link ensure` starts the daemon again; windows wait until then.
 
 To offer open windows their socket again, the daemon keeps a list of them in `<state>/codex-windows.json`: the Codex program, version
-and home, and each window's process with its start time. Nothing is ended or removed because of that file, and it holds no environment,
+and home, and each window's process with its start time. A window that cannot be put on that list is not opened. Nothing is ended or removed because of that file, and it holds no environment,
 so a server started for such a window before the next launch gets the daemon's own.
+
+**If Codex was updated meanwhile**, an open window gets a server of the release it runs, when `codex` is a link to one that is still
+there (Codex's own installer makes such links). Otherwise it gets the new one, if that is a tested version. An untested one is ended
+again, with a line in `daemon.log`, and the window does not come back: it would no longer be linked.
 
 **If a keeper is killed**, its server goes on. It is used while it answers, and agent-link never ends it, because nothing would prove
 that the process is its own. `daemon.log` and `agent-link stop` name its process so that you can end it.

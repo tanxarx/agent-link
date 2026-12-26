@@ -121,7 +121,7 @@ and its Codex servers (`servers`: how many) end; otherwise nothing is stopped. `
 Codex program, version and `CODEX_HOME`, and returns `{proxy}`. `pid` is the launcher, which
 becomes the Codex window. `env` stays in memory. Errors: `UNTESTED_VERSION`,
 `CODEX_SERVER_FAILED`, `CODEX_SERVER_ENDING` (the one from before a daemon restart is finishing a turn), `CODEX_SERVER_MISMATCH`,
-`WINDOW_UNKNOWN`, `STOPPING`, `CODEX_DISABLED`.
+`WINDOW_UNKNOWN`, `CODEX_WINDOW_UNSAVED`, `STOPPING`, `CODEX_DISABLED`.
 
 ## Subscribe
 

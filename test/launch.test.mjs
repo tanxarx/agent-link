@@ -17,6 +17,7 @@ import { call, socketFits } from '../dist/ipc.js';
 import { endOwn, signalOwn } from './own.mjs';
 import { linux, notOnLinux } from './platform.mjs';
 import { chooseServer } from '../dist/launch.js';
+import { acquireLock } from '../dist/lock.js';
 import { Router } from '../dist/router.js';
 import { Store } from '../dist/store.js';
 
@@ -190,7 +191,7 @@ test('agent-link codex: an install set up for Codex\'s own server stays on it, a
 /** The server manager with a short unused time, in this process. */
 async function manager(s, keep = 150) {
   const store = new Store(join(s.dir, `m${Math.random()}.sqlite`)), codex = new Codex(store, new Router(store), join(s.state, `m${Date.now()}.sock`), '/none', () => {});
-  const servers = new CodexServers(s.state, join(s.state, 'tools.sock'), codex, async () => {}, keep);
+  const servers = new CodexServers(s.state, join(s.state, 'tools.sock'), codex, async path => { assert.ok(!existsSync(path), 'a socket is on record before it appears'); }, keep);
   const step = setInterval(() => servers.step(), 25); let open = true;
   const close = async () => { if (!open) return; open = false; clearInterval(step); await servers.close(); await codex.close(); store.close(); };
   s.first.push(close);
@@ -312,6 +313,9 @@ test('only its own: a keeper clears the link of a killed server, and nothing tha
   await sleep(200); const b = await m.open(), at = join(folder(), 's'), target = readlinkSync(at); assert.notEqual(a.pid, b.pid);
   rmSync(at); symlinkSync(target, at); // another file, though it points to the same place
   await s.kill(b.pid); await until('its keeper ended', () => !keepers(s.state).length); assert.equal(readlinkSync(at), target);
+  // An empty folder in place of its own.
+  const c = await m.open({}, { home: join(s.dir, 'c') }), its = join(s.state, sockets(s).find(f => f.startsWith('u') && join(s.state, f) !== join(at, '..')));
+  rmSync(its, { recursive: true }); mkdirSync(its); await s.kill(c.pid); await until('its keeper ended', () => !keepers(s.state).length); assert.ok(existsSync(its));
 });
 
 test('only its own: a server is never shared with another Codex home, even under the same name', async t => {
@@ -349,14 +353,15 @@ test('agent-link codex: a codex.backend changed under a running daemon is refuse
 test('only its own: a file at the place of its list of windows that is not that list is left as it is', async t => {
   const s = setup(t), file = join(s.state, 'codex-windows.json'), window = terminal(s), log = () => readFileSync(join(s.state, 'daemon.log'), 'utf8');
   for (const text of ['not json', '{"windows":[{"pid":1}]}', '{"mine":true}']) {
-    writeFileSync(file, text); const r = await s.run('agent-link codex hi'); assert.equal(r.status, 7, 'only a restart would miss it');
+    // A window that cannot be recorded would not come back after a restart, so it is not opened.
+    writeFileSync(file, text); const r = await s.run('agent-link codex hi'); assert.equal(r.status, 1); assert.match(r.err, /could not write .*codex-windows\.json.*another file is there/); assert.deepEqual(s.calls('server'), []);
     assert.match(log(), /codex-windows\.json is not a list of windows that this agent-link can read, so it was left alone/);
     assert.equal((await s.run('agent-link stop')).status, 0); assert.equal(readFileSync(file, 'utf8'), text);
   }
   symlinkSync('/nowhere', file + '.link'); renameSync(file + '.link', file); await s.run('agent-link codex hi'); await s.run('agent-link stop'); assert.equal(readlinkSync(file), '/nowhere');
   // Put there while a daemon runs.
   rmSync(file); const m = await manager(s, 60_000); await m.servers.restore(); await m.open({}, { pid: window.pid }); assert.deepEqual(windows(s).map(w => w.pid), [window.pid]);
-  rmSync(file); writeFileSync(file, 'mine'); await m.open({}, { pid: terminal(s).pid }); await m.close(); assert.equal(readFileSync(file, 'utf8'), 'mine');
+  rmSync(file); writeFileSync(file, 'mine'); await assert.rejects(m.open({}, { pid: terminal(s).pid }), { code: 'CODEX_WINDOW_UNSAVED' }); await m.close(); assert.equal(readFileSync(file, 'utf8'), 'mine');
   assert.deepEqual(readdirSync(s.state).filter(f => f.startsWith('codex-windows.json.')), []);
 });
 
@@ -364,7 +369,12 @@ test('only its own: stop does not talk to another socket at the recorded path', 
   const s = setup(t); assert.equal((await s.run('agent-link codex hi')).status, 7);
   const pid = s.daemon(), path = join(s.state, 'tools.sock'); renameSync(path, path + '.moved');
   const { createServer } = await import('node:net'); let heard = 0; const other = createServer(c => { heard++; c.end('{"result":{"using":[],"servers":0}}\n'); }); await new Promise(r => other.listen(path, r)); s.first.push(() => other.close());
-  const r = await s.run('agent-link stop'); assert.equal(r.status, 1); assert.match(r.err, /the socket in its record is not there any more/); assert.equal(heard, 0); assert.ok(alive(pid));
+  // Also when it was given the recorded one's inode number again, as Linux does.
+  const record = join(s.state, 'daemon.json'), kept = JSON.parse(readFileSync(record, 'utf8')), again = structuredClone(kept); again.sockets[0].inode = lstatSync(path).ino;
+  for (const content of [kept, again]) {
+    writeFileSync(record, JSON.stringify(content)); const r = await s.run('agent-link stop'); assert.equal(r.status, 1);
+    assert.match(r.err, /the socket in its record is not there any more/); assert.equal(heard, 0); assert.ok(alive(pid));
+  }
 });
 
 test('agent-link stop: refuses while a window is open, a turn runs or nobody can say; then ends the server too', async t => {
@@ -372,7 +382,7 @@ test('agent-link stop: refuses while a window is open, a turn runs or nobody can
   const p = spawn(join(s.bin, 'agent-link'), ['codex'], { cwd: s.work, env: { ...s.env, FAKE_TUI_HOLD: hold, FAKE_LOADED: loaded, FAKE_WORKING: '1', FAKE_MUTE: mute }, stdio: 'ignore' }); s.first.push(() => p.kill('SIGKILL'));
   await until('linked', async () => s.calls('codex').length && (await s.status()).codex_servers[0]?.linked === 1); // the window itself, not the launcher's probe before it
   const [server] = s.calls('server'), daemon = s.daemon(), refused = await s.run('agent-link stop');
-  assert.equal(refused.status, 1); assert.match(refused.err, /nothing was stopped, because this is in use:\n  1 open Codex window without a session yet\nClose it and try again, or cut it off with agent-link stop --force/);
+  assert.equal(refused.status, 1); assert.match(refused.err, /nothing was stopped, because this is in use:\n  1 open Codex window without a session yet\n  1 running Codex turn without a window\nClose it and try again, or cut it off with agent-link stop --force/);
   assert.match((await s.run('agent-link stop --now')).err, /unknown stop option/);
   rmSync(hold); await until('its window closed', async () => (await s.status()).codex_linked === 0);
   await until('the process gone', () => p.exitCode !== null || p.signalCode !== null);
@@ -421,6 +431,28 @@ test('owned Codex server: a window that cannot be identified is an error, not a 
   const s = setup(t), m = await manager(s), bad = join(s.dir, 'bad'), { PATH } = process.env; mkdirSync(bad); writeFileSync(join(bad, 'ps'), '#!/bin/sh\nexit 1\n'); chmodSync(join(bad, 'ps'), 0o755);
   process.env.PATH = `${bad}:${PATH}`; try { await assert.rejects(m.open({}, { pid: process.pid }), { code: 'WINDOW_UNKNOWN' }); } finally { process.env.PATH = PATH; }
   assert.deepEqual(s.calls('server'), []);
+});
+
+test('owned Codex server: after an update of Codex a window keeps its release, and never gets an untested one', async t => {
+  const s = setup(t), m = await manager(s, 60_000), link = join(s.dir, 'at', 'codex'), hold = join(s.dir, 'hold'); writeFileSync(hold, ''); mkdirSync(join(s.dir, 'at'));
+  const release = v => { const d = join(s.dir, v); mkdirSync(d); writeFileSync(join(d, 'codex'), `#!/bin/sh\nFAKE_VERSION=${v} exec '${fake}' "$@"\n`); chmodSync(join(d, 'codex'), 0o755); return join(d, 'codex'); };
+  symlinkSync(release('0.178.0'), link); const { proxy, pid } = await m.open({}, { bin: link, version: '0.178.0', pid: terminal(s).pid }), p = tui(s, proxy, hold); s.first.push(() => p.kill('SIGKILL'));
+  await until('linked', () => m.servers.list()[0].linked === 1); rmSync(link); symlinkSync(release('9.9.9'), link);
+  await s.kill(pid); const next = await until('its own release again', () => { const [e] = m.servers.list(); return e.linked === 1 && e.pid && e.pid !== pid && e; }); assert.equal(next.version, '0.178.0');
+  rmSync(join(s.dir, '0.178.0'), { recursive: true }); await s.kill(next.pid);
+  await until('the untested one was tried', () => s.calls('server').length > 2); await until('and ended', () => !keepers(s.state).length); assert.equal(m.servers.list()[0].linked, 0);
+  await assert.rejects(m.open({}, { bin: link, version: '0.178.0' }), { code: 'UNTESTED_VERSION' }); p.kill('SIGKILL');
+});
+
+test('daemon restart: also with a socket setting outside the state directory', async t => {
+  const s = setup(t), at = { AGENT_LINK_SOCKET: join(s.dir, 't.sock') }; assert.equal((await s.run('agent-link codex hi', at)).status, 7);
+  await s.kill(s.daemon()); const r = await s.run('agent-link codex hi', at); assert.equal(r.status, 7, r.err);
+});
+
+test('only its own: a daemon does not write over a record that somebody else put in place of its own', async t => {
+  const s = setup(t), file = join(s.state, 'daemon.json'), lock = await acquireLock(s.state); rmSync(file); writeFileSync(file, 'mine');
+  await assert.rejects(lock.socket(join(s.state, 'x'), { ino: 1, birthtimeMs: 1 }), /not this daemon's record any more/); await lock.release();
+  assert.equal(readFileSync(file, 'utf8'), 'mine'); assert.deepEqual(readdirSync(s.state).filter(f => f.endsWith('.tmp')), []);
 });
 
 test('owned Codex server: its name follows account and version', async t => {

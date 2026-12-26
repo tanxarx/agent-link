@@ -1,5 +1,5 @@
 import { createServer, type Server } from 'node:http';
-import { lstat, chmod, link, mkdtemp, rmdir, unlink } from 'node:fs/promises';
+import { lstat, chmod, link, mkdtemp } from 'node:fs/promises';
 import { lstatSync, watchFile, unwatchFile } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Socket } from 'node:net';
@@ -8,7 +8,7 @@ import { once } from 'node:events';
 import WebSocket, { WebSocketServer } from 'ws';
 import { Store, type Endpoint, type Message } from './store.js';
 import { Router, type Adapter, type Delivery } from './router.js';
-import { privateDirectory, removeOwnedSocket } from './ipc.js';
+import { privateDirectory, removeMade, removeOwnedSocket } from './ipc.js';
 import type { Made } from './lock.js';
 import { overSocket, RPC, NativeError } from './rpc.js';
 import { peerPid } from './peer-pid.js';
@@ -109,6 +109,8 @@ class Tunnel {
   }
 }
 
+/** Puts a socket on record, before it appears at its path. */
+type Recorder = (path: string, made: Made) => Promise<void>;
 /** A proxy socket: what listens, the name it was bound to, and what tells it from another one at its path. */
 type Open = { server: Server; bound: string; made: Made };
 /** Native protocol proxy, not a TUI wrapper. A live TUI transport is the membership proof.
@@ -214,14 +216,14 @@ export class Codex implements Adapter {
       this.bind(t, thread);
     }
   }
-  async start() {
+  async start(record?: Recorder) {
     if (this.allowlist) { this.admitted = readAdmitted(this.allowlist); watchFile(this.allowlist, { interval: 2000 }, () => this.readmit()); }
-    this.open = await this.serve(this.socket, this.backend);
+    this.open = await this.serve(this.socket, this.backend, record);
   }
   /** One more proxy socket, in front of another app-server. `backend` may start that server first; when it cannot, the TUI
-   * is disconnected and tries again; without a reason (undefined) nothing is logged. Resolves to what tells the socket from another one. */
-  async listen(socket: string, backend: () => Promise<string>): Promise<Made> {
-    const open = await this.serve(socket, backend); this.extra.set(socket, open); return open.made;
+   * is disconnected and tries again; without a reason (undefined) nothing is logged. */
+  async listen(socket: string, backend: () => Promise<string>, record?: Recorder): Promise<void> {
+    this.extra.set(socket, await this.serve(socket, backend, record));
   }
   async unlisten(socket: string) {
     const open = this.extra.get(socket); this.extra.delete(socket);
@@ -230,7 +232,7 @@ export class Codex implements Adapter {
   }
   /** How many TUIs are connected, through one proxy socket or through any. */
   linked(socket?: string) { return [...this.tunnels].filter(t => t.alive && (!socket || t.listener === socket)).length; }
-  private async serve(path: string, backend: string | (() => Promise<string>)): Promise<Open> {
+  private async serve(path: string, backend: string | (() => Promise<string>), record?: Recorder): Promise<Open> {
     await privateDirectory(dirname(path));
     if (await lstat(path).then(() => true, e => { if (e.code === 'ENOENT') return false; throw e; }))
       throw new Error(`Codex proxy socket already exists: ${path}`);
@@ -258,15 +260,16 @@ export class Codex implements Adapter {
     });
     // Bound in a folder of its own, inside the state directory, and then linked to the path. A link never replaces what is
     // there. The identity is read before anybody else can reach the socket.
-    const folder = await mkdtemp(`${dirname(path)}/.`), bound = join(folder, 's');
+    const folder = await mkdtemp(`${dirname(path)}/.`), bound = join(folder, 's'), own = await lstat(folder); let made: Made | undefined;
     try {
       await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(bound, resolve); });
       await chmod(bound, 0o600);
-      const { ino, birthtimeMs } = await lstat(bound);
+      const { ino, birthtimeMs } = await lstat(bound); made = { ino, birthtimeMs };
+      await record?.(path, made); // first: a daemon that is killed in between would leave a socket that its successor cannot place
       await link(bound, path);
-      return { server, bound, made: { ino, birthtimeMs } };
+      return { server, bound, made };
     } catch (error) { server.close(); throw error; }
-    finally { await unlink(bound).catch(() => {}); await rmdir(folder).catch(() => {}); }
+    finally { await removeMade(bound, made); await removeMade(folder, own); }
   }
   /** Node removes the name it bound when a server closes. That name is gone since `serve`, so a file there now is somebody
    * else's: then the server is only let go, and false comes back. The path itself goes if it is still this socket. */

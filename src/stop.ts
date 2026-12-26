@@ -23,7 +23,7 @@ export async function stopDaemon(dir: string, force = false, wait = 30_000): Pro
   if (runs) {
     // The daemon's own record says where it listens; a socket setting in this shell may be about another one.
     // The path has to be that daemon's socket still: another one may have been put there since.
-    const tools = record.sockets?.[0], there = tools && await lstat(tools.path).then(f => f.isSocket() && f.ino === tools.inode, () => false);
+    const tools = record.sockets?.[0], there = tools && await lstat(tools.path).then(f => f.isSocket() && f.ino === tools.inode && (tools.born === undefined || f.birthtimeMs === tools.born), () => false);
     const answer = await (there ? call(tools.path, { method: 'daemon.stop', force }, wait) : Promise.reject(new Error('the socket in its record is not there any more'))).catch(error => ({ error }));
     if (answer.error) {
       const old = answer.error.code === 'UNKNOWN_METHOD';
