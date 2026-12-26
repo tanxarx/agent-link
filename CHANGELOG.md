@@ -19,6 +19,12 @@ Not released yet.
 - **`agent-link --version`.** A build that is not exactly a release also names its commit.
 - **`agent-link stop`** stops the daemon that your state directory's own record names, and nothing else. It refuses while a linked
   Codex session is open; `--force` cuts it off.
+- **`agent-link doctor`** says why two agents do not reach each other, what to do and how to check it, without changing anything or using a
+  model. `--json` is a report without names, folders and message texts. [Troubleshooting](docs/troubleshooting.md) goes by symptom.
+- **`agent-link test <session> <session>`** proves one real request and its answer each way between two sessions that you choose.
+- **`agent-link restart`** restarts the daemon when nothing uses it, and **`agent-link logs`** shows its latest errors.
+- **`agent-link status` counts agents**: `agents.joined` leaves agent-link's own service out, and `adapters` says what is only enabled. The
+  older fields are unchanged. `hello` also names the daemon's commit.
 - **Messaging on Linux.** agent-link finds Claude Code sessions on Linux, and its messaging tests run on Ubuntu for every change. Real
   sessions inside WSL2 have not been tried: WSL2 verification is pending. [Platforms](docs/platforms.md) says what works where, and
   [the WSL2 check](docs/wsl2-check.md) is the run that is missing.

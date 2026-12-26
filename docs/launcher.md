@@ -81,6 +81,7 @@ that the process is its own. `daemon.log` and `agent-link stop` name its process
 | Whether an app-server answers, and its version | `serverVersion(socket)` in `src/codex-server.ts`, also through a proxy socket |
 | The servers agent-link owns | `codex_servers` in the owner method `status` |
 | What a stop would cut off | the owner method `daemon.usage` |
+| Restart the daemon when nothing uses it | `agent-link restart` (`src/operate.ts`) |
 | Stop the daemon and its servers | `stopDaemon(dir, force)` in `src/stop.ts`, or `agent-link stop [--force]` |
 | Whether a socket path fits | `socketFits(path)` in `src/ipc.ts` |
 

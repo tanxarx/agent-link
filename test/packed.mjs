@@ -161,6 +161,16 @@ test('packed: on this empty home the installed daemon accepts the releases that 
   loaded();
 });
 
+test('packed: agent-link doctor runs from the install on this empty home, without a daemon and with one', async () => {
+  const doctor = async () => { const r = await run('agent-link', ['doctor', '--json'], { env: { ...env, PATH: `${join(prefix, 'bin')}:${dirname(process.execPath)}:/usr/bin:/bin` } }); assert.equal(r.status, 1, r.stderr); assert.ok(!r.stdout.includes(home)); return JSON.parse(r.stdout); };
+  const codes = r => r.checks.map(c => c.code), before = readdirSync(state).sort(), without = await doctor();
+  assert.ok(codes(without).includes('DAEMON_NOT_RUNNING')); assert.deepEqual(readdirSync(state).sort(), before, 'it created nothing');
+  await ok('agent-link', ['ensure']); const now = await doctor();
+  assert.equal(now.daemon.version, pkg.version); for (const code of ['DAEMON_RUNNING', 'NO_AGENTS']) assert.ok(codes(now).includes(code), `${code}: ${codes(now)}`);
+  await ok('agent-link', ['restart']); await ok('agent-link', ['stop']);
+  assert.ok(existsSync(join(installed, 'docs/troubleshooting.md'))); loaded();
+});
+
 test('packed: agent-link-mcp answers over stdio with the package\'s version and its five tools', async () => {
   const send = (id, method, params = {}) => JSON.stringify({ jsonrpc: '2.0', ...(id ? { id } : {}), method, params }) + '\n';
   const out = await ok('agent-link-mcp', [], { input: send(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } }) +

@@ -30,7 +30,7 @@ and exposes the wire code as `error.code`.
 
 | Request | Result |
 |---|---|
-| `{"method":"hello"}` | `{api:1, version, seq, methods, limits:{ttl,hop,pair,window,body_max}, tested:{codex,grok}, events, pid}` |
+| `{"method":"hello"}` | `{api:1, version, build:{commit,modified,release,install,process,service}, seq, methods, limits:{ttl,hop,pair,window,body_max}, tested:{codex,grok}, events, pid}` |
 | `{"method":"endpoints","include_left":true}` | Endpoint rows, including departed identities. Defaults to joined only. |
 | `{"method":"candidates"}` | Current diagnostic rows `{harness,pid,cwd,native?,code,reason,since,observed?,supported?,suggested?}`. Never joins or loads a candidate on demand. |
 | `{"method":"messages","after_seq":0,"limit":100,"conversation":"conv_..."}` | `{messages:[...],seq,more}`. Conversation is optional. |
@@ -110,13 +110,19 @@ signals stay on the CLI side; the daemon keeps the records, the app-server side 
 | `{"method":"worker.update","id",...}` | tmux/pane/worktree fields. When `pane_pid` is first reported or changes, the daemon reads that process's start into `pane_start` (never set by callers; a repeat with the same pid keeps it). |
 | `{"method":"worker.kill","id","state":"killed"\|"failed","reason"}` | The whole kill, run by the daemon (fence, drop, native interrupt and terminals, process trees, tmux session, endpoint). Returns the report with `unconfirmed[]`. Allow it a long client timeout. |
 
+`status` counts the joined agents in `agents` (`{joined, claude, codex, pi, grok}`, without agent-link's own service) and names the enabled
+kinds in `adapters`. `endpoints` still counts that service, and `readiness` still only means that an adapter is enabled. `claude` says where
+the daemon looks for Claude Code (`{registry, socket_dirs}`), and `codex_waiting` lists the endpoints whose turn waits for a person, as Codex
+last said it. `hello.build` is the code the daemon was started from: `commit` is null when it cannot be told, `service` is launchd's
+name for its job, or null.
+
 `status` also reports `codex_backend` and `managed_backend`, `codex_linked` (connected Codex terminals), and `codex_servers`: the Codex servers that agent-link owns, as
 `{version, home, pid, linked}` (`linked`: connected terminals).
 
 `{"method":"daemon.usage"}` returns `{"using": [...]}`: what stopping the daemon would cut off now, one line of text each (linked sessions,
 Codex windows, running turns, and servers that do not answer). It changes nothing.
 
-`{"method":"daemon.stop","force":false}` is `agent-link stop`: `using` lists what is in use. If it is empty, or with `force`, the daemon
+`{"method":"daemon.stop","force":false}` is `agent-link stop` (with `"mail":true`, as `agent-link restart` asks, queued messages count as in use): `using` lists what is in use. If it is empty, or with `force`, the daemon
 and its Codex servers (`servers`: how many) end; otherwise nothing is stopped. `kept` names servers that could not be ended, because their keeper had been killed.
 
 `{"method":"codex.serve","bin","version","home","env","pid"}` is for `agent-link codex`: it starts or reuses the owned server for that

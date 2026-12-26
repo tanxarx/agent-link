@@ -128,6 +128,13 @@ incoming message until you approve it. agent-link does not change either setting
 
 ### When a session is missing
 
+`agent-link doctor` says what it sees, what to do and how to check it. It changes nothing and uses no model.
+[Troubleshooting](docs/troubleshooting.md) goes by symptom.
+
+```sh
+agent-link doctor
+```
+
 In Claude, `/list-agents` shows the sessions it can reach. In a shell:
 
 ```sh
@@ -264,8 +271,8 @@ agent-link pause
 agent-link resume
 ```
 
-- `status`: pause state, joined endpoint count, queued/unknown counts, proxy path and configured
-  adapter readiness. Readiness does **not** prove a live harness is connected.
+- `status`: `agents` counts the agents that are joined now, `adapters` says which kinds are enabled. Also the pause state,
+  queued/unknown counts and proxy path. The older `endpoints` counts agent-link's own service too, and `readiness` only means enabled.
 - `list`: joined endpoints, including exact ids/generations and native bindings (and the status
   service). Use exact endpoint ids when names collide.
 - `trace`: stored messages; with an id, the message plus submission attempts, notices and owner-action audit.
@@ -285,6 +292,7 @@ Codex proxy socket path when available. The launchers use it; it fails if Codex 
 `agent-link stop` stops the daemon that the state directory's own record names, and nothing if none runs. It refuses while a
 linked Codex or Grok session is open; `--force` cuts those off and names them. Stop a
 foreground daemon with Ctrl-C (SIGINT), and manage an installed service via launchd, which restarts one that was stopped.
+`agent-link restart` restarts either kind, only when nothing uses it and no message is queued. `agent-link logs` shows its latest errors.
 
 State includes `mail.sqlite`, `daemon.json`, `tools.sock` and `codex.sock`. Restart can remove only
 exact recorded socket inodes belonging to a proven-dead daemon. Unknown/replaced sockets are not
@@ -515,6 +523,7 @@ do not run them as an ordinary unit-test step.
 - [`CHANGELOG.md`](CHANGELOG.md): what each version changes.
 - [`WORKFLOW.md`](WORKFLOW.md): how a change gets from a goal to the running daemon, and what CI covers.
 - [`docs/compatibility.md`](docs/compatibility.md): the verified Codex and Claude Code versions, and what to do when yours is refused.
+- [`docs/troubleshooting.md`](docs/troubleshooting.md): `agent-link doctor`, by symptom, and what a message's state means.
 - [`docs/spawn.md`](docs/spawn.md): spawned Codex workers, their states, events and limits.
 - [`docs/owner-api.md`](docs/owner-api.md): versioned app socket contract, cursors/events, explicit owner resolution and audit.
 - [`docs/launcher.md`](docs/launcher.md): `agent-link codex`, the zsh launcher, exact argument rules and generated files.
