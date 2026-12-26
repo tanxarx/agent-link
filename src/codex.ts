@@ -196,10 +196,11 @@ export class Codex implements Adapter {
     } finally { direct?.close(); }
     return report;
   }
-  /** Re-reads the allowlist and joins open sessions whose refused version it now admits, without a reconnect. */
+  /** Re-reads the allowlist and joins open sessions whose refused version it now admits, without a reconnect. The others are
+   * refused again: their reason names what is supported now. */
   readmit() {
     this.admitted = readAdmitted(this.allowlist);
-    for (const t of this.tunnels) if (t.alive && t.untested && codexAdmitted(t.untested.cliVersion, this.admitted)) {
+    for (const t of this.tunnels) if (t.alive && t.untested) {
       const { status: _stale, ...thread } = t.untested; // activity is re-probed before any delivery
       this.bind(t, thread);
     }
