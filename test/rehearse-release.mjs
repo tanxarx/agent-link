@@ -1,13 +1,19 @@
 // Rehearses the compatibility-only release of WORKFLOW.md, section 9, on a copy of the tracked files: `node test/rehearse-release.mjs`.
 // Not part of `npm test`, which it runs: it takes in admissions for releases that nothing lists yet, gives the copy the next patch
-// version, and then the whole suite has to pass without any other edit. Everything stays in .build/r.
+// version, and then the whole suite has to pass without any other edit. It works in a folder of .build that it
+// makes itself, and removes only that one.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-const root = resolve('.build/r'), state = join(root, '.build/state');
-rmSync(root, { recursive: true, force: true }); mkdirSync(root, { recursive: true });
+// A one-letter name keeps the copy's socket paths under the system's limit. mkdir without `recursive` fails on one that exists: a
+// worktree or another run is never touched.
+mkdirSync('.build', { recursive: true });
+const root = [...'rstuvwxyz'].map(name => resolve('.build', name)).find(dir => {
+  try { mkdirSync(dir); return true; } catch (error) { if (error.code === 'EEXIST') return false; throw error; } });
+assert.ok(root, 'a free one-letter folder (r to z) in .build');
+const state = join(root, '.build/state');
 const run = (command, ...args) => execFileSync(command, args, { cwd: root, stdio: ['ignore', 'inherit', 'inherit'] });
 try {
   for (const file of execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean)) cpSync(file, join(root, file), { verbatimSymlinks: true });

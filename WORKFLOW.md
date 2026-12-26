@@ -257,4 +257,5 @@ list, the version and the notes. In a new worktree from `origin/main` ([section 
    No test names the listed releases, so none has to be edited. If one fails, that is a finding.
 5. **Pull request, merge and release** as above. `git diff` should show only the files named here.
 
-`node test/rehearse-release.mjs` rehearses steps 1, 3 and 4 on a copy, with made-up admissions (a few minutes).
+`node test/rehearse-release.mjs` rehearses steps 1 and 3 and the `npm test` of step 4 on a copy, with made-up admissions (a few
+minutes).
