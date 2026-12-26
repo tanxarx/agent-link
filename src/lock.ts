@@ -24,9 +24,9 @@ export async function acquireLock(dir: string, probe: Probe = systemProbe) {
     const seen = record.pid === process.pid ? judge(start, record.start) : observe({ pid: record.pid, start: record.start }, probe);
     if (seen === 'same') throw new Error('agent-linkd is already running');
     if (seen === 'unknown') {
-      // Decided from the record alone: with a valid start, unknown can only mean a read failed now; without one, the
-      // record has no baseline and retrying cannot settle it.
-      if (validStart(record.start))
+      // Decided from the record alone: with a start of the kind this system reads now, unknown can only mean a read failed;
+      // without one, the record has no baseline and retrying cannot settle it.
+      if (validStart(record.start) && judge(start, record.start) !== 'unknown')
         throw new Error(`agent-linkd could not confirm whether the recorded daemon (pid ${record.pid}) is still running (${startSource()} or gave no usable start time); its lock and sockets were left alone, try again`);
       throw new Error(`the daemon record ${path} has no usable start time and its pid ${record.pid} is still running, so agent-linkd cannot tell whether that process is a daemon; check pid ${record.pid}, and remove ${path} if it is not agent-linkd`);
     }

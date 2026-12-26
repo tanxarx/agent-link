@@ -43,6 +43,20 @@ test('linux identity: a process is its boot and its start in kernel ticks, read 
   assert.match(startSource('linux'), /\/proc/); assert.match(startSource('darwin'), /ps/); assert.notEqual(probeFor('linux'), probeFor('darwin'));
 });
 
+test('linux identity: a record from an earlier build, which held a ps date, still names its running daemon', async t => {
+  const date = 'Wed Dec  9 05:05:42 2026', dir = proc(scratch(t), BOOT, [[812, 'node', 1, 4711], [process.pid, 'node', 1, 9000]]);
+  const probe = dates => ({ ...linuxProbe(dir), presence: () => 'present', dates: () => new Map(dates) });
+  assert.equal(observe({ pid: 812, start: date }, probe([[812, date]])), 'same');
+  assert.equal(observe({ pid: 812, start: date }, probe([[812, 'Wed Dec  9 05:05:43 2026']])), 'unknown', 'the clock may have been set: not proof of another process');
+  assert.equal(observe({ pid: 812, start: date }, probe([])), 'unknown', 'no ps');
+  const state = scratch(t); writeFileSync(join(state, 'daemon.json'), JSON.stringify({ pid: 812, start: date, owner: 'old', sockets: [] }));
+  await assert.rejects(acquireLock(state, probe([[812, date]])), /already running/);
+  await assert.rejects(acquireLock(state, probe([])), e => { assert.match(e.message, /check pid 812/); assert.doesNotMatch(e.message, /try again/); return true; });
+  if (!linux) return t.diagnostic('the real /proc and ps are compared on Linux');
+  const real = execFileSync('ps', ['-o', 'lstart=', '-p', String(process.pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } }).trim();
+  assert.equal(observe({ pid: process.pid, start: real }), 'same');
+});
+
 test('linux identity: the start recorded for this process is the one Claude Code would write', () => {
   assert.equal(processStart(process.pid), claudeStart(process.pid));
   if (linux) assert.match(processStart(process.pid), /^\d+$/);

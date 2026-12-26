@@ -16,6 +16,8 @@ export type Probe = {
   /** Raw start strings by pid from one read. A pid that is not listed is missing from the map, whether it is gone or the
    * read failed: the caller tells the two apart with a second presence check. */
   starts(pids: number[]): Map<number, string>;
+  /** Linux only: the `ps` dates that builds before 0.4.0 recorded there. */
+  dates?(pids: number[]): Map<number, string>;
 };
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -86,6 +88,7 @@ export function linuxProbe(proc = '/proc'): Probe & { all(): { parents: Map<numb
   const boot = () => readFileSync(`${proc}/sys/kernel/random/boot_id`, 'utf8').trim();
   return {
     presence,
+    dates: psProbe.starts,
     starts(pids) {
       const out = new Map<number, string>();
       try {
@@ -132,7 +135,14 @@ export function observeAll(expected: Identity[], probe: Probe = systemProbe): Ob
     const start = starts.get(e.pid);
     // Not listed: gone since the presence check (ESRCH now), or the read failed (still there, or cannot tell).
     if (start === undefined) return probe.presence(e.pid) === 'absent' ? 'absent' : 'unknown';
-    return judge(start, e.start);
+    const seen = judge(start, e.start);
+    // An earlier build's record on Linux. The same date is the same process; another date proves nothing, since the clock may
+    // have been set in between.
+    if (seen === 'unknown' && TICKS.test(start) && moment(e.start) !== undefined) {
+      const date = probe.dates?.([e.pid]).get(e.pid);
+      if (date !== undefined && judge(date, e.start) === 'same') return 'same';
+    }
+    return seen;
   });
 }
 export const observe = (expected: Identity, probe: Probe = systemProbe) => observeAll([expected], probe)[0];
