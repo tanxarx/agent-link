@@ -174,10 +174,10 @@ export class CodexServers {
       .then(server => { e.used = Date.now(); return e.server = server; }, error => { e.failed = Date.now(); throw error; })
       .finally(() => { e.starting = undefined; });
   }
-  /** A keeper ended. Its server ended too, unless the keeper was killed: then the server is used for as long as it answers, and
+  /** A keeper ended. Its server ended too, unless the keeper was killed or the server is behind a script that ended alone: then it is used for as long as it answers, and
    * nobody ends it. */
   private async lost(e: Entry, server: Server) {
-    if (await socketAlive(server.socket)) report(`the keeper of the Codex server with process ${server.pid} was killed; the server goes on, and agent-link will not end it`);
+    if (await socketAlive(server.socket)) report(`the keeper of the Codex server with process ${server.pid} ended before it; the server goes on, and agent-link will not end it`);
     while (await socketAlive(server.socket)) { if (this.stopped || this.entries.get(e.name) !== e) return; await sleep(2000, undefined, { ref: false }); }
     if (e.server === server) e.server = undefined; // the next window that connects gets a new one
   }
@@ -215,7 +215,7 @@ export class CodexServers {
     for (const e of this.entries.values()) if (!this.codex.linked(e.proxy)) {
       const open = this.of(e).length;
       if (open) cut.push(count(open, 'open Codex window'));
-      else if (e.starting) cut.push('a Codex server that is starting');
+      else if (e.starting || e.opening) cut.push('a Codex server that is starting');
       else if (e.server) await threads(e.server.socket).then(({ working, waiting }) => { if (working + waiting) cut.push(`${count(working + waiting, 'running Codex turn')} without a window`); },
         () => { if (e.server) cut.push(`a Codex server (process ${e.server.pid}) that does not answer`); });
     }

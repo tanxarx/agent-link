@@ -76,7 +76,7 @@ FAKE_NAME=${name} exec node '${resolve('test/fixtures/codex/codex')}' "$@"\n`);
 }
 const toml = file => JSON.parse(spawnSync(python, ['-c', 'import json,sys,tomllib; print(json.dumps(tomllib.load(open(sys.argv[1],"rb"))))', file], { encoding: 'utf8' }).stdout);
 
-test('README first setup: the pasted steps open a linked Codex on the default state, with nothing else installed', async t => {
+test('README first setup: the pasted steps open a linked Codex on the default state, with nothing else installed', zsh, async t => {
   const s = stranger(t);
   assert.equal(steps.length, 4, 'install, settings, Codex, Claude');
   // Installing from npm's registry is test/packed.mjs's job; here the command is the checkout's.

@@ -285,7 +285,7 @@ test('only its own: a server whose keeper was killed is used while it answers, n
   const [{ pid, ppid }] = s.calls('server'); await s.kill(ppid); await until('no keeper', () => !keepers(s.state).length); await sleep(500);
   assert.deepEqual((await s.status()).codex_servers.map(e => [e.pid, e.linked]), [[pid, 1]]); assert.equal((await s.run('agent-link codex hi')).status, 7); assert.equal(s.calls('server').length, 1);
   const r = await s.run('agent-link stop --force'); assert.equal(r.status, 0, r.err); assert.match(r.err, new RegExp(`left alone: the Codex server with process ${pid}`)); assert.doesNotMatch(r.out, /Stopped \d+ Codex server/);
-  assert.ok(alive(pid)); assert.match(readFileSync(join(s.state, 'daemon.log'), 'utf8'), new RegExp(`the keeper of the Codex server with process ${pid} was killed`));
+  assert.ok(alive(pid)); assert.match(readFileSync(join(s.state, 'daemon.log'), 'utf8'), new RegExp(`the keeper of the Codex server with process ${pid} ended before it`));
   // The next daemon has nothing to do with it either, once it holds no session.
   rmSync(loaded); assert.equal((await s.run('agent-link codex hi')).status, 7); assert.ok(alive(pid)); assert.equal(s.calls('server').length, 2);
 });

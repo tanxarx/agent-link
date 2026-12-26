@@ -10,7 +10,7 @@ const LAUNCHD = '\nIf launchd runs this daemon, restart it there instead: launch
 
 /** `cut`: what was in use and was cut off (`force`). `kept`: Codex servers that were left running, because their keeper was killed. */
 export type Stopped = { pid?: number; servers: number; cut: string[]; kept: string[] };
-/** `agent-link stop`: stops the daemon that this state directory's own record names, which has its Codex servers ended first. Without
+/** `agent-link stop`: stops the daemon that this state directory's own record names, which has its Codex servers ended first (one that does not answer cannot: they then end as after a crash). Without
  * `force` only if nothing uses them, and not being able to tell counts as in use. The daemon itself decides, with new
  * connections held off, so none can slip in. */
 export async function stopDaemon(dir: string, force = false, wait = 30_000): Promise<Stopped> {
@@ -32,6 +32,7 @@ export async function stopDaemon(dir: string, force = false, wait = 30_000): Pro
       // It closes on SIGTERM, as it does for launchd. One pid, and only while it is the process that wrote the record.
       if (observe({ pid, start }) !== 'same') throw new Error(`could not confirm that process ${pid} is the daemon recorded in ${path}; nothing was stopped`);
       process.kill(pid, 'SIGTERM');
+      if (!old) kept = ['a Codex server in which a turn runs, if there is one: it ends by itself when the turn is over, after 10 minutes at the latest'];
     } else {
       cut = answer.using; servers = answer.servers; kept = answer.kept;
       if (cut.length && !force) throw refusal(cut);

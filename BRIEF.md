@@ -2,7 +2,7 @@
 **Build**: b-20261226-one-launcher-for-linked-af17
 **Format**: 1
 **Started**: 2026-12-26 · **Owner's words**: "go ahead … let it implement all of the things. Have a license which says people can use it, kind of giving them a free product."
-**Intent revision**: 5
+**Intent revision**: 6
 **Source**: ~/Projects/mac-setup/agent-link/agent-link-release-plan.md @ 6c20980e3e7678ae0441d212195e59cdacde7bfe
 
 ## Goal
@@ -48,15 +48,20 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
 - agent-link only kills or removes what it can prove is its own, at the moment it acts. What it cannot prove, it leaves alone and says so.
 - The launcher does not assume macOS. The existing machine API keeps its shape; additions only.
 - Live checks: few model turns, isolated agent-link state, and nothing left running.
-- Authorized: push `build/rel-3-launcher` and open its pull request, stacked on #43 (the owner's standing rule for build branches).
+- Authorized: push `build/rel-3-launcher` and open its pull request against `main` (the owner's standing rule for build branches).
 
 ## Exclusions
 - `setup` and `uninstall` (step 4), `doctor` and restart policy (step 5), moving spawned workers to the owned server, publishing.
 
 ## Open assumptions
 - Real sessions are checked on macOS only. Linux is covered with a stand-in Codex until step 7.
+- #10, "lets running work finish": running work is a turn that runs; one that waits for a person is not, since nobody can answer it any
+  more. The limit is 10 minutes. The "about a minute" is counted from the end of the old server: without a running turn a window is back in
+  seconds, and behind a long turn it waits for that turn. Codex gives up reconnecting after about 100 s and then needs one Enter. A limit
+  of one minute would avoid that and cut off every longer turn; the owner can choose it (`LINGER_MS` in `src/app-server.ts`).
 
 ## Decisions
+- D6 (2026-12-26, rev 6): orchestrating session's direction — the pull request goes to `main`, since #43 is merged. Nothing else changed.
 - D1 (2026-12-26, rev 2): orchestrating session's direction for this step ("must keep behaving as it does today"), which the builder
   had left out: the zsh launcher constraint. The new notes and refusals belong to `agent-link codex`.
 - D5 (2026-12-26, rev 5): owner — "okay, 1, simplify", passed on by the orchestrating session, choosing between three options. Option 1, as
@@ -97,13 +102,13 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
   waits while a turn runs (one that waits for a person does not count), 10 minutes at most, and ends it; it signals only its child's
   handle and removes only an empty folder it made. If the keeper is killed, the server goes on, is used while it answers, and is reported,
   never signalled. What stays on disk is the list of open windows, so that a restarted daemon offers them their proxy again.
-- `main` with #47 (Linux) is merged first; its `checkSocketPath` and identity replace the ones here.
+- Done on the resumed build: the merge of `main` with #47 (its help line "On this machine" had been dropped and is back), the keeper
+  (`src/codex-keeper.ts`, `src/app-server.ts`), F1, F13 and F17, docs, tests, live checks. Gone with the design: the record file, the
+  handover, the lock around it, the reaper, matching by `ps`, and with them F2, F9, F11, F14, F15 and F16.
+- Found live, and the reason for `earlierEnded` in `src/codex-server.ts`: a window that reconnects to a second server while the first one
+  still holds its session is told "This conversation is unavailable" for good. So a new daemon lets nobody in before the old server is over.
 - Issue #36 was fixed elsewhere (#46). Steps 4 to 6 build on this one side by side:
   what they need from the launcher is an exported function or an owner-API call, listed in `docs/launcher.md`.
-- How the rule is made visible in `src/codex-server.ts`: one function ends a process (a child by its handle, else one pid whose start
-  time matches right then; never a group, no SIGKILL by pid) and one removes a socket link (same inode and target as recorded). Every
-  start gets a new upstream path, so starting removes nothing.
-- A full review is due, not `--verify`: the constraints changed (rev 3) and the fixes replace how servers are ended and named.
 - Found live: a launcher that becomes Codex must not be the daemon's parent, or a dead daemon stays a zombie and looks alive.
 
 ## Earlier finish: incomplete (2026-12-26)
