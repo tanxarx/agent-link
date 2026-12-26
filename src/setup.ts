@@ -14,7 +14,7 @@ import { readStart } from './identity.js';
 import { codexServerName, toml } from './install.js';
 import { checkSocketPath } from './ipc.js';
 import { findCodex } from './launch.js';
-import { services, startsHere } from './services.js';
+import { NOT_PLAIN, services, startsHere } from './services.js';
 import { BEGIN, holdSetup, look, manifestFile, Owned, readManifest, textOf, closedTo, type Entry, type Manifest } from './owned.js';
 import { claudeConfigDir, codexHome, stateDir, toolSocket } from './paths.js';
 import { describeVersion, version } from './version.js';
@@ -135,9 +135,9 @@ async function plan(chosen: Set<string>): Promise<Plan> {
   if (config?.peers === false) p.found.push(`Claude Code is turned off in ${configFile} ("peers": false)`);
   const jobs = services();
   for (const s of jobs) {
-    const here = startsHere(s, state), of = s.install ? `the daemon of ${whose(s.install)}` : 'agent-link\'s daemon'; if (s.states && here && mine(s.install)) continue;
-    p.found.push(`${!s.states ? `${s.label} may start ${of} by itself, also on this state directory: ${s.why}` : `${s.label} starts ${of} by itself, ${here ? 'on this state directory' : `on another state directory, ${s.states.join(', ')}, whose sessions do not see the ones here`}`} (${s.file}).` +
-      `${s.states && here ? '\nOnly one daemon can use it, so that one keeps running here instead of this install\'s.' : ''} To end that:\n${s.remove.join('\n')}`);
+    const here = startsHere(s, state), of = s.install ? `the daemon of ${whose(s.install)}` : 'agent-link\'s daemon'; if (s.state && here && mine(s.install)) continue;
+    p.found.push(`${!s.state ? `The service ${s.label} may start the daemon. ${NOT_PLAIN}` : `${s.label} starts ${of} by itself, ${here ? 'on this state directory' : `on another state directory, ${s.state}, whose sessions do not see the ones here`}`} (${s.file}).` +
+      `${s.state && here ? '\nOnly one daemon can use it, so that one keeps running here instead of this install\'s.' : ''} To end that:\n${s.remove.join('\n')}`);
   }
   for (const l of shellLaunchers()) {
     const same = l.state !== undefined && samePath(l.state, state);

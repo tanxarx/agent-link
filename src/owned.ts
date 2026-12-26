@@ -170,8 +170,8 @@ export class Owned {
     return () => { if (!there(real)?.isFile() || textOf(real) !== next) return false; replace(real, was, () => textOf(real) === next); back(); return true; };
   }
   /** Removes what an entry made, if it is still ours, and its line in the manifest. Returns what was found; `changed` stays on record. A folder goes
-   * only when it is empty. Otherwise (`changed`) it is the user's from now on. */
-  remove(e: Entry): Look {
+   * only when it is empty. Otherwise (`changed`) it is the user's from now on. `copies`: the copies of the user's file that may go with a block. */
+  remove(e: Entry, copies: string[] = []): Look {
     let found = look(e, true);
     if (found === 'changed' && e.kind !== 'directory') return found;
     if (found === 'ours') {
@@ -185,8 +185,8 @@ export class Owned {
         else replace(real, rest, () => textOf(real) === was);
       }
     }
-    // The copies held the user's file as it was; it is that again, but for what the user did. If the block or the file was gone, they stay.
-    if (e.kind === 'block' && found === 'ours') for (const b of e.backups) if (there(b.path)?.isFile() && hash(readFileSync(b.path)) === b.sha256) unlinkSync(b.path);
+    // The copies held the user's file as it was; it is that again, but for what the user did. Only those go that the plan named.
+    if (found === 'ours') for (const c of copiesOf(e)) if (!c.changed && copies.includes(c.path)) unlinkSync(c.path);
     this.drop(e); return found;
   }
   /** The manifest itself, once it holds nothing. */
@@ -196,9 +196,11 @@ export class Owned {
   }
 }
 
-/** The copies of the user's file that stay when setup's things are removed: all of them, unless the block can go; then the ones that somebody changed. */
-export const keptCopies = (e: Entry) => e.kind !== 'block' ? [] : e.backups.filter(b => there(b.path))
-  .map(b => ({ path: b.path, changed: !there(b.path)!.isFile() || hash(readFileSync(b.path)) !== b.sha256 })).filter(b => b.changed || look(e, true) !== 'ours');
+/** The copies of the user's file that are there. `changed`: not as setup made it, or it cannot be read to see that. */
+export const copiesOf = (e: Entry) => e.kind !== 'block' ? [] : e.backups.filter(b => there(b.path)).map(b => {
+  let same = false; try { same = there(b.path)!.isFile() && hash(readFileSync(b.path)) === b.sha256; } catch { /* unreadable */ }
+  return { path: b.path, changed: !same };
+});
 
 /** One setup or uninstall at a time in a state directory. The holder is named by process and start time; one that is gone does not count. */
 export function holdSetup(state: string): () => void {

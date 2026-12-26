@@ -3,9 +3,9 @@ import { existsSync, lstatSync, readdirSync, rmdirSync, unlinkSync } from 'node:
 import { join, sep } from 'node:path';
 import { daemons, samePath } from './found.js';
 import { acquireLock } from './lock.js';
-import { holdSetup, keptCopies, look, Owned, readManifest, type Entry } from './owned.js';
+import { copiesOf, holdSetup, look, Owned, readManifest, type Entry } from './owned.js';
 import { stateDir } from './paths.js';
-import { services, startsHere } from './services.js';
+import { NOT_PLAIN, services, startsHere } from './services.js';
 import { confirmed, list, options, packageRoot, print } from './setup.js';
 import { stopDaemon } from './stop.js';
 import { describeVersion, version } from './version.js';
@@ -19,8 +19,9 @@ function sort(entries: Entry[]) {
   const seen = entries.map(e => ({ e, now: look(e, true) }));
   return {
     going: seen.filter(s => s.now === 'ours' && s.e.kind !== 'directory').map(s => s.e), folders: seen.filter(s => s.now === 'ours' && s.e.kind === 'directory').map(s => s.e.path),
+    copies: seen.flatMap(s => s.now === 'ours' ? copiesOf(s.e).filter(c => !c.changed).map(c => c.path) : []),
     stays: [...seen.filter(s => s.now === 'changed' && s.e.kind !== 'directory').map(s => keeps(s.e)),
-      ...seen.flatMap(s => keptCopies(s.e).map(c => `${c.path}: ${s.e.path} as it was before setup changed it${c.changed ? '. This copy was changed since' : ''}`))],
+      ...seen.flatMap(s => copiesOf(s.e).filter(c => c.changed || s.now !== 'ours').map(c => `${c.path}: ${s.e.path} as it was before setup changed it${c.changed ? '. This copy was changed since, or cannot be read' : ''}`))],
   };
 }
 
@@ -33,14 +34,14 @@ export async function uninstallCommand(args: string[]): Promise<number> {
   // A service would start the daemon again right after it is stopped. It is not setup's, so it is the user's to remove.
   const jobs = services().filter(s => startsHere(s, state));
   if (jobs.length) {
-    list('This has to go first, because it would start the daemon on this state directory again', jobs.map(s =>
-      `${s.label}, in ${s.file}${s.install ? ` (of the install in ${s.install})` : ''}.${s.states ? '' : ` It names agent-link, and whether it does that cannot be told: ${s.why}.`} Setup did not make it, so uninstall leaves it to you. Run:\n${s.remove.join('\n')}`));
+    list('This has to go first, because it starts the daemon on this state directory again, or could', jobs.map(s =>
+      `${s.label}, in ${s.file}${s.install ? ` (of the install in ${s.install})` : ''}.${s.state ? '' : ` ${NOT_PLAIN}.`} Setup did not make it, so uninstall leaves it to you. Run:\n${s.remove.join('\n')}`));
     print('\nThen run agent-link uninstall again. Nothing was changed.'); return 1;
   }
   const running = (await daemons(state)).find(d => d.mine), ours = running && (!running.install || samePath(running.install, root));
   if (wipe && running && !ours) { print(`\nThe daemon that runs on this state directory (process ${running.pid}) is of the install in ${running.install} and uses the mailbox. Stop it with that install's agent-link stop first. Nothing was changed.`); return 1; }
 
-  const { going, folders, stays: kept } = sort(entries);
+  const { going, folders, copies, stays: kept } = sort(entries);
   const plan = [...(ours ? [`stop the daemon (process ${running.pid})${chosen.has('--force') ? ', also if it is in use' : ', unless it is in use'}`] : []),
     ...going.map(e => `remove ${named(e)}`), ...(folders.length ? [`remove the folders that setup made, where nothing is left in them: ${folders.join(', ')}`] : []), ...(wipe && mailbox.length ? [`delete the mailbox for good, with every message in it: ${mailbox.join(', ')}`] : [])];
   if (!manifest) print('\nagent-link setup has not made anything for this state directory. If you ran it with another AGENT_LINK_STATE, set that again.');
@@ -56,7 +57,7 @@ export async function uninstallCommand(args: string[]): Promise<number> {
     try {
       // Time has passed since the plan was shown, and passes again while the daemon stops: only what the plan named may go, and what it named to stay stays.
       const still = (done: string) => {
-        if (JSON.stringify([readManifest(state), sort(entries)]) !== JSON.stringify([manifest, { going, folders, stays: kept }]) || services().some(s => startsHere(s, state)))
+        if (JSON.stringify([readManifest(state), sort(entries)]) !== JSON.stringify([manifest, { going, folders, copies, stays: kept }]) || services().some(s => startsHere(s, state)))
           throw new Error(`what is here changed while the plan was waiting. ${done}; run agent-link uninstall again`);
       };
       still('Nothing was changed');
@@ -75,7 +76,7 @@ export async function uninstallCommand(args: string[]): Promise<number> {
           if (e.kind === 'directory' && `${state}${sep}`.startsWith(`${e.path}${sep}`)) { above.push(e.path); continue; }
           // Still needed on record: it is around something that stays on record.
           if (e.kind === 'directory' && owned.entries.some(x => x.kind !== 'directory' && x.path.startsWith(e.path + sep))) continue;
-          const was = owned.remove(e);
+          const was = owned.remove(e, copies);
           if (was === 'changed' && e.kind === 'directory') left.push(`${e.path}: something of yours is in it`);
         }
         if (!owned.entries.some(e => e.kind !== 'directory')) { for (const e of [...owned.entries]) owned.entries.splice(owned.entries.indexOf(e), 1); owned.close(); }

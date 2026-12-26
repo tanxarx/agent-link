@@ -192,29 +192,45 @@ test('uninstall: a copy that changes while it takes the daemon\'s lock stops it,
   const h = makeHome(t), at = "import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module'; const was = fs.promises.open; fs.promises.open = function (p, f, ...r) { if (String(p).endsWith('/daemon.json') && f === 'wx') fs.writeFileSync(process.env.LATE_PATH, process.env.LATE_TEXT); return was.call(this, p, f, ...r); }; syncBuiltinESMExports();";
   const copy = () => readManifest(h.state).entries.find(e => e.kind === 'block').backups[0].path, late = text => h.run(['uninstall', '--yes'], { NODE_OPTIONS: `${h.env.NODE_OPTIONS} --import=data:text/javascript,${encodeURIComponent(at)}`, LATE_PATH: copy(), LATE_TEXT: text });
   h.put(toml(h), CODEX); ok(await h.run(['setup', '--yes', '--codex-config'])); const path = copy(), all = () => Object.keys(h.tree()).join() + JSON.stringify(readManifest(h.state)) + h.read(toml(h));
-  // F4: changed when the plan was shown, and as setup made it again at the last look. F10: the other way round.
-  for (const [first, then] of [['changed', CODEX], [CODEX, 'changed']]) {
-    writeFileSync(path, first); const before = all(); refused(await late(then), /what is here changed while the plan was waiting\. Nothing was changed/); assert.equal(h.read(path), then); assert.equal(all(), before);
+  // Changed when the plan was shown and as setup made it at the last look, the other way round, and missing until then.
+  for (const [first, then] of [['changed', CODEX], [CODEX, 'changed'], [undefined, CODEX]]) {
+    if (first === undefined) unlinkSync(path); else writeFileSync(path, first); const before = JSON.stringify(readManifest(h.state)) + h.read(toml(h)); refused(await late(then), /what is here changed while the plan was waiting\. Nothing was changed/);
+    assert.equal(h.read(path), then); assert.equal(JSON.stringify(readManifest(h.state)) + h.read(toml(h)), before); assert.ok(existsSync(claudeLink(h)));
   }
+  writeFileSync(path, 'again');
   const named = text => [...text.matchAll(/^  - (.*before-setup-\w+: .*)$/gm)].map(m => m[1]), out = ok(await h.run(['uninstall', '--yes'])).out, [plan, left] = out.split('\nLeft\n');
-  assert.equal(named(left).length, 1); assert.deepEqual(named(left), named(plan)); assert.equal(h.read(path), 'changed'); assert.equal(h.read(toml(h)), CODEX);
+  assert.equal(named(left).length, 1); assert.deepEqual(named(left), named(plan)); assert.equal(h.read(path), 'again'); assert.equal(h.read(toml(h)), CODEX);
 });
 
-test('uninstall: --delete-mailbox does not go past a unit that starts the daemon there, or that cannot be told not to', async t => {
-  // What counts is in test/services.test.mjs. Here: that uninstall asks, that nothing is deleted, and that a unit of something else is not in the way.
-  const h = makeHome(t), units = join(h.home, '.config', 'systemd', 'user', 'agent-link.service'), job = join(h.home, 'Library', 'LaunchAgents', 'mine.plist');
-  const systemd = (...lines) => h.put(units, `[Service]\n${lines.join('\n')}\n`), launchd = (args, state) => h.put(job, `<plist><dict><key>Label</key><string>mine</string><key>ProgramArguments</key><array>${args.map(a => `<string>${a}</string>`).join('')}</array><key>EnvironmentVariables</key><dict><key>AGENT_LINK_STATE</key><string>${state}</string></dict></dict></plist>`);
-  const wipe = async (name, make, why, extra = []) => {
+test('uninstall: only the copies that its plan named go, whatever happens to one during the removal; one that cannot be read stays', async t => {
+  const h = makeHome(t), hook = "import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module'; const was = fs.renameSync; fs.renameSync = function (a, b) { was.call(this, a, b); if (String(b).endsWith('/config.toml')) fs.writeFileSync(process.env.LATE_PATH, process.env.LATE_TEXT); }; syncBuiltinESMExports();";
+  h.put(toml(h), CODEX); ok(await h.run(['setup', '--yes', '--codex-config'])); let [{ path }] = readManifest(h.state).entries.find(e => e.kind === 'block').backups; writeFileSync(path, 'changed');
+  const r = ok(await h.run(['uninstall', '--yes'], { NODE_OPTIONS: `${h.env.NODE_OPTIONS} --import=data:text/javascript,${encodeURIComponent(hook)}`, LATE_PATH: path, LATE_TEXT: CODEX }));
+  assert.equal(h.read(path), CODEX); assert.equal(h.read(toml(h)), CODEX); assert.equal((r.out.match(/before-setup-/g) ?? []).length, 2, 'named in the plan and in the report'); rmSync(path);
+  // An edited entry, and a copy that cannot be read: both stay and are named, and the rest goes.
+  ok(await h.run(['setup', '--yes', '--codex-config'])); [{ path }] = readManifest(h.state).entries.find(e => e.kind === 'block').backups; const mine = h.read(toml(h)).replace('# agent-link setup made', '# mine, made'); writeFileSync(toml(h), mine); chmodSync(path, 0);
+  const s = ok(await h.run(['uninstall', '--yes'])); chmodSync(path, 0o600); assert.equal((s.out.match(/before-setup-\w+: .*This copy was changed since, or cannot be read/g) ?? []).length, 2); assert.equal(h.read(path), CODEX); assert.equal(h.read(toml(h)), mine); assert.equal(existsSync(claudeLink(h)), false);
+});
+
+test('uninstall: --delete-mailbox does not go past a unit that starts the daemon there, or that is not in the plain form', async t => {
+  // The forms are in test/services.test.mjs. Here: that uninstall asks, that nothing is deleted, and that a plain job for another state directory is not in the way.
+  const h = makeHome(t), at = h.install('src/agent-link'), unit = join(h.home, '.config', 'systemd', 'user', 'mine.service'), job = join(h.home, 'Library', 'LaunchAgents', 'mine.plist'), daemon = join(at, 'dist', 'daemon.js');
+  const systemd = (...lines) => h.put(unit, `[Service]\n${lines.join('\n')}\n`), plain = state => templates(at, state)['local.agent-link.daemon.plist'].replace('>local.agent-link.daemon<', '>mine<');
+  const shell = (state, command, home = '') => h.put(job, plain(state).replace(/<array>[\s\S]*?<\/array>/, `<array><string>/bin/sh</string><string>-c</string><string>${command}</string></array>`).replace(/<key>AGENT_LINK_STATE<\/key><string>[^<]*<\/string>/, home));
+  const wipe = async (name, make, why) => {
     const state = join(h.home, name); mkdirSync(state, { recursive: true, mode: 0o700 }); if (!existsSync(join(state, 'mail.sqlite'))) mailbox({ state }, 'codex'); make(state);
-    const r = await h.run(['uninstall', '--yes', '--delete-mailbox', ...extra], { AGENT_LINK_STATE: state }), kept = existsSync(join(state, 'mail.sqlite')); for (const f of [units, job]) rmSync(f, { force: true });
+    const r = await h.run(['uninstall', '--yes', '--delete-mailbox'], { AGENT_LINK_STATE: state }), kept = existsSync(join(state, 'mail.sqlite')); for (const f of [unit, job]) rmSync(f, { force: true });
     if (why) { refused(r, why); assert.ok(kept, r.out); } else { ok(r); assert.ok(!kept, r.out); }
   };
-  const nice = 'ExecStart=/usr/bin/nice -n 10 /usr/local/bin/agent-linkd';
-  await wipe('st', state => systemd(`Environment=AGENT_LINK_STATE=${state.replaceAll(' ', '\\x20')}`, nice), /agent-link\.service.*Setup did not make it/); // F15
-  await wipe('a&b', state => systemd(`Environment=AGENT_LINK_STATE=${state.replaceAll(' ', '\\x20')}`, nice), /This has to go first/); // F17
-  await wipe('st', () => systemd('EnvironmentFile=/etc/x', nice), /whether it does that cannot be told: its environment comes from another file \(\/etc\/x\)/);
-  if (!linux) await wipe('st', state => execFileSync('/usr/bin/plutil', ['-convert', 'binary1', launchd(['/usr/local/bin/agent-linkd'], state)]), /launchctl bootout gui\/\$\(id -u\)\/mine\s+rm .*mine\.plist/); // Apple's binary form
-  await wipe('st', () => launchd(['/usr/local/bin/agent-linkd'], join(h.home, '100%local'))); // F16: another state directory
+  const odd = /mine(\.service)?, in .*mine\.(service|plist)\. It names agent-link and is not in the form that agent-link writes, so it cannot be ruled out .* Run:\n\s+(launchctl bootout gui\/\$\(id -u\)\/mine|systemctl --user disable --now mine\.service)\n\s+rm .*mine\.(service|plist)/;
+  await wipe('st', state => h.put(job, plain(state)), /mine, in .*mine\.plist \(of the install in .*agent-link\)\. Setup did not make it/);
+  await wipe('st', state => systemd(`Environment=AGENT_LINK_STATE=${state}`, 'ExecStart=/usr/bin/nice -n 10 /usr/local/bin/agent-linkd'), odd); // F15
+  await wipe('a&b', state => systemd(`Environment=AGENT_LINK_STATE=${state}`, `ExecStart=/usr/bin/node ${daemon}`), odd); // F17
+  await wipe('st', state => systemd(`Environment=AGENT_LINK_STATE=${state}`, 'Environment=AGENT_LINK_STATE=/elsewhere', `ExecStart=/usr/bin/node ${daemon}`), odd); // F20
+  await wipe('custom/state', state => shell(state, `AGENT_LINK_STATE="$HOME/state" exec node '${daemon}'`, `<key>HOME</key><string>${join(h.home, 'custom')}</string>`), odd); // F21
+  await wipe('st', state => shell(state, `exec node '${daemon}' # AGENT_LINK_STATE=/other`), odd); // F22
+  await wipe('st', state => shell(state, `cp '${daemon}' /backup`), odd); // F19, accepted by the owner
+  await wipe('st', () => h.put(job, plain(join(h.home, '100%local')))); // F16: another state directory
 });
 
 test('setup and uninstall follow CODEX_HOME and CLAUDE_CONFIG_DIR, and uninstall finds what it made without them', async t => {
