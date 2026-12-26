@@ -1,10 +1,9 @@
 // What a user is told when their Codex release is not verified: one text for `candidates`, `spawn` and the launcher.
 import { dirname } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
+import WebSocket from 'ws';
 import { admittedFile, admittedList, admittedRange, codexAdmitted, readAdmitted, VERIFIED_CODEX, type Admission } from './admitted.js';
 import { call } from './ipc.js';
 import { toolSocket } from './paths.js';
-import { RPC } from './rpc.js';
 import { version } from './version.js';
 
 /** The published page: the versions of the newest agent-link, and how to update. Shown to people; nothing here fetches it. */
@@ -26,16 +25,22 @@ export async function backendRefusal(): Promise<string | undefined> {
   try {
     const { codex_backend: backend, proxy } = await call(toolSocket(), { method: 'status' });
     if (!backend || !proxy) return;
-    const release = await Promise.race([serverRelease(backend), sleep(3000, undefined, { ref: false })]);
+    const release = await serverRelease(backend, 2000);
     const admitted = readAdmitted(admittedFile(dirname(proxy)));
     return release && !codexAdmitted(release, admitted) ? codexRefusal(release, admitted).reason : undefined;
   } catch { return; }
 }
-/** The release in an app-server's `initialize` reply ("codex-tui/0.175.0 (…)"), prerelease part included. */
-async function serverRelease(socket: string): Promise<string | undefined> {
-  const rpc = await RPC.websocket(socket);
-  try {
-    const { userAgent } = await rpc.call('initialize', { clientInfo: { name: 'agent-link', title: null, version }, capabilities: { experimentalApi: true } }, 3000);
-    return /\/(\d+\.\d+\.\d+[^\s();]*)/.exec(userAgent ?? '')?.[1];
-  } finally { rpc.close(); }
+/** The release in an app-server's `initialize` reply ("codex-tui/0.175.0 (…)"), prerelease part included. One limit for the connection
+ * and the reply, after which nothing is left open: the launcher waits until this process ends. */
+function serverRelease(socket: string, limit: number): Promise<string | undefined> {
+  return new Promise(resolve => {
+    const ws = new WebSocket(`ws+unix://${socket}:/`);
+    const done = (release?: string) => { clearTimeout(timer); ws.terminate(); resolve(release); };
+    const timer = setTimeout(done, limit);
+    ws.on('error', () => done()); ws.on('close', () => done());
+    ws.on('open', () => ws.send(JSON.stringify({ id: 1, method: 'initialize', params: { clientInfo: { name: 'agent-link', title: null, version }, capabilities: { experimentalApi: true } } })));
+    ws.on('message', data => {
+      try { const m = JSON.parse(data.toString()); if (m.id === 1) done(/\/(\d+\.\d+\.\d+[^\s();]*)/.exec(m.result?.userAgent ?? '')?.[1]); } catch { done(); }
+    });
+  });
 }

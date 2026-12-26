@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { stripTypeScriptTypes } from 'node:module';
 import WebSocket, { WebSocketServer } from 'ws';
@@ -74,6 +75,20 @@ test('compatibility: when Codex updates itself to an unverified release, every p
   // A server that is not there is the launcher's to report, not a version problem.
   await m.server.close(); assert.deepEqual(await m.cli('ensure'), { code: 0, stdout: m.proxy + '\n', stderr: '' });
   m.server.close = async () => {};
+});
+
+test('compatibility: a Codex server that never answers holds the launcher up for its short limit only', async t => {
+  const m = await emptyMachine(t, '0.180.0'), up = join(dirname(m.state), 'up.sock'); await m.server.close(); m.server.close = async () => {};
+  // One that accepts and says nothing, not even to the WebSocket handshake; then one that opens it and leaves `initialize` unanswered.
+  for (const upgrade of [false, true]) {
+    const http = createServer(), open = new Set(); http.on('connection', c => open.add(c));
+    if (upgrade) new WebSocketServer({ server: http }); else http.on('upgrade', () => {});
+    await new Promise(done => http.listen(up, done));
+    const started = Date.now(); let after;
+    try { assert.deepEqual(await m.cli('ensure'), { code: 0, stdout: m.proxy + '\n', stderr: '' }); after = Date.now() - started; }
+    finally { for (const c of open) c.destroy(); await new Promise(done => http.close(done)); }
+    assert.ok(after < 4500, `${after} ms`); // the limit is 2 s; ws gives a handshake 5 s
+  }
 });
 
 test('compatibility: the published tables match the source, and their evidence exists', () => {
