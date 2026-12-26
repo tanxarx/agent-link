@@ -327,7 +327,7 @@ test('only its own: stop does not talk to another socket at the recorded path', 
 test('agent-link stop: refuses while a window is open, a turn runs or nobody can say; then ends the server too', async t => {
   const s = setup(t), hold = join(s.dir, 'hold'), loaded = join(s.dir, 'loaded'), mute = join(s.dir, 'mute'); writeFileSync(hold, ''); writeFileSync(loaded, '');
   const p = spawn(join(s.bin, 'agent-link'), ['codex'], { cwd: s.work, env: { ...s.env, FAKE_TUI_HOLD: hold, FAKE_LOADED: loaded, FAKE_WORKING: '1', FAKE_MUTE: mute }, stdio: 'ignore' }); s.first.push(() => p.kill('SIGKILL'));
-  await until('linked', async () => (await s.status().catch(() => undefined))?.codex_servers[0]?.linked === 1);
+  await until('linked', async () => s.calls('codex').length && (await s.status()).codex_servers[0]?.linked === 1); // the window itself, not the launcher's probe before it
   const [server] = s.calls('server'), daemon = s.daemon(), refused = await s.run('agent-link stop');
   assert.equal(refused.status, 1); assert.match(refused.err, /nothing was stopped, because this is in use:\n  1 open Codex window without a session yet\nClose it and try again, or cut it off with agent-link stop --force/);
   assert.match((await s.run('agent-link stop --now')).err, /unknown stop option/);
@@ -355,7 +355,7 @@ test('agent-link stop: a daemon that does not answer counts as in use', async t 
 test('agent-link stop --force: names what it cuts off, and ends the daemon and its server', async t => {
   const s = setup(t), hold = join(s.dir, 'hold'); writeFileSync(hold, '');
   const p = spawn(join(s.bin, 'agent-link'), ['codex'], { cwd: s.work, env: { ...s.env, FAKE_TUI_HOLD: hold }, stdio: 'ignore' }); s.first.push(() => p.kill('SIGKILL'));
-  await until('linked', async () => (await s.status().catch(() => undefined))?.codex_servers[0]?.linked === 1);
+  await until('linked', async () => s.calls('codex').length && (await s.status()).codex_servers[0]?.linked === 1); // the window itself, not the launcher's probe before it
   const [server] = s.calls('server'), pid = s.daemon();
   assert.deepEqual(await call(join(s.state, 'tools.sock'), { method: 'daemon.usage' }), { using: ['1 open Codex window without a session yet'] }); assert.ok(alive(pid), 'asking stops nothing');
   const r = await s.run('agent-link stop --force');
