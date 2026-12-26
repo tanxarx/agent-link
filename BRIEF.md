@@ -66,8 +66,11 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
 - Its verify left six open, two of them new. Their common causes were fixed by structure: the daemon itself decides about stopping with
   new windows held off (F1); it knows its windows by process, since the launcher becomes Codex; a server's record goes only when its end
   is certain (F4, F9, F10); one probe through the proxy covers every kind of server (F5); the live script ends only recorded processes (F11).
-- Resumed 2026-12-26 with one more repair budget on the direction of the orchestrating session, acting on the owner's original instruction
-  (the owner gave no new direction). Scope: F12, F13, F14, F15, F16, F1. If it is spent with blockers open: stop, and it goes to the owner.
+- Resumed 2026-12-26 with one more repair budget. The orchestrating session gave the direction first; the owner confirmed it afterwards,
+  having read that step 3 was incomplete, in words the orchestrating session passed on: "cool, keep going, use more sub agents if needed".
+  Scope: F12, F13, F14, F15, F16, F1. If it is spent with blockers open: stop, and it goes to the owner.
+- Issue #36 is being fixed elsewhere (`fix/forward-retry`), so this stack leaves it alone. Steps 4 to 6 build on this one side by side:
+  what they need from the launcher is an exported function or an owner-API call, listed in `docs/launcher.md`.
 - How the rule is made visible in `src/codex-server.ts`: one function ends a process (a child by its handle, else one pid whose start
   time matches right then; never a group, no SIGKILL by pid) and one removes a socket link (same inode and target as recorded). Every
   start gets a new upstream path, so starting removes nothing.
