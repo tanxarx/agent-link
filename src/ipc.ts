@@ -9,6 +9,12 @@ export async function privateDirectory(dir: string) {
   if (!s.isDirectory() || s.isSymbolicLink() || s.uid !== process.getuid?.() || (s.mode & 0o077))
     throw new Error(`not a private owned directory: ${dir}`);
 }
+/** A unix socket path has a small fixed limit (macOS 104 bytes, Linux 108, with the closing NUL). Said before anything
+ * starts, because the system's own error ("invalid argument") does not name the cause. */
+export function socketFits(path: string, platform: NodeJS.Platform = process.platform) {
+  const limit = platform === 'darwin' ? 103 : 107, length = Buffer.byteLength(path);
+  if (length > limit) throw new APIError('SOCKET_PATH_TOO_LONG', `the socket path ${path} is ${length} bytes long and this system allows ${limit}; set AGENT_LINK_STATE to a shorter folder that only you can open`);
+}
 export async function listen(socket: string, handler: (request: any) => Promise<unknown>,
   stream?: (request: any, conn: Socket) => boolean): Promise<Server> {
   await privateDirectory(dirname(socket));

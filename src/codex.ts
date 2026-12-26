@@ -2,6 +2,7 @@ import { createServer, type Server } from 'node:http';
 import { lstat, chmod } from 'node:fs/promises';
 import { watchFile, unwatchFile } from 'node:fs';
 import { dirname } from 'node:path';
+import type { Socket } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import WebSocket, { WebSocketServer } from 'ws';
 import { Store, type Endpoint, type Message } from './store.js';
@@ -55,7 +56,8 @@ class Tunnel {
   /** A turn that refused turn/steer is not steered again; its messages wait for idle. */
   steerRefused?: string;
   alive = true;
-  constructor(readonly downstream: WebSocket, readonly upstream: WebSocket, readonly owner: Codex) {}
+  /** `backend`: the app-server socket this TUI is connected to; `listener`: the proxy socket it came in on. */
+  constructor(readonly downstream: WebSocket, readonly upstream: WebSocket, readonly owner: Codex, readonly backend: string, readonly listener: string) {}
   call(method: string, params: unknown, timeout = 30_000): Promise<any> {
     const id = `agent-link:${randomUUID()}`;
     return new Promise((resolve, reject) => {
@@ -121,6 +123,9 @@ export class Codex implements Adapter {
   constructor(readonly store: Store, readonly router: Router, readonly socket: string, readonly backend: string,
     readonly diagnostic: (s: string) => void = console.error, readonly allowlist?: string) {}
   readonly tracks = new Map<string, Track>();
+  /** The app-server each thread was last joined on: a stop without its TUI has to reach that one. */
+  private origins = new Map<string, string>();
+  private extra = new Map<string, { server: Server; inode: number }>();
   /**
    * Each thread's goal status (`active`, `paused`, ...; null when it has none), from thread/goal/updated|cleared or
    * the probe's thread/goal/get. A thread with an active goal starts its next turn itself the moment one ends, so it
@@ -157,10 +162,11 @@ export class Codex implements Adapter {
         try { return await tunnel.call(method, params, 10_000); }
         catch (error) { if (error instanceof NativeError) throw error; tunnel = undefined; }
       }
-      if (!this.backend) throw new Error('no app-server backend configured');
+      const backend = this.origins.get(native) ?? this.backend;
+      if (!backend) throw new Error('no app-server backend configured');
       report.via = 'backend';
       if (!direct) {
-        direct = await RPC.websocket(this.backend);
+        direct = await RPC.websocket(backend);
         await direct.call('initialize', { clientInfo: { name: 'agent-link', title: null, version }, capabilities: { experimentalApi: true } }, 10_000);
         direct.notify('initialized');
       }
@@ -205,41 +211,64 @@ export class Codex implements Adapter {
   }
   async start() {
     if (this.allowlist) { this.admitted = readAdmitted(this.allowlist); watchFile(this.allowlist, { interval: 2000 }, () => this.readmit()); }
-    await privateDirectory(dirname(this.socket));
-    if (await lstat(this.socket).then(() => true, e => { if (e.code === 'ENOENT') return false; throw e; }))
-      throw new Error(`Codex proxy socket already exists: ${this.socket}`);
+    ({ server: this.server, inode: this.inode } = await this.serve(this.socket, this.backend));
+  }
+  /** One more proxy socket, in front of another app-server. `backend` may start that server first; when it cannot, the TUI
+   * is disconnected and tries again. */
+  async listen(socket: string, backend: () => Promise<string>) { this.extra.set(socket, await this.serve(socket, backend)); }
+  async unlisten(socket: string) {
+    const open = this.extra.get(socket); this.extra.delete(socket);
+    for (const t of this.tunnels) if (t.listener === socket) t.close();
+    if (open) { open.server.close(); await removeOwnedSocket(socket, open.inode); }
+  }
+  /** How many TUIs are connected through one proxy socket. */
+  linked(socket: string) { return [...this.tunnels].filter(t => t.alive && t.listener === socket).length; }
+  private async serve(path: string, backend: string | (() => Promise<string>)): Promise<{ server: Server; inode: number }> {
+    await privateDirectory(dirname(path));
+    if (await lstat(path).then(() => true, e => { if (e.code === 'ENOENT') return false; throw e; }))
+      throw new Error(`Codex proxy socket already exists: ${path}`);
     const server = createServer((_request, response) => { response.writeHead(400); response.end('WebSocket upgrade required'); });
     // No size cap of our own: the native TUI and app-server enforce theirs, and a cap here drops the whole tunnel
     // (Codex 0.163's plugin/list reply alone is over 16 MiB). The socket is owner-only.
     const wss = new WebSocketServer({ noServer: true, maxPayload: 0 });
     server.on('upgrade', (request, socket, head) => {
-      if (this.stopping) { socket.destroy(); return; }
-      const upstream = new WebSocket(`ws+unix://${this.backend}:/`, { handshakeTimeout: 5000, maxPayload: 0 });
-      upstream.once('error', () => socket.destroy());
-      socket.on('error', () => upstream.terminate());
-      upstream.once('open', () => {
-        if (socket.destroyed) { upstream.close(); return; }
-        wss.handleUpgrade(request, socket, head, downstream => {
-          const tunnel = new Tunnel(downstream, upstream, this); this.tunnels.add(tunnel);
-          void peerPid(request.socket).then(pid => {
-            tunnel.pid = pid;
-            // A refusal recorded before the lookup finished still names the refused process.
-            if (tunnel.alive) this.store.candidatesPid(tunnel.diagnosticKey, pid);
-            if (!tunnel.alive || !tunnel.current) return;
-            const e = this.store.endpointFor('codex', tunnel.current);
-            if (e?.joined) this.store.endpointPid(e.id, pid);
-          });
-          downstream.on('message', (data, binary) => tunnel.fromTUI(data, binary));
-          upstream.on('message', (data, binary) => tunnel.fromServer(data, binary));
-          for (const ws of [upstream, downstream]) {
-            ws.on('close', () => { tunnel.close(); this.tunnels.delete(tunnel); });
-            ws.on('error', () => { tunnel.close(); this.tunnels.delete(tunnel); });
-          }
+      const connect = (target: string) => {
+        const upstream = new WebSocket(`ws+unix://${target}:/`, { handshakeTimeout: 5000, maxPayload: 0 });
+        upstream.once('error', () => socket.destroy());
+        socket.on('error', () => upstream.terminate());
+        upstream.once('open', () => {
+          if (socket.destroyed) { upstream.close(); return; }
+          wss.handleUpgrade(request, socket, head, downstream => this.attach(new Tunnel(downstream, upstream, this, target, path), request.socket));
         });
-      });
+      };
+      if (this.stopping) { socket.destroy(); return; }
+      if (typeof backend === 'string') { connect(backend); return; }
+      const lost = () => socket.destroy(); socket.on('error', lost);
+      backend().then(target => {
+        socket.off('error', lost);
+        if (this.stopping || socket.destroyed) socket.destroy(); else connect(target);
+      }, error => { this.diagnostic(String(error)); socket.destroy(); });
     });
-    await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(this.socket, resolve); });
-    await chmod(this.socket, 0o600); this.inode = (await lstat(this.socket)).ino; this.server = server;
+    await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(path, resolve); });
+    await chmod(path, 0o600);
+    return { server, inode: (await lstat(path)).ino };
+  }
+  private attach(tunnel: Tunnel, socket: Socket) {
+    const { downstream, upstream } = tunnel; this.tunnels.add(tunnel);
+    void peerPid(socket).then(pid => {
+      tunnel.pid = pid;
+      // A refusal recorded before the lookup finished still names the refused process.
+      if (tunnel.alive) this.store.candidatesPid(tunnel.diagnosticKey, pid);
+      if (!tunnel.alive || !tunnel.current) return;
+      const e = this.store.endpointFor('codex', tunnel.current);
+      if (e?.joined) this.store.endpointPid(e.id, pid);
+    });
+    downstream.on('message', (data, binary) => tunnel.fromTUI(data, binary));
+    upstream.on('message', (data, binary) => tunnel.fromServer(data, binary));
+    for (const ws of [upstream, downstream]) {
+      ws.on('close', () => { tunnel.close(); this.tunnels.delete(tunnel); });
+      ws.on('error', () => { tunnel.close(); this.tunnels.delete(tunnel); });
+    }
   }
   bind(t: Tunnel, thread: any) {
     const refuse = (code: string, reason: string) => this.store.candidatesFrom(t.diagnosticKey, [{ harness: 'codex', pid: t.pid,
@@ -257,7 +286,7 @@ export class Codex implements Adapter {
       refuse('UNTESTED_VERSION', `Codex ${thread.cliVersion ?? 'unknown'} is outside the tested ${admittedRange(this.admitted)} range`); return;
     }
     if (t.current !== thread.id) this.unbind(t);
-    t.current = thread.id;
+    t.current = thread.id; this.origins.set(thread.id, t.backend);
     this.store.candidatesFrom(t.diagnosticKey, []);
     const old = this.store.endpointFor('codex', thread.id);
     // The native id is never inferred from timing/cwd. A successful TUI RPC response names it.
@@ -266,7 +295,7 @@ export class Codex implements Adapter {
     // it from the session's main thread.
     const subagent = typeof thread.parentThreadId === 'string' || (typeof thread.source === 'object' && thread.source !== null && 'subAgent' in thread.source);
     this.store.join({ native: thread.id, harness: 'codex', name: old?.name ?? (thread.name || `codex-${thread.id.slice(-8)}`),
-      cwd: thread.cwd, binding: `${this.backend}:${thread.id}`, seen: old?.seen ?? Date.now(), pid: t.pid, subagent,
+      cwd: thread.cwd, binding: `${t.backend}:${thread.id}`, seen: old?.seen ?? Date.now(), pid: t.pid, subagent,
       activity: thread.status?.type === 'idle' ? 'idle' : thread.status?.type === 'active' ? 'busy' : 'unknown' });
   }
   unbind(t: Tunnel) {
@@ -435,6 +464,7 @@ export class Codex implements Adapter {
     this.stopping = true;
     if (this.allowlist) unwatchFile(this.allowlist);
     for (const t of this.tunnels) { t.close(); t.upstream.terminate(); t.downstream.terminate(); }
+    for (const socket of [...this.extra.keys()]) await this.unlisten(socket);
     await new Promise<void>(resolve => this.server ? this.server.close(() => resolve()) : resolve());
     if (this.inode !== undefined) await removeOwnedSocket(this.socket, this.inode);
   }

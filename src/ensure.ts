@@ -3,11 +3,12 @@ import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { call, privateDirectory } from './ipc.js';
+import { call, privateDirectory, socketFits } from './ipc.js';
 import { stateDir, toolSocket } from './paths.js';
 
 /** Starts agent-linkd unless one (e.g. launchd's) answers; resolves to its Codex proxy socket path. */
 export async function ensureDaemon(): Promise<string> {
+  socketFits(toolSocket()); socketFits(join(stateDir(), 'codex.sock'));
   let status;
   try { status = await call(toolSocket(), { method: 'status' }); }
   catch (error) {

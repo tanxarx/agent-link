@@ -1,0 +1,34 @@
+#!/usr/bin/env node
+// Stands in for the Codex program in launcher tests. Records every call in $FAKE_LOG. No model, account or terminal.
+// FAKE_VERSION (0.180.0) · FAKE_ENTRY=1: config.toml has an agent-link entry; =broken: it cannot be read ·
+// FAKE_SERVER_EXIT: the app-server prints a reason and ends · FAKE_LOADED: a file; while it exists a thread is loaded ·
+// FAKE_TUI_HOLD: a file; the TUI connects and stays until it is gone.
+import { appendFileSync, existsSync } from 'node:fs';
+import { createServer } from 'node:http';
+const argv = process.argv.slice(2), { env } = process, version = env.FAKE_VERSION ?? '0.180.0';
+if (argv.join(' ') === '--version') { console.log(`codex-cli ${version}`); process.exit(0); }
+const kind = env.FAKE_NAME === 'claude' ? 'claude' : argv[0] === 'app-server' ? (argv[1] === 'daemon' ? 'daemon' : 'server') : argv[0] === 'mcp' ? 'mcp' : 'codex';
+const ids = ['CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'PI_SESSION_ID', 'SUPERSET_TERMINAL_ID', 'PARADEV_PANE_ID', 'MARK', 'AGENT_LINK_CODEX_PROBE'];
+appendFileSync(env.FAKE_LOG, JSON.stringify({ kind, argv, pid: process.pid, ppid: process.ppid, cwd: process.cwd(), env: Object.fromEntries(ids.filter(k => k in env).map(k => [k, env[k]])) }) + '\n');
+if (kind === 'mcp') {
+  if (env.FAKE_ENTRY === 'broken') { console.error('Error: failed to load bootstrap configuration'); process.exit(1); }
+  if (argv[1] === 'get' && !env.FAKE_ENTRY) { console.error("Error: No MCP server named 'agent-link' found."); process.exit(1); }
+  console.log('{}'); process.exit(0);
+}
+if (kind === 'daemon') { console.log(JSON.stringify({ status: 'started', appServerVersion: env.FAKE_MANAGED_VERSION ?? version })); process.exit(Number(env.FAKE_DAEMON_EXIT ?? 0)); }
+if (kind === 'server') {
+  if (env.FAKE_SERVER_EXIT) { console.error('fake: no such model provider'); process.exit(Number(env.FAKE_SERVER_EXIT)); }
+  const server = createServer(), socket = argv[argv.indexOf('--listen') + 1].slice('unix://'.length);
+  // Without the ws package (an installed copy under test) it only accepts connections.
+  const ws = await import('ws').catch(() => undefined);
+  if (ws) new ws.WebSocketServer({ server }).on('connection', c => c.on('message', d => {
+    const m = JSON.parse(d); if (m.id === undefined) return;
+    c.send(JSON.stringify({ id: m.id, result: m.method === 'thread/loaded/list' ? { data: env.FAKE_LOADED && existsSync(env.FAKE_LOADED) ? ['t'] : [] } : {} }));
+  }));
+  server.listen(socket);
+  process.on('SIGTERM', () => process.exit(0));
+} else if (env.FAKE_TUI_HOLD) {
+  const { default: WebSocket } = await import('ws');
+  let c; const connect = () => { c = new WebSocket(`ws+unix://${argv[argv.indexOf('--remote') + 1].slice('unix://'.length)}:/`); c.on('error', () => {}); c.on('close', () => setTimeout(connect, 200)); };
+  connect(); setInterval(() => { if (!existsSync(env.FAKE_TUI_HOLD)) process.exit(7); }, 25);
+} else process.exit(7);
