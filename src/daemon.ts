@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 import { open } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { isEntry } from './entry.js';
 import { Store } from './store.js';
 import { Router } from './router.js';
 import { checkSocketPath, listen, privateDirectory } from './ipc.js';
-import { stateDir, toolSocket } from './paths.js';
+import { claudeConfigDir, codexHome, stateDir, toolSocket } from './paths.js';
 import { admittedFile } from './admitted.js';
 import { Codex } from './codex.js';
 import { Peers, chooseSocketDir, claudeSocketDirs } from './peers.js';
@@ -52,7 +52,7 @@ export async function startDaemon(settings: DaemonSettings = {}) {
   let store: Store | undefined; let router: Router | undefined;
   let peers: Peers | undefined; let stubs: Stubs | undefined; let codex: Codex | undefined; let grok: Grok | undefined;
   let workers: Workers | undefined; let servers: CodexServers | undefined;
-  const managedBackend = join(homedir(), '.codex', 'app-server-control', 'app-server-control.sock');
+  const managedBackend = join(codexHome(), 'app-server-control', 'app-server-control.sock');
   const backend = config.codex === false ? undefined : config.codex?.backend ?? managedBackend;
   let stopping = false; let subscriptions: Subscriptions | undefined;
   /** Set once start-up is complete: until then every request is refused with STARTING. */
@@ -77,7 +77,7 @@ export async function startDaemon(settings: DaemonSettings = {}) {
     for (const e of store.joinedEndpoints()) if (e.harness !== 'service') store.leave(e.id);
     const service = store.join({ native: 'agent-link-status', harness: 'service', name: 'agent-link', cwd: process.cwd(), binding: 'local-service', seen: Date.now() });
     if (config.peers !== false) {
-      const registry = config.peers?.registry ?? join(homedir(), '.claude', 'sessions');
+      const registry = config.peers?.registry ?? join(claudeConfigDir(), 'sessions');
       const dirs = claudeSocketDirs(process.env, tmpdir(), process.getuid?.());
       const socketDir = config.peers?.socketDir ?? await chooseSocketDir(process.env, dirs, process.getuid?.());
       peers = new Peers(store, registry, [...dirs, socketDir], id => stubs?.socket(id), () => projection);

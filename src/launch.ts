@@ -10,7 +10,7 @@ import { programVersion, serverVersion } from './app-server.js';
 import { codexRefusal } from './compatibility.js';
 import { configuration } from './config.js';
 import { call, checkSocketLength } from './ipc.js';
-import { stateDir, toolSocket } from './paths.js';
+import { codexHome, stateDir, toolSocket } from './paths.js';
 
 /** Why nothing was opened. Never followed by an unlinked session. */
 class Refusal extends Error {}
@@ -76,7 +76,7 @@ export async function chooseServer(bin: string): Promise<ServerChoice> {
 }
 
 /** The Codex home in full, links resolved: it says whose account a server is for. */
-const codexHome = () => { const home = resolve(process.env.CODEX_HOME || join(homedir(), '.codex')); try { return realpathSync(home); } catch { return home; } };
+const realCodexHome = () => { const home = codexHome(); try { return realpathSync(home); } catch { return home; } };
 /** Two names of one file. */
 const same = (a: string, b: string) => { try { const x = statSync(a), y = statSync(b); return x.dev === y.dev && x.ino === y.ino; } catch { return resolve(a) === resolve(b); } };
 
@@ -99,7 +99,7 @@ async function link(bin: string, version: string): Promise<string> {
   let proxy = ensured.out.trim(), behind = 'its own Codex server';
   if (ensured.code !== 0 || !isAbsolute(proxy)) throw new Refusal(ensured.err.trim().replace(/^(\w*Error): /, '') || 'the agent-link daemon did not start');
   if (own) {
-    const request = { method: 'codex.serve', bin, version, home: codexHome(), env: ownServerEnv(), pid: process.pid };
+    const request = { method: 'codex.serve', bin, version, home: realCodexHome(), env: ownServerEnv(), pid: process.pid };
     if (Buffer.byteLength(JSON.stringify(request)) > 120 * 1024) throw new Refusal('the environment of this shell is too large to pass on (over 120 KB)');
     try { proxy = (await call(toolSocket(), request, 30_000)).proxy; }
     catch (error) {

@@ -584,3 +584,41 @@ test('agent-link codex: in a home with settings of its own it changes none of th
   const found = readdirSync(home, { recursive: true }).filter(f => !Object.keys(files).some(k => k === f || k.startsWith(f + '/')));
   assert.deepEqual(found.filter(f => !/^\.claude\/sessions(\/\d+\.json)?$/.test(f)), [], 'agent-link\'s own state is elsewhere here (AGENT_LINK_STATE)');
 });
+
+test('agent-link codex: a relative socket setting means one place for every program, whatever folder it runs in (#54, #56)', async t => {
+  // A folder whose full socket path just fits. Codex starts agent-link's tools from `/`: what it hands them has to say where the daemon is.
+  const s = setup(t), max = linux ? 107 : 103, at = n => { const d = join(s.dir, 'd'.repeat(n - s.dir.length - 1)); mkdirSync(d, { mode: 0o700 }); return d; };
+  const fits = at(max - 10), deep = at(max + 5), from = cwd => s.run('agent-link codex hi', { AGENT_LINK_SOCKET: './t' }, undefined, cwd);
+  const r = await from(fits); assert.equal(r.status, 7, r.err);
+  const env = Object.fromEntries(s.calls('server')[0].argv.filter(a => a.startsWith('mcp_servers.agent-link.env.')).map(a => [a.slice('mcp_servers.agent-link.env.'.length).split('=')[0], JSON.parse(a.slice(a.indexOf('=') + 1))]));
+  assert.equal(resolve(env.AGENT_LINK_SOCKET), join(fits, 't')); assert.ok(env.AGENT_LINK_SOCKET.startsWith('/'));
+  assert.equal((await call(env.AGENT_LINK_SOCKET, { method: 'status' })).paused, false);
+  assert.equal((await s.run('agent-link stop', { AGENT_LINK_SOCKET: './t' }, undefined, fits)).status, 0); assert.equal(s.daemon(), undefined);
+  // Before, this one started, and `agent-link stop` could not reach it.
+  const no = await from(deep); assert.equal(no.status, 1); assert.match(no.err, /socket path is \d+ bytes and this system allows/); assert.deepEqual([readdirSync(deep), s.daemon()], [[], undefined]);
+  // Set to nothing is not set.
+  assert.equal((await s.run('agent-link codex hi', { AGENT_LINK_SOCKET: '', CODEX_HOME: '' })).status, 7); assert.ok(existsSync(join(s.state, 'tools.sock')));
+});
+
+test('daemon: its defaults for Codex\'s background server and Claude\'s session list follow CODEX_HOME and CLAUDE_CONFIG_DIR, and config.json wins', async t => {
+  const s = setup(t, { grok: false }), homes = { CODEX_HOME: join(s.dir, 'co dex'), CLAUDE_CONFIG_DIR: join(s.dir, 'cl ä') };
+  const start = async () => { const r = await s.run('agent-link ensure --daemon-only', { ...homes, TMPDIR: s.dir }); assert.equal(r.status, 0, r.err); return s.status(); };
+  mkdirSync(join(homes.CLAUDE_CONFIG_DIR, 'sessions'), { recursive: true, mode: 0o700 });
+  const list = at => readdirSync(at).filter(f => f.endsWith('.json'));
+  const proxy = join(s.dir, 'c'); symlinkSync(join(s.state, 'codex.sock'), proxy); // a name without a space, for the helper's URL
+  let status = await start(); assert.equal(status.codex_backend, join(homes.CODEX_HOME, 'app-server-control', 'app-server-control.sock')); assert.equal(status.managed_backend, true);
+  // A Codex session gets its entry for Claude there, and none in the home.
+  const ws = await import('ws'), { appServer, tui } = await import('./app-server.mjs'), open = async backend => {
+    const server = await appServer(ws, backend, '0.180.0'); t.after(() => server.close()); const w = await tui(ws, proxy); t.after(() => w.close()); await w.open('0.180.0');
+  };
+  const other = join(s.dir, 'b.sock'), registry = join(s.dir, 'reg'); mkdirSync(registry, { mode: 0o700 });
+  writeFileSync(join(s.state, 'config.json'), JSON.stringify({ grok: false, codex: { backend: other }, peers: { registry } }));
+  assert.equal((await s.run('agent-link stop')).status, 0);
+  status = await start(); assert.equal(status.codex_backend, other); assert.equal(status.managed_backend, false);
+  await open(other); await until('an entry in the configured list', () => list(registry).length);
+  assert.deepEqual(list(join(homes.CLAUDE_CONFIG_DIR, 'sessions')), []); assert.equal(existsSync(join(s.dir, '.claude')), false);
+  assert.equal((await s.run('agent-link stop --force')).status, 0);
+  writeFileSync(join(s.state, 'config.json'), JSON.stringify({ grok: false, codex: { backend: other } }));
+  await start(); { const w = await tui(ws, proxy); t.after(() => w.close()); await w.open('0.180.0'); }
+  await until('an entry in the list under CLAUDE_CONFIG_DIR', () => list(join(homes.CLAUDE_CONFIG_DIR, 'sessions')).length); assert.equal(existsSync(join(s.dir, '.claude')), false);
+});
