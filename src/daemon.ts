@@ -21,7 +21,7 @@ import { APIError } from './errors.js';
 import { serve, type Deps } from './dispatch.js';
 import { Workers } from './workers.js';
 import { ownBuild } from './version.js';
-import { logLine } from './redact.js';
+import { errorLog } from './log.js';
 
 export type { Configuration };
 /** How a daemon is set up; each value is resolved once at start-up, with today's defaults. */
@@ -158,8 +158,10 @@ export async function startDaemon(settings: DaemonSettings = {}) {
   return { store, router, workers, close, step: () => step(), settings: { state: dir, socket, limits, tickMs, admitted } };
 }
 if (isEntry(import.meta.url)) {
-  console.error = (...said: unknown[]) => { process.stderr.write(logLine(said.map(String).join(' ')) + '\n'); };
+  const log = errorLog(stateDir()), plain = console.error;
+  console.error = (...said: unknown[]) => { plain(...said); log.error(said.map(String).join(' ')); };
   startDaemon().then(daemon => {
+    log.started();
     console.log(`agent-linkd listening on ${daemon.settings.socket}`);
     for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { void daemon.close(); });
   }).catch(error => { console.error(String(error)); process.exitCode = 1; });

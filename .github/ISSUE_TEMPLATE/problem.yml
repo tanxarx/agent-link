@@ -24,5 +24,5 @@ body:
     id: logs
     attributes:
       label: Output of `agent-link logs`, if it shows something
-      description: Folders, quoted text and the names of known sessions are left out. A log can still hold other words, so read it before you paste it.
+      description: Folders, quoted text and the names of known sessions are left out. Leave out the lines that begin with `agent-link:`, which name your folders. A log can still hold other words, so read it before you paste it.
       render: text

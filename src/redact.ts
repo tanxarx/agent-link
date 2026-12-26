@@ -29,7 +29,7 @@ export type Known = {
 };
 const PROGRAMS = /^\/(?:usr\/(?:local\/)?|opt\/homebrew\/|)bin\/(?:node|codex|claude)$/, SOCKETS = /^(?:\/private)?\/(?:tmp|run\/user\/\d+)\/cc-socks(?:-\d+)?$/;
 /** agent-link's own files in its folders. Anything else there is only `…`. */
-const FILES = /^\/(?:tools\.sock|codex\.sock|daemon\.json|daemon\.log|agentlinkd\.log|config\.json|codex-server\.log|config\.toml|settings\.json|sessions)$/;
+const FILES = /^\/(?:tools\.sock|codex\.sock|daemon\.json|daemon\.log|agentlinkd\.log|errors\.log|config\.json|codex-server\.log|config\.toml|settings\.json|sessions)$/;
 const inside = (file: string, folder: string) => folder !== '/' && (file === folder || file.startsWith(folder + '/'));
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -66,13 +66,7 @@ export function redact(kind: Mark['kind'] | 'log', value: string, known: Known):
 /** `known`: for sharing. Without it, for the user's own screen; control characters are never passed to a terminal. */
 export const render = (text: Text, known?: Known): string => text.map(part => typeof part === 'string' ? part
   : (known ? redact(part.kind, part.value, known) : part.value).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')).join('');
-/** One entry of the daemon's log is one line with its time. So nothing that an error quotes, line breaks included, can look like the next one. */
-export const logLine = (text: string, now = new Date()) => `${now.toISOString()} ${text.replace(/\s*[\r\n\u2028\u2029]+\s*/g, ' ⏎ ')}`;
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z /;
-export const untimed = (line: string) => line.replace(TIME, '');
-/** Entries of the daemon's log, for sharing. A line that is not such an entry (an older daemon's, Node's own) may be the rest of anything, so
- * those are only counted. */
-export function redactLog(lines: string[], known: Known): { entries: string[]; others: number } {
-  const own = lines.filter(l => TIME.test(l));
-  return { others: lines.length - own.length, entries: own.map(l => TIME.exec(l)![0] + redact('log', untimed(l).replace(/^((?:abandoned )?spawn )\S+:/, '$1<worker>:'), known).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')) };
-}
+/** Entries of the daemon's error file (src/log.ts), for sharing. */
+export const redactLog = (entries: string[], known: Known): string[] => entries.flatMap(l => { const time = TIME.exec(l)?.[0];
+  return time ? [time + redact('log', l.slice(time.length).replace(/^((?:abandoned )?spawn )\S+:/, '$1<worker>:'), known).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')] : []; });
