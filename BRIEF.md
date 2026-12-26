@@ -240,7 +240,7 @@ none
 Review verify: BLOCK — 7 unresolved (1 not fixed, 6 new from the fixes; 3 broken-example, 3 regression, 1 boundary; ids: F4, F19, F20, F21, F22, F23, F24; latest fixes 4fd134d..2561962)
 Fixed in this round: F10, F15, F16, F17, F18.
 
-## Finish
+## Earlier finish: incomplete (2026-12-26, before the fix of #66)
 **Outcome**: incomplete
 **Candidate**: 67f4e0ed6494
 **Intent**: 7c08ff488f93 (revision 2)
@@ -301,3 +301,70 @@ D1, D2, D3 (see Decisions): the owner's "1, accept cap". #8 replaces #4.
 Review: BLOCK — 12 blocking finding(s) (codex, base 047d9a4)
 Review verify: BLOCK — 11 unresolved (11 not fixed, 0 new from the fixes; 7 broken-example, 0 regression, 4 boundary; ids: F1, F2, F3, F4, F6, F7, F8, F9, F10, F11, F12; latest fixes e408ae8..e513df2)
 F5 is fixed: the plan of uninstall lists the copies of `config.toml` that it deletes. The full review was due because the intent changed; the earlier rounds are in the earlier finishes.
+
+## Finish
+**Outcome**: incomplete
+**Candidate**: 2e376982892e
+**Intent**: 7c08ff488f93 (revision 2)
+**Run**: `agent-link setup --dry-run`
+
+By the lane's rule the outcome is `incomplete`, because ten findings of the review that count as blocking stay open. By the owner's cap ("1, accept cap") they are filed as
+issues and the pull request is opened with them listed. F1 (#66) was filed too and is fixed since, on the orchestrating session's direction and after the
+Codex connector had raised it: any reference but the five that agent-link writes makes a LaunchAgent "not plain".
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | A new home: checks, plan, yes, and only what it names | pass | `ex1` |
+| 2 | What keeps agent-link from working is named, nothing changes | check passes; F7 #71, F8 #72 open | `ex2` |
+| 3 | Twice, upgrade, uninstall: only unchanged additions go | check passes; F6 #70 open | `ex3`, `package` |
+| 4 | An earlier install is named and left | superseded → #8 | owner, 2026-12-26 |
+| 5 | CODEX_HOME, CLAUDE_CONFIG_DIR, relative socket setting | pass | `ex5` |
+| 6 | One way to answer per recipient | pass | `ex6` |
+| 7 | `--codex-config` and `--approve-tools` | check passes; F9 #73, F10 #74 open | `ex7`, which includes the real Codex 0.180.0 |
+| 8 | #4, and any unit that is not plain stops uninstall | check passes; F2 #67 open | `ex8` |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| package | pass | 0 | 2026-12-26T12:02:20Z | 16 | 8 | current | `npm run test:package` |
+| build | pass | 0 | 2026-12-26T12:12:34Z | 2 | 5 | current | `npm run build` |
+| ex1 | pass | 0 | 2026-12-26T11:58:00Z | 6 | 7 | current | `node --test --test-name-pattern=\^setup:\ a\ new\ home\\|\^setup:\ the\ question\\|\^setup:\ Grok\ is\\|\^setup:\ two\ agents\\|\^setup\ and\ uninstall\ do\ only test/setup.test.mjs` |
+| ex2 | pass | 0 | 2026-12-26T11:58:06Z | 4 | 7 | current | `node --test --test-name-pattern=\^setup:\ what\ would\ keep\\|\^setup:\ with\ one\ agent test/setup.test.mjs` |
+| ex3 | pass | 0 | 2026-12-26T11:58:10Z | 9 | 7 | current | `node --test --test-name-pattern=\^setup\ twice\\|\^uninstall:\ \\|\^the\ manifest\\|\^setup:\ one\ at\ a\ time\\|\^setup\ and\ uninstall\ do\ only\\|\^the\ write\ guard test/setup.test.mjs` |
+| ex4 | pass | 0 | 2026-12-26T11:18:53Z | 3 | 4 | STALE a3f841a4fda0 | `node --test --test-name-pattern=\^setup\ from\ a\ new\ package\\|\^setup:\ a\ checkout\ install\\|\^uninstall:\ --delete\\|\^launchd\\|\^systemd\\|\^shell\ words test/setup.test.mjs test/services.test.mjs` |
+| ex5 | pass | 0 | 2026-12-26T11:58:22Z | 3 | 7 | current | `bash -c node\ --test\ --test-name-pattern=\'#54\\|its\ defaults\'\ test/launch.test.mjs\ \&\&\ node\ --test\ --test-name-pattern=\'follow\ CODEX_HOME\'\ test/setup.test.mjs` |
+| ex6 | pass | 0 | 2026-12-26T11:58:25Z | 11 | 7 | current | `node --test test/router.test.mjs test/owner-api.test.mjs test/mcp.test.mjs test/stubs.test.mjs test/messaging.test.mjs` |
+| ex7 | pass | 0 | 2026-12-26T11:58:36Z | 15 | 7 | current | `bash -c node\ --test\ --test-name-pattern=\"codex-config\"\ test/setup.test.mjs\ \&\&\ PATH=\"\$HOME/.local/bin:\$PATH\"\ node\ scripts/check-codex-entry.mjs` |
+| tests | pass | 0 | 2026-12-26T12:09:34Z | 162 | 9 | current | `bash -c npm\ run\ build\ \&\&\ npm\ test` |
+| ex8 | pass | 0 | 2026-12-26T11:58:19Z | 3 | 3 | current | `node --test --test-name-pattern=\^setup\ from\ a\ new\ package\\|\^setup:\ a\ checkout\ install\\|\^uninstall:\ --delete\\|\^launchd\\|\^systemd test/setup.test.mjs test/services.test.mjs` |
+| repro66 | FAIL | 1 | 2026-12-26T11:57:52Z | 1 | 1 | STALE a79bcdcaffed | `node --test --test-name-pattern=\^uninstall:\ --delete\\|\^launchd test/setup.test.mjs test/services.test.mjs` |
+
+Source: .build/builds/b-20261226-reversible-setup-and-one-5352/checks.log — 12 check name(s) ran, 0 listed but not run, 2 stale. Current candidate: 2e376982892e.
+Latest output per check: /Users/tanujsharma/Projects/agent-link/.git/worktrees/su/build-lane/builds/b-20261226-reversible-setup-and-one-5352/output/<name>.log (outside the working tree, never committed).
+
+### Tests
+- `test/setup.test.mjs` (new): both commands as programs on homes of their own, with stand-ins for Codex, Claude, launchctl, systemctl and npm. `test/services.test.mjs`,
+  `test/toml.test.mjs` (new): the forms of a service, the reading of `config.toml`. `scripts/check-codex-entry.mjs` (new): the entry with the real Codex, no model turn.
+- `test/guard.mjs`, `test/sockets.cjs`, `test/codex-home.mjs` (new): no test writes outside its folder or reaches a real Codex or Claude folder; `test/ci.test.mjs` checks that they are loaded.
+- `test/launch.test.mjs`, `test/router.test.mjs`, `test/readme.test.mjs`, `test/packed.mjs`: extended for the homes and the relative socket (#54, #56), the request texts, the
+  README's new steps, and both commands from the packed install.
+
+### Intent changes since the brief
+D1, D2, D3 (see Decisions): the owner's "1, accept cap". #8 replaces #4.
+
+### Limitations
+- Open, by the owner's cap, each with an issue: F2 #67, F3 #68, F4 #69, F6 #70, F7 #71, F8 #72, F9 #73, F10 #74, F11 #75, F12 #76. None of them can delete messages.
+- The incident with the owner's real Codex server (Working notes): four sessions, one model turn each. No such session has appeared since.
+- A hand-edited service has to be removed by its owner before uninstall goes on, also one that never starts the daemon.
+- Not tried: setup by a person with the real Claude Code; that Claude Code reads its session list and skills under `CLAUDE_CONFIG_DIR`.
+
+### Review
+**Open blockers**: 10, filed as issues: broken-example F2, F6, F7, F8, F9, F10; boundary F3, F4, F11, F12; regression none
+**Non-blocking limitations**: 1: the reviewer read and probed the code in memory and did not run the suite itself
+Review: BLOCK — 12 blocking finding(s) (codex, base 047d9a4)
+Review verify: BLOCK — 11 unresolved (11 not fixed, 0 new from the fixes; 7 broken-example, 0 regression, 4 boundary; ids: F1, F2, F3, F4, F6, F7, F8, F9, F10, F11, F12; latest fixes e408ae8..e513df2)
+F5 is fixed: the plan of uninstall lists the copies of `config.toml` that it deletes. The full review was due because the intent changed; the earlier rounds are in the earlier finishes.
+F1 is fixed after that verification, with a test that fails without it (`repro66`). The reviewer has not seen this fix; the connector reads it on the pull request.
+Two runs of the whole suite before the last one failed in `spawn robust: the daemon goes away after the join` (one also in a keeper test) while another program
+used about eight cores; both tests pass alone, and the whole suite passed once that was over.
