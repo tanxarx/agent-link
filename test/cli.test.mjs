@@ -3,10 +3,11 @@
 // Router tests cannot catch these process/transport failures. No test-only production switches.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, execFile, execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { readStart } from '../dist/identity.js';
 const node = process.execPath;
 
 test('CLI: daemon status, list, pause/resume and clean restart use owner-controlled state', async t => {
@@ -61,4 +62,26 @@ test('CLI: daemon status, list, pause/resume and clean restart use owner-control
   await stop('SIGKILL'); daemon = start(); attach(daemon);
   assert.equal((await wait()).paused, false);
   assert.equal(cli('status').unknown, 0);
+});
+
+test('CLI: stop ends only the process that wrote this state directory\'s record', async t => {
+  mkdirSync('.build/runtime', { recursive: true, mode: 0o700 });
+  const state = mkdtempSync(resolve('.build/runtime/st-')), record = join(state, 'daemon.json');
+  // A live process that is not a daemon: the pid a stale record may name after a reboot.
+  const bystander = spawn('/bin/sleep', ['60'], { stdio: 'ignore' }); const gone = new Promise(r => bystander.once('exit', r));
+  t.after(async () => { bystander.kill('SIGKILL'); await gone; rmSync(state, { recursive: true }); });
+  // Never spawnSync: this process has to stay free to reap the bystander, or it lingers as a zombie.
+  const stop = () => new Promise(done => execFile(node, ['dist/cli.js', 'stop'], { env: { ...process.env, AGENT_LINK_STATE: state } },
+    (error, stdout, stderr) => done({ status: error ? error.code : 0, stdout, stderr })));
+  const write = start => writeFileSync(record, JSON.stringify({ pid: bystander.pid, start, owner: 'x', sockets: [] }));
+  const none = await stop(); assert.equal(none.status, 0); assert.match(none.stdout, /^No agent-link daemon is running/);
+  write('Wed Dec  9 05:05:42 2015');
+  const reused = await stop(); assert.equal(reused.status, 0); assert.match(reused.stdout, /^No agent-link daemon is running/);
+  write(undefined);
+  const unsure = await stop(); assert.equal(unsure.status, 1); assert.match(unsure.stderr, /nothing was stopped/);
+  assert.equal(bystander.exitCode ?? bystander.signalCode, null, 'the other process was never signalled');
+  // The control: the same call ends the process the record does identify.
+  write(readStart(bystander.pid));
+  const stopped = await stop(); assert.equal(stopped.status, 0, stopped.stderr); assert.match(stopped.stdout, /^Stopped/);
+  await gone; assert.equal(bystander.signalCode, 'SIGTERM');
 });

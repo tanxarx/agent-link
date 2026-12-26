@@ -1,99 +1,171 @@
-# Brief: Retry a failed forward of a replaced answer
-**Build**: b-20261226-retry-a-failed-forward-o-1e0f
+# Brief: Source install for a stranger
+**Build**: b-20261225-source-install-for-a-str-e6cd
 **Format**: 1
-**Started**: 2026-12-26 · **Owner's words**: "go ahead … let it implement all of the things" and "keep going, use more sub agents if needed"
-**Intent revision**: 2
+**Started**: 2026-12-26 · **Owner's words**: "go ahead … let it implement all of the things. Have a license which says people can use it, kind of giving them a free product."
+**Intent revision**: 1
+**Source**: ~/Projects/mac-setup/agent-link/agent-link-release-plan.md @ 6c20980e3e7678ae0441d212195e59cdacde7bfe
 
 ## Goal
-Fix GitHub issue #36. When the Codex or Grok adapter cannot forward a finished turn's automatic answer at the moment the
-next delivery replaces that turn's record, the answer is kept and tried again until it is forwarded or can no longer be
-attributed to its request, instead of being dropped.
+Step 1 of 7 of the public release plan: another Mac user can follow today's source instructions with plain Terminal, a
+different checkout location, no Superset and no other agent installed, and both agents' instructions work there too.
 
 ## Success examples
-1. Given a Codex session that finished a request while the next message was waiting, when forwarding that answer fails (the lookup or the store write), then the next message is still delivered, and once the store works again the sender has exactly one reply correlated to the original request, without that request being submitted to the session a second time.
-2. The same for a Grok session.
-3. Given forwarding keeps failing, when the flush runs again and again and the session finishes its next request as well, then no flush throws, each failed answer is logged once and not on every flush, and after the failure ends each request has its own answer and no other.
-4. Given a kept answer whose request was answered explicitly, has expired, or whose session left or rejoined as a new generation, when the flush runs, then that answer is not forwarded, and a kept answer that can never be read is dropped once its request must have expired.
-5. Given the daemon restarts while an answer is still waiting to be forwarded, when it runs again, then the request is not submitted again, nothing is forwarded for it, and its sender gets the expiry notice. (superseded by #6, 2026-12-26: the owner chose to reword it, "okay reword example 5": whether the notice reaches the sender follows the existing rules, and its loss at startup becomes its own issue)
-6. Given the daemon restarts while an answer is still waiting to be forwarded, when it runs again, then the request is not submitted again, nothing is forwarded for it, and it closes as unanswered with an expiry notice recorded; sending that notice follows the existing rules. (replaces #5, 2026-12-26)
+1. Given an empty home folder, a checkout in another folder (with a space in its name), a plain interactive zsh, and no
+   Superset, tmux, launchd job, Grok or Pi, when the README's first-setup commands run in order as written, then the
+   launcher starts the daemon itself on the default `~/.local/state/agent-link`, Codex opens through that daemon's proxy
+   in the user's project folder, and `status`, `list` and `candidates` answer from the checkout.
+2. Given the README's configuration examples, when a daemon reads them, then Claude discovery and Codex stay on, Grok is
+   off, and no example contains a placeholder socket. The state directory override appears only as an advanced option.
+3. Given the README's one-shell launcher example, when it is followed, then `codex` is redefined in that shell only, the
+   original stays reachable, and the text says so. A reader can tell that only the Codex MCP configuration and the
+   launcher are required, and that a foreground daemon, launchd and Superset are optional.   (verify: inspect)
+4. Given the README's Claude-first request, when agent-link receives that text, then it is stored as a request that is owed
+   a reply, while the same text without its `[agent-link request]` prefix is only a notification.
+5. Given the agent-link skill on a computer with any checkout location and state path and no other skill, when an agent
+   follows it, then it finds the CLI (linked skill, or a copied skill with an installed command) and can start, watch and
+   stop a worker with the documented CLI. The text names no `~/Projects/agent-link`, "this Mac", fixed state path or
+   `codex-workers`, and a test keeps it so.
+6. Given a home with neither skill directory, when the README's skill install commands run, then both agents have the
+   skill. Given a home with a user's own `agent-link` skill, then that skill is left exactly as it was.
 
 ## Constraints
-- Keep the change small and inside the forwarding path (`deliver` and `flush` in `src/codex.ts` and `src/grok.ts`, plus what they call to forward): another branch stack changes other parts of `src/codex.ts`.
-- No model turns, no live Codex or Grok sessions, and nothing written to the owner's live install or state.
-- No schema change: the older code must still read the database.
-- Authorized: push this branch and open the pull request against `main` (the owner's standing rule for build branches).
+- The owner's live install keeps working: its zsh launcher, launchd jobs, state directory, linked skill and maintainer scripts.
+- Never write to the primary checkout, `~/.local/state/agent-link`, LaunchAgents, `~/.zshrc`, or the real agent homes.
+- Permission defaults, approvals and Claude's inbound policy are not changed or bypassed.
+- Honest claims: "macOS preview", "WSL2 verification pending", and no command shown that does not work at merge time.
+- Authorized: push `build/rel-1-source` and open its pull request (the owner's standing rule for build branches).
 
 ## Exclusions
-- Keeping an unforwarded answer across a daemon restart: it would need the store write that just failed.
-- Merging, deploying, tagging, releasing.
+- npm packaging, license and version changes (step 2), `agent-link codex` (step 3), `setup` and `uninstall` (step 4),
+  `doctor` (step 5), the full first-page rewrite, and moving documents around.
+- Merging, deploying, tagging, publishing.
 
 ## Open assumptions
-- A sender is better served by the answer a little late than by an immediate "automatic answer not forwarded" notice when the reason is a storage error. Refusals by the router's own rules (pair budget, sender gone) keep that notice and are not retried.
+- A stranger's Codex and Claude Code are already installed and signed in, and use their default home folders.
+- The offline walkthrough stands in a recording `codex` for the real one. Real sessions on a second Mac are not tested here.
 
 ## Decisions
-- D1 (2026-12-26, rev 2): owner — "okay reword example 5": example 5 is superseded by #6, which promises a recorded expiry notice and not its delivery. The notice lost at startup is filed as its own issue; `src/daemon.ts` stays as it is.
+- none
 
 ## Working notes
-- Review base is the commit that adds this brief. The earlier brief (router clock, #34) had a Finish without an Outcome line.
-- Both adapters: one `flushOwned`/`flushTurn` that never throws and says `done`, `waiting` or `failed`. `deliver` moves a record whose forward failed to `unforwarded`; `flush` (every daemon step, 300 ms) tries it again until an attempt does not fail or the request must have expired: one `ttl` after a finished turn's first failure once `deliver` has returned (the answer window starts then), whether or not the turn was replaced.
-- `Router.completed` turned every error into an "automatic answer not forwarded" notice, storage errors included, so a failed write lost the answer without throwing. It now rethrows SQLite errors only. `flush` therefore has to catch: an error in the deferred flush was an uncaught exception, which ends the daemon.
-- Failing runs before the fix: the first run of ex1 to ex5 in the log.
-- Review: BLOCK, F1 F2 F3. F1 (deadline passing inside the reply's transaction) fixed in `Router.completed`/`send`. F3 (`contaminate` changed outside the forwarding path) reverted; so a human's next input while a failed, not yet replaced answer waits for the next flush still drops that answer.
-- F2 (example 5 promised delivery of the expiry notice after a restart): settled by D1. A full review follows, because the intent changed.
-- Second full review (the intent changed): BLOCK, F1: only replaced records had that cutoff. Now every finished turn has it.
-- Issues filed: #44 (notice drained at startup), #45 (human input before the retry of an unreplaced Codex answer).
-- Verify: F1 fixed, new F2: the cutoff started before the delivery was acknowledged. It now counts only from after `deliver` has returned.
+- The previous brief (router clock) was merged as #34. Its Finish has no `**Outcome**` line, so `build-lane start` read it
+  as unfinished; it was archived unaltered by the `mv` plus `git rm --cached` rule in CLAUDE.md.
+- Real Codex 0.180.0 in an empty home: `app-server daemon start` installs its own daemon from the CLI and starts. It also
+  leaves an updater process that outlives `daemon stop` (matters for step 3's cleanup).
+- `ln -s` onto an existing skill folder nests a link inside it, so the skill install must test for one first.
+- An interactive zsh does not accept trailing `# comments`, so pasteable README blocks must not contain them.
+- Resumed 2026-12-26 with a fresh repair budget on the direction of the orchestrating session, acting on the owner's original
+  instruction. The owner has not replied since that instruction. If this budget is also spent with blockers open: stop and report.
+- F2, F6 and F7 all come from shell that the reader pastes into their own shell. Direction: replace a snippet with a plain
+  sentence where one will do; where a command is needed, let the CLI resolve the paths. So: the Codex entry is pasted by hand,
+  `agent-link stop` ends the daemon that the state directory's own record names (same pid and start time, or nothing), and
+  the skill links are two plain lines. The intent is unchanged.
 
-## Finish
-**Outcome**: ready with limitations
-**Candidate**: 589b062756ea
-**Intent**: 5b9067a60e0a (revision 2)
-**Run**: `npm run build && node --test test/codex-answer.test.mjs test/grok-answer.test.mjs`
+## Earlier finish: incomplete (2026-12-26)
+**Outcome**: incomplete
+**Candidate**: 34fc80a490ea
+**Intent**: 0a009fdc2b04 (revision 1)
+**Run**: `node --test test/readme.test.mjs test/skill.test.mjs`
 
 ### Examples
 | # | Example (short) | Result | Evidence |
 |---|---|---|---|
-| 1 | Codex: a forward that fails while the turn is replaced ends in exactly one reply; nothing runs twice; the next message is delivered | pass | `ex1` |
-| 2 | The same for Grok | pass | `ex2` |
-| 3 | Lasting failure: no flush throws, one log line per answer, each request gets its own answer | pass | `ex3` |
-| 4 | Answered, expired, left or unreadable: not forwarded, and dropped | pass | `ex4` |
-| 5 | Restart, with the notice reaching the sender | superseded → #6 | owner, 2026-12-26 |
-| 6 | Restart: not submitted again, nothing forwarded, closed as unanswered with a recorded notice | pass | `ex6` |
+| 1 | First setup as pasted, empty home, nothing else installed | pass | `ex1`, with a recording `codex`; `real-codex` for the build and configuration steps |
+| 2 | Settings keep Claude and Codex on; override is advanced | pass | `ex2` |
+| 3 | One-shell launcher; required and optional are clear | pass (inspected) | `ex3` captured it. The setup opens with the two required things and what is not needed, says in bold that loading the file redefines `codex` in that shell, gives the way back, and the file table marks two rows Required and four Optional |
+| 4 | Claude-first request is owed a reply | pass | `ex4` |
+| 5 | Skill works from any checkout, state and skill set | pass | `ex5`; the worker commands themselves run in `tests` (spawn suite) |
+| 6 | Skill install links both, keeps an existing skill | pass | `ex6` |
 
 ### Checks
 | Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
 |---|---|---|---|---|---|---|---|
-| ex1 | pass | 0 | 2026-12-26T03:09:55Z | 1 | 9 | current | `node --test --test-name-pattern=failed\ forward:\ a\ Codex test/codex-answer.test.mjs` |
-| ex2 | pass | 0 | 2026-12-26T03:10:04Z | 0 | 5 | current | `node --test --test-name-pattern=failed\ forward:\ a\ Grok test/grok-answer.test.mjs` |
-| ex3 | pass | 0 | 2026-12-26T03:10:04Z | 1 | 5 | current | `node --test --test-name-pattern=lasting\ failure test/codex-answer.test.mjs test/grok-answer.test.mjs` |
-| ex4 | pass | 0 | 2026-12-26T03:10:05Z | 0 | 7 | current | `node --test --test-name-pattern=kept\ answer\ dropped\\|whose\ deadline\ passes\ while test/codex-answer.test.mjs test/grok-answer.test.mjs test/router.test.mjs` |
-| ex5 | pass | 0 | 2026-12-26T02:53:41Z | 0 | 3 | STALE 0bac6cefbea1 | `node --test --test-name-pattern=restart: test/codex-answer.test.mjs test/grok-answer.test.mjs` |
-| tests | pass | 0 | 2026-12-26T03:10:06Z | 158 | 5 | current | `bash -c npm\ run\ build\ \&\&\ npm\ test` |
-| f1 | pass | 0 | 2026-12-26T02:53:22Z | 0 | 2 | STALE 0bac6cefbea1 | `node --test --test-name-pattern=whose\ deadline\ passes test/router.test.mjs` |
-| ex6 | pass | 0 | 2026-12-26T03:10:05Z | 0 | 3 | current | `node --test --test-name-pattern=restart: test/codex-answer.test.mjs test/grok-answer.test.mjs` |
+| build | pass | 0 | 2026-12-25T21:11:01Z | 2 | 3 | current | `npm run build` |
+| ex1 | pass | 0 | 2026-12-25T21:11:03Z | 2 | 3 | current | `node --test --test-name-pattern=README\ first\ setup test/readme.test.mjs` |
+| ex2 | pass | 0 | 2026-12-25T21:11:05Z | 1 | 3 | current | `node --test --test-name-pattern=README\ settings\\|README\ first\ setup:\ the\ pasted test/readme.test.mjs` |
+| ex3 | pass | 0 | 2026-12-25T21:11:06Z | 1 | 3 | current | `bash -o pipefail -c node\ --test\ --test-name-pattern=\'README\ launcher\\|README:\ shell\ blocks\'\ test/readme.test.mjs\ \&\&\ sed\ -n\ \'/\^##\ First\ setup\ on\ macOS/\,/\^###\ First\ messages/p\;/\^\\|\ Generated\ file/\,/\^\$/p\'\ README.md` |
+| ex4 | pass | 0 | 2026-12-25T21:11:07Z | 0 | 3 | current | `node --test --test-name-pattern=README\ Claude-first test/readme.test.mjs` |
+| ex5 | pass | 0 | 2026-12-25T21:11:07Z | 1 | 3 | current | `node --test --test-name-pattern=agent-link\ skill test/skill.test.mjs` |
+| ex6 | pass | 0 | 2026-12-25T21:11:08Z | 0 | 3 | current | `node --test --test-name-pattern=README\ skill\ install test/readme.test.mjs` |
+| real-codex | pass | 0 | 2026-12-25T21:11:08Z | 3 | 3 | current | `/bin/bash -euo pipefail -c $'\nw=$PWD; h=$w/.build/t/cc/home; run() { env -i HOME="$h" TERM=dumb PATH="$h/bin:$(dirname "$(command -v node)"):/usr/bin:/bin" "$@"; }\ngit clone -q "$w" "$h/agent link" && cd "$h/agent link"\nrun npm ci --no-audit --no-fund >/dev/null 2>&1 && run npm run build >/dev/null\nsetup() { run node --input-type=module -e "\nimport { blocks, section } from \\"$w/test/docs.mjs\\";\nprocess.stdout.write(blocks(section(\\"README.md\\", \\"## First setup on macOS\\")).slice(1, 3).join(\\"\\"))" \| run /bin/zsh -f -i -s 2>&1; }\nsetup \| tail -4\nrun codex mcp list \| tee mcp.txt; grep -q "^agent-link .*agent link/dist/mcp.js.*enabled" mcp.txt\ncp "$h/.codex/config.toml" before.toml; setup \| grep "duplicate key"; cmp before.toml "$h/.codex/config.toml"'` |
+| tests | pass | 0 | 2026-12-25T21:11:11Z | 151 | 3 | current | `npm test` |
 
-Source: .build/builds/b-20261226-retry-a-failed-forward-o-1e0f/checks.log — 8 check name(s) ran, 0 listed but not run, 2 stale. Current candidate: 589b062756ea.
-`ex5` and `f1` are earlier names, now covered by `ex6` and `ex4`. ex1 to ex5 each have a failing run on the code before the fix.
+Source: .build/builds/b-20261225-source-install-for-a-str-e6cd/checks.log — 9 check name(s) ran, 0 listed but not run, 0 stale. Current candidate: 34fc80a490ea.
+Latest output per check: ~/Projects/agent-link/.git/worktrees/rel/build-lane/builds/b-20261225-source-install-for-a-str-e6cd/output/<name>.log (outside the working tree, never committed).
 
 ### Tests
-- `test/codex-answer.test.mjs`, `test/grok-answer.test.mjs`: the failure test of #35 now expects the answer to arrive; added a refused store write, a lasting failure, the ends of a kept answer, an unreadable answer and a restart. Codex also has a failure before the delivery is acknowledged; a Grok turn cannot finish before that.
-- `test/router.test.mjs`: added an automatic answer whose deadline passes inside the reply's transaction.
-- `test/sqlite.mjs`: a helper that makes the real database refuse answers.
+- Added `test/readme.test.mjs`: pastes the README's commands into an interactive zsh with an empty home. No existing test read the README.
+- Extended `test/skill.test.mjs`: no maintainer paths, the CLI is found from any checkout, every command named exists.
+- Added `test/docs.mjs`, the helper both use to read sections and code blocks.
 
 ### Intent changes since the brief
-- D1 (2026-12-26, rev 2): owner — "okay reword example 5": #5 superseded by #6.
+none
 
 ### Limitations
-- A Codex forward that fails before any new delivery replaced the turn is still dropped if the human types before the next flush (#45).
-- An expiry notice drained at startup may not reach its sender (#44, unchanged from `main`).
-- Kept answers live in memory only: a daemon restart drops them.
-- Only SQLite errors count as storage failures inside `Router.completed`; any other error there still ends in the "automatic answer not forwarded" notice.
-- Tested with stand-in sessions and a real SQLite file. No live Codex or Grok session was used.
+- **Open blocker F2**: the stop command misses the daemon when the state override is an absolute path that is not in its simplest form (`missing/../`).
+- **Open blocker F6**: the stop command with `AGENT_LINK_SOCKET` set to text that starts with `-` could select and end unrelated processes.
+- **Open blocker F7**: if the shell already has a read-only variable named `trial`, step 3's cleanup removes the folder it names.
+- No real Claude or Codex session exchanged a message in this build, and nobody followed the steps on a second Mac.
+- The setup needs a Codex version from the built-in list. On the day of this build the newest published release, 0.180.0, is on it.
+
+### Review
+**Open blockers**: 3 boundary (F2, F6, F7)
+**Non-blocking limitations**: none open; the test cleanup note from the first verify was fixed
+- `Review: BLOCK — 3 blocking finding(s)` (F1, F2, F3)
+- `Review verify: BLOCK — 3 unresolved (1 not fixed, 2 new from the fixes; 0 broken-example, 0 regression, 3 boundary; ids: F2, F4, F5; 2 limitation(s))`. F1: Codex checks a trial copy before the file changes. F3: test homes stay in the checkout.
+- `Review verify: BLOCK — 3 unresolved (1 not fixed, 2 new from the fixes; 0 broken-example, 0 regression, 3 boundary; ids: F2, F6, F7; 1 limitation(s))`. F4: the trial folder is new each time. F5: each step runs only after the one before it worked.
+
+## Finish
+**Outcome**: ready with limitations
+**Candidate**: 76f11b214a85
+**Intent**: 0a009fdc2b04 (revision 1)
+**Run**: `node --test test/readme.test.mjs test/skill.test.mjs test/cli.test.mjs`
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | First setup as pasted, empty home, nothing else installed | pass | `ex1`, with a recording `codex`; `real-codex` for the clone, build and configuration steps |
+| 2 | Settings keep Claude and Codex on; override is advanced | pass | `ex2` |
+| 3 | One-shell launcher; required and optional are clear | pass (inspected) | `ex3` captured it. The setup opens with the two required things and what is not needed, says in bold that loading the file redefines `codex` in that shell, gives the way back, and the file table marks two rows Required and four Optional |
+| 4 | Claude-first request is owed a reply | pass | `ex4` |
+| 5 | Skill works from any checkout, state and skill set | pass | `ex5`; the worker commands themselves run in `tests` (spawn suite) |
+| 6 | Skill install links both, keeps an existing skill | pass | `ex6` |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| build | pass | 0 | 2026-12-25T21:22:10Z | 2 | 5 | current | `npm run build` |
+| ex1 | pass | 0 | 2026-12-25T21:22:11Z | 1 | 5 | current | `node --test --test-name-pattern=README\ first\ setup test/readme.test.mjs` |
+| ex2 | pass | 0 | 2026-12-25T21:22:12Z | 1 | 5 | current | `node --test --test-name-pattern=README\ settings\\|README\ first\ setup:\ the\ pasted test/readme.test.mjs` |
+| ex3 | pass | 0 | 2026-12-25T21:22:13Z | 0 | 5 | current | `bash -o pipefail -c node\ --test\ --test-name-pattern=\'README\ launcher\\|README:\ shell\ blocks\'\ test/readme.test.mjs\ \&\&\ sed\ -n\ \'/\^##\ First\ setup\ on\ macOS/\,/\^###\ First\ messages/p\;/\^\\|\ Generated\ file/\,/\^\$/p\'\ README.md` |
+| ex4 | pass | 0 | 2026-12-25T21:22:13Z | 1 | 5 | current | `node --test --test-name-pattern=README\ Claude-first test/readme.test.mjs` |
+| ex5 | pass | 0 | 2026-12-25T21:22:14Z | 0 | 5 | current | `node --test --test-name-pattern=agent-link\ skill test/skill.test.mjs` |
+| ex6 | pass | 0 | 2026-12-25T21:22:14Z | 1 | 5 | current | `node --test --test-name-pattern=README\ skill\ install test/readme.test.mjs` |
+| real-codex | pass | 0 | 2026-12-25T21:22:15Z | 3 | 5 | current | `/bin/bash -euo pipefail -c $'\nw=$PWD; h=$w/.build/t/cc/home; run() { env -i HOME="$h" TERM=dumb PATH="$h/bin:$(dirname "$(command -v node)"):/usr/bin:/bin" "$@"; }\ngit clone -q "$w" "$h/agent link" && cd "$h/agent link"\nrun npm ci --no-audit --no-fund >/dev/null 2>&1 && run npm run build >/dev/null\nrun node --input-type=module -e "\nimport { blocks, section } from \\"$w/test/docs.mjs\\";\nprocess.stdout.write(blocks(section(\\"README.md\\", \\"## First setup on macOS\\")).slice(1, 3).join(\\"\\"))" \| run /bin/zsh -f -i -s >/dev/null 2>&1\nmkdir -p "$h/.codex"; cat .build/install/codex-mcp.toml >> "$h/.codex/config.toml"\nrun codex mcp list \| tee mcp.txt; grep -q "^agent-link .*agent link/dist/mcp.js.*enabled" mcp.txt'` |
+| tests | pass | 0 | 2026-12-25T21:22:18Z | 153 | 5 | current | `npm test` |
+| stop | pass | 0 | 2026-12-25T21:22:14Z | 0 | 2 | current | `node --test --test-name-pattern=CLI:\ stop test/cli.test.mjs` |
+
+Source: .build/builds/b-20261225-source-install-for-a-str-e6cd/checks.log — 10 check name(s) ran, 0 listed but not run, 0 stale. Current candidate: 76f11b214a85.
+Latest output per check: ~/Projects/agent-link/.git/worktrees/rel/build-lane/builds/b-20261225-source-install-for-a-str-e6cd/output/<name>.log (outside the working tree, never committed).
+
+### Tests
+- Added `test/readme.test.mjs`: pastes the README's commands into an interactive zsh with an empty home. No existing test read the README.
+- Extended `test/skill.test.mjs`: no maintainer paths, the CLI is found from any checkout, every command named exists.
+- Extended `test/cli.test.mjs`: `stop` ends only the process that wrote the state directory's record.
+- Added `test/docs.mjs`, the helper that reads sections and code blocks.
+
+### Intent changes since the brief
+none
+
+### Limitations
+- No real Claude or Codex session exchanged a message in this build, and nobody followed the steps on a second Mac.
+- Codex installed through npm or Homebrew was not tried; the real one here is the standalone 0.180.0.
+- The setup needs a Codex version from the built-in list. On the day of this build the newest published release, 0.180.0, is on it.
+- `agent-link stop` does not wait for idle sessions; the README asks the reader to.
 
 ### Review
 **Open blockers**: none
-**Non-blocking limitations**: 1 (the review used in-memory SQLite and simulated sessions)
-- First full review: BLOCK, 3 findings: F1 fixed (an answer whose deadline passed while it was recorded), F2 settled by D1, F3 reverted (a change outside the forwarding path).
-- Second full review, needed because the intent changed: BLOCK, 1 finding: F1 fixed (an unreplaced answer had no cutoff).
-- Review verify: BLOCK, F1 fixed, 1 new: F2 fixed (the cutoff started before the delivery was acknowledged).
-- Review verify: PASS (2 of 2 finding(s) fixed; 0 broken-example, 0 regression, 0 boundary; ids: none; 1 limitation(s); codex, latest fixes 108fd14..bf628fd)
+**Non-blocking limitations**: 1 (the last verify did not rerun the test suite itself; `tests` above is that run)
+- First budget: `Review: BLOCK — 3 blocking finding(s)`, then two verifies that ended with F2, F6 and F7 open (see the earlier finish).
+- `Review verify: BLOCK — 1 unresolved (0 not fixed, 1 new from the fixes; 0 broken-example, 1 regression, 0 boundary; ids: F8; 1 limitation(s))`. F2, F6: `agent-link stop` replaced the shell command. F7: the script that edited Codex's configuration is gone.
+- `Review verify: PASS (8 of 8 finding(s) fixed; 0 broken-example, 0 regression, 0 boundary; ids: none; 1 limitation(s))`. F8: a dangling skill link is skipped without an error.
