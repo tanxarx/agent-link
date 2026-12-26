@@ -71,6 +71,16 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
   Scope: F12, F13, F14, F15, F16, F1. If it is spent with blockers open: stop, and it goes to the owner.
 - Basis for example 8: the owner's plan itself puts agent-link's state in the home (`agent-link-release-plan.md`, step 1: "the existing
   default `~/.local/state/agent-link`"). Example 8 follows from that; it gives no permission that the plan does not.
+- **Paused for a decision (stop reason 1: an example is worded wrongly).** Review 3 blocked with eight findings; its verify left F2, F8, F9
+  and F10. F2, F9 and F10 are fixed since. F8 stays: example 1 says "no file in the home changes", which the builder wrote and which cannot
+  be literally true, and example 8, also the builder's, says what is meant. Only the owner may loosen an example.
+  - Decision needed: may `agent-link codex` create its own files in the home, that is agent-link's state (`~/.local/state/agent-link`, the
+    default in the owner's plan) and its entries in Claude's session list (`~/.claude/sessions`, as the daemon has always written them so
+    that Claude can see Codex)? It changes no existing file.
+  - Options: (a) yes, example 8 says what example 1 means; (b) no, and the state and the entries have to go elsewhere, which breaks
+    Claude's discovery. Recommended: (a).
+  - Next step on (a): write the owner's words here, not in the intent (a changed intent would need another full review), then run the one
+    `build-review --verify` that is left, `## Finish`, push, PR. All checks and `sign-in` are current on this code.
 - Issue #36 is being fixed elsewhere (`fix/forward-retry`), so this stack leaves it alone. Steps 4 to 6 build on this one side by side:
   what they need from the launcher is an exported function or an owner-API call, listed in `docs/launcher.md`.
 - How the rule is made visible in `src/codex-server.ts`: one function ends a process (a child by its handle, else one pid whose start
