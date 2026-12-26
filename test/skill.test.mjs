@@ -44,6 +44,7 @@ test('agent-link skill: its command finds the CLI from a linked skill in any che
   assert.ok(find.includes('<folder of this SKILL.md>'));
   // zsh is not part of Ubuntu; every Mac has all three.
   const shells = ['/bin/sh', '/bin/bash', '/bin/zsh'].filter(shell => process.platform === 'darwin' || existsSync(shell)); assert.ok(shells.length >= 2);
+  if (shells.length < 3) t.diagnostic('zsh is not installed here: checked with sh and bash only');
   for (const shell of shells) {
     const run = folder => spawnSync(shell, ['-c', find.replace('<folder of this SKILL.md>', folder)], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } });
     for (const folder of [join(checkout, 'skills', 'agent-link'), linked, chained])

@@ -161,6 +161,7 @@ test('README Claude-first message: agent-link takes it as a request that is owed
 
 test('README skill install: links the skill for both agents, and leaves a skill that is already there alone', t => {
   const [install] = blocks(section('README.md', '### The `agent-link` skill for agents'));
+  if (linux) t.diagnostic('checked with bash only: zsh is the default shell on macOS, not here');
   for (const shell of [...(linux ? [] : [undefined]), ['/bin/bash', '--norc', '-s']]) { // zsh, where it is the default
     const s = stranger(t), at = agent => join(s.home, agent, 'skills', 'agent-link');
     for (let i = 0; i < 2; i++) { // neither folder exists; then again over its own links
