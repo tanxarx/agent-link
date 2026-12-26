@@ -28,7 +28,7 @@ read (`CLAUDE_UNREADABLE`, `CLAUDE_SETTINGS_UNREADABLE`), or Codex's entry start
 | Claude Code is missing | `CLAUDE_ABSENT`, `CLAUDE_OFF`, `CLAUDE_OTHER_CONFIG`, `CLAUDE_SOCKET_FOLDER`, `CLAUDE_REFUSED`, `CLAUDE_TOO_OLD` | In Claude Code, `/status` has to show a `Peer address` |
 | Claude Code does not answer | `CLAUDE_REFUSES`, `CLAUDE_HOLDS`, `CLAUDE_TOOLS_DENIED`, `CLAUDE_NO_ANSWER` | See [below](#claude-code-is-open-and-does-not-answer) |
 | Codex opens and is not linked | `CODEX_BYPASS`, `CODEX_NO_SESSION`, `CODEX_ABSENT`, `CODEX_OFF`, `CODEX_NOT_FOUND`, `CODEX_SETUP_UNREADABLE`, `CODEX_SERVER_SILENT` | Open it with `agent-link codex`; `agent-link codex resume` for a session you have |
-| Codex has no agent-link tools | `MCP_MISSING`, `MCP_DISABLED`, `MCP_GONE`, `MCP_OTHER_INSTALL`, `MCP_OTHER_STATE` | Only for an install that uses Codex's own server: correct its `agent-link` entry. In Codex, `/mcp` lists the tools |
+| Codex has no agent-link tools | `MCP_MISSING`, `MCP_DISABLED`, `MCP_GONE`, `MCP_OTHER_INSTALL`, `MCP_OTHER_STATE`, `MCP_OTHER_SOCKET` | Only for an install that uses Codex's own server: correct its `agent-link` entry. In Codex, `/mcp` lists the tools |
 | Codex's version is refused | `CODEX_UNTESTED`, `CODEX_SERVER_UNTESTED`, `CODEX_WINDOW_UNTESTED` | [Compatibility](compatibility.md#when-your-codex-is-refused) |
 | The wrong session answers, or none after a restart | `NAME_SHARED`, `MAIL_NOT_REDIRECTED` | Use the id from `agent-link doctor`. A message for a session that closed is never given to a new one |
 | Still the old version after an update | `OLD_DAEMON`, `SERVICE_OTHER_INSTALL` | `agent-link restart` |

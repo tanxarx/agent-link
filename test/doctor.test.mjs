@@ -112,6 +112,7 @@ const SYMPTOMS = [
   ['that command with a script it ignores', f => { Object.assign(f.codex, managed, { entryScript: true, entry: entry({ transport: { ...entry().transport, command: '/opt/older/bin/agent-link-mcp' } }) }); }, 'MCP_OTHER_INSTALL', /agent-link templates/],
   ['tools of another install behind an option of Node', f => { Object.assign(f.codex, managed, { entryScript: true, entry: entry({ transport: { ...entry().transport, args: ['-r', 'node:fs', '/opt/older/dist/mcp.js'] } }) }); }, 'MCP_OTHER_INSTALL', /agent-link templates/],
   ['tools of another install behind a switch of Node', f => { Object.assign(f.codex, managed, { entryScript: true, entry: entry({ transport: { ...entry().transport, args: ['--no-warnings', '--debug-port', '9331', '/opt/older/dist/mcp.js'] } }) }); }, 'MCP_OTHER_INSTALL', /agent-link templates/],
+  ['tools that go to another socket', f => { Object.assign(f.codex, managed, { entryScript: true, entry: entry({ transport: { ...entry().transport, env: { AGENT_LINK_STATE: '/home/u/s', AGENT_LINK_SOCKET: '/home/u/other.sock' } } }) }); }, 'MCP_OTHER_SOCKET', /remove AGENT_LINK_SOCKET/],
   ['tools that are gone', f => { Object.assign(f.codex, managed, { entryScript: false, entry: entry() }); }, 'MCP_GONE', /agent-link templates/],
   ['tools with another mailbox', f => { Object.assign(f.codex, managed, { entry: entry({ transport: { ...entry().transport, env: null } }) }); }, 'MCP_OTHER_STATE', /agent-link templates/],
   ['an unverified Codex', f => { f.codex.version = '0.177.4'; }, 'CODEX_UNTESTED', new RegExp(`@openai/codex@${good.replaceAll('.', '\\.')}`)],
@@ -146,6 +147,9 @@ test('symptoms: each is reported by its code, with an action and a way to check 
   const old = await examine(past); assert.deepEqual(['MAIL_EXPIRED', 'MAIL_NOT_REDIRECTED', 'MAIL_FAILED'].map(code => old.find(x => x.code === code)?.level), ['info', 'info', 'info']); assert.equal(report(past, old).messages.all.expired, 1);
   // Codex was updated on disk and its own server still runs the verified release, which is what sessions get.
   const updated = healthy(); Object.assign(updated.codex, managed, { version: '0.177.4', entry: entry() }); const fine = await examine(updated); assert.deepEqual(fine.filter(x => x.level === 'warn'), []); assert.match(human(updated, fine), new RegExp(`Codex ${good.replaceAll('.', '\\.')} is verified`));
+  // The same socket in the entry is fine. And the last request is the one made last, not the one that changed last.
+  const same = healthy(); Object.assign(same.codex, managed, { entryScript: true, entry: entry({ transport: { ...entry().transport, env: { AGENT_LINK_STATE: '/home/u/s', AGENT_LINK_SOCKET: same.socket } } }) }); assert.deepEqual((await examine(same)).filter(x => x.level === 'warn'), []);
+  const late = healthy(); late.mail.push(mail(3, CX, CL, { request_state: 'unanswered', created: NOW - 660_000, expires_at: NOW - 1000 })); assert.ok(!codes(await examine(late)).includes('CLAUDE_NO_ANSWER'));
   // A Codex that was not asked is neither verified nor refused.
   const windows = healthy(); windows.programs.codex = '/mnt/c/codex'; windows.codex = { windows: [] }; const unasked = codes(await examine(windows)); assert.ok(unasked.includes('PROGRAM_ON_WINDOWS') && !unasked.includes('CODEX_READY'), unasked);
   // What could not be looked at is said, and never counts as fine.

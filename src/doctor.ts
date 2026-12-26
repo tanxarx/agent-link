@@ -253,7 +253,7 @@ function claude(f: Facts): Finding[] {
   for (const s of settings.filter(s => s.error)) out.push({ code: 'CLAUDE_SETTINGS_UNREADABLE', level: 'unknown', title: say`${path(s.file)} could not be read, so what it says about messages is not known` });
   // A request that was handed over and never answered, and nothing later that was.
   for (const e of here) {
-    const asked = f.mail.filter(m => m.to_id === e.id && m.to_gen === e.generation && m.kind === 'request' && m.state === 'delivered' && f.now - m.created < 86_400_000);
+    const asked = byAge(f.mail).filter(m => m.to_id === e.id && m.to_gen === e.generation && m.kind === 'request' && m.state === 'delivered' && f.now - m.created < 86_400_000);
     if (asked.length && asked.at(-1)!.request_state === 'unanswered') out.push({ code: 'CLAUDE_NO_ANSWER', level: 'warn', title: say`${who(e)} was handed the last request and did not answer it in time. Its socket works, which does not show that Claude Code let the message in`,
       action: say`in that session: run /list-agents (it has to list the Codex session), look at "Peer address" in /status, allow SendMessage if it asks, and check crossSessionInbound in /config`, verify: say`agent-link test with this session` });
   }
@@ -284,6 +284,9 @@ function codex(f: Facts): Finding[] {
     if (script && c.entryScript === false) out.push({ code: 'MCP_GONE', level: 'warn', title: say`Codex's agent-link entry names a file that is not there or cannot be read: ${path(script)}`, action: again, verify: tools });
     else if (script && !sameFile(script, at(install, 'dist', 'mcp.js'))) out.push({ code: 'MCP_OTHER_INSTALL', level: 'warn', title: say`Codex's agent-link entry is for another install: ${path(script)}`, action: again, verify: tools });
     if (!script) out.push({ code: 'MCP_NOT_KNOWN', level: 'unknown', title: say`Codex's agent-link entry starts a program that doctor does not know, so whether it is this install cannot be told`, action: say`look at it with codex mcp get agent-link`, verify: tools });
+    // A socket in the entry counts before the state directory (toolSocket). A relative one is another in every folder.
+    const socket = t.env?.AGENT_LINK_SOCKET;
+    if (typeof socket === 'string' && socket !== f.socket && !(isAbsolute(socket) && look.same(socket, f.socket))) out.push({ code: 'MCP_OTHER_SOCKET', level: 'warn', title: say`Codex's agent-link entry names another socket than this daemon's: ${path(socket)}. Codex would get messages and could not send or answer`, action: say`remove AGENT_LINK_SOCKET from the entry, or give it this daemon's socket. Or ${again}`, verify: tools });
     if (state !== f.state) out.push({ code: 'MCP_OTHER_STATE', level: 'warn', title: say`Codex's agent-link entry uses another state directory: ${path(state)}`, action: again, verify: tools });
   }
   const around = (c.windows ?? []).filter(w => w.to === 'nowhere'), other = (c.windows ?? []).filter(w => w.to === 'elsewhere'), unsure = (c.windows ?? []).filter(w => w.to === 'unknown');
@@ -299,6 +302,8 @@ function codex(f: Facts): Finding[] {
   return out;
 }
 
+/** The daemon lists messages by their last change, so one that expired just now comes after a newer one that was answered before. */
+const byAge = (mail: Mail[]) => [...mail].sort((a, b) => a.created - b.created);
 export type MailState = 'queued' | 'awaiting human approval' | 'submitted' | 'answered' | 'expired' | 'uncertain' | 'failed' | 'closed';
 /** The store calls a message unknown from the moment before it is handed over until the recipient's side answers, for the case that the daemon
  * dies in between (Store.beginSubmission). While the daemon runs, that is a message on its way. */
@@ -318,7 +323,7 @@ const RECENT = 3_600_000;
 /** Every message between agents. `fresh`: it still matters now, because it is unsettled or not older than an hour. */
 export function agentMail(f: Pick<Facts, 'mail' | 'endpoints' | 'status' | 'now'>): { m: Mail; state: MailState; fresh: boolean }[] {
   const service = new Set(f.endpoints.filter(e => e.harness === 'service').map(e => e.id)), waiting = new Set<string>(f.status?.codex_waiting ?? []);
-  return f.mail.filter(m => !service.has(m.from_id) && !service.has(m.to_id)).map(m => { const state = mailState(m, waiting);
+  return byAge(f.mail).filter(m => !service.has(m.from_id) && !service.has(m.to_id)).map(m => { const state = mailState(m, waiting);
     return { m, state, fresh: ['queued', 'uncertain', 'awaiting human approval'].includes(state) || (state === 'submitted' && m.request_state === 'open') || f.now - m.created < RECENT }; });
 }
 function mail(f: Facts): Finding[] {
