@@ -1,10 +1,11 @@
 // `agent-link uninstall`: takes back what `agent-link setup` made and nobody changed since (src/owned.ts), and says what it leaves.
 import { existsSync, lstatSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs';
 import { join, sep } from 'node:path';
-import { daemons, samePath, services } from './found.js';
+import { daemons, samePath } from './found.js';
 import { acquireLock } from './lock.js';
 import { holdSetup, keptCopies, look, Owned, readManifest, type Entry } from './owned.js';
 import { stateDir } from './paths.js';
+import { services, startsHere } from './services.js';
 import { confirmed, list, options, packageRoot, print } from './setup.js';
 import { stopDaemon } from './stop.js';
 import { describeVersion, version } from './version.js';
@@ -19,7 +20,7 @@ function sort(entries: Entry[]) {
   return {
     going: seen.filter(s => s.now === 'ours' && s.e.kind !== 'directory').map(s => s.e), folders: seen.filter(s => s.now === 'ours' && s.e.kind === 'directory').map(s => s.e.path),
     stays: [...seen.filter(s => s.now === 'changed' && s.e.kind !== 'directory').map(s => keeps(s.e)),
-      ...seen.flatMap(s => keptCopies(s.e).map(c => `${c}: ${s.e.path} as it was before setup changed it${s.now === 'ours' ? '. This copy was changed since' : ''}`))],
+      ...seen.flatMap(s => keptCopies(s.e).map(c => `${c.path}: ${s.e.path} as it was before setup changed it${c.changed ? '. This copy was changed since' : ''}`))],
   };
 }
 
@@ -30,10 +31,10 @@ export async function uninstallCommand(args: string[]): Promise<number> {
   print(`agent-link ${describeVersion()}, uninstall\nState directory: ${state}`);
 
   // A service would start the daemon again right after it is stopped. It is not setup's, so it is the user's to remove.
-  const jobs = services().filter(s => samePath(s.state, state));
+  const jobs = services().filter(s => startsHere(s, state));
   if (jobs.length) {
-    list('This has to go first, because it starts the daemon on this state directory again whenever that ends', jobs.map(s =>
-      `${s.label}, in ${s.file}${s.install ? ` (of the install in ${s.install})` : ''}. Setup did not make it, so uninstall leaves it to you. Run:\n${s.remove.join('\n')}`));
+    list('This has to go first, because it would start the daemon on this state directory again', jobs.map(s =>
+      `${s.label}, in ${s.file}${s.install ? ` (of the install in ${s.install})` : ''}.${s.states ? '' : ` It names agent-link, and whether it does that cannot be told: ${s.why}.`} Setup did not make it, so uninstall leaves it to you. Run:\n${s.remove.join('\n')}`));
     print('\nThen run agent-link uninstall again. Nothing was changed.'); return 1;
   }
   const running = (await daemons(state)).find(d => d.mine), ours = running && (!running.install || samePath(running.install, root));
@@ -55,7 +56,7 @@ export async function uninstallCommand(args: string[]): Promise<number> {
     try {
       // Time has passed since the plan was shown, and passes again while the daemon stops: only what the plan named may go, and what it named to stay stays.
       const still = (done: string) => {
-        if (JSON.stringify([readManifest(state), sort(entries)]) !== JSON.stringify([manifest, { going, folders, stays: kept }]) || services().some(s => samePath(s.state, state)))
+        if (JSON.stringify([readManifest(state), sort(entries)]) !== JSON.stringify([manifest, { going, folders, stays: kept }]) || services().some(s => startsHere(s, state)))
           throw new Error(`what is here changed while the plan was waiting. ${done}; run agent-link uninstall again`);
       };
       still('Nothing was changed');
@@ -66,7 +67,7 @@ export async function uninstallCommand(args: string[]): Promise<number> {
       }
       // While this holds the daemon's own lock, none can start on what goes away. With another install's daemon there it is that one's.
       if (!running || ours) lock = await acquireLock(state).catch(error => { throw new Error(`nothing was removed, because the state directory could not be held against a new daemon: ${(error as Error).message}. If one was started again meanwhile, a service may do that`); });
-      if (ours) still('The daemon was stopped, and nothing was removed');
+      still(ours ? 'The daemon was stopped, and nothing was removed' : 'Nothing was changed');
       if (manifest) {
         const owned = new Owned(state, version, root);
         for (const e of [...owned.entries].reverse()) {
@@ -75,7 +76,7 @@ export async function uninstallCommand(args: string[]): Promise<number> {
           // Still needed on record: it is around something that stays on record.
           if (e.kind === 'directory' && owned.entries.some(x => x.kind !== 'directory' && x.path.startsWith(e.path + sep))) continue;
           const was = owned.remove(e);
-          if (was === 'changed') { if (e.kind === 'directory') left.push(`${e.path}: something of yours is in it`); else if (going.some(g => g.path === e.path)) left.push(keeps(e)); }
+          if (was === 'changed' && e.kind === 'directory') left.push(`${e.path}: something of yours is in it`);
         }
         if (!owned.entries.some(e => e.kind !== 'directory')) { for (const e of [...owned.entries]) owned.entries.splice(owned.entries.indexOf(e), 1); owned.close(); }
         else above.length = 0;
@@ -83,7 +84,8 @@ export async function uninstallCommand(args: string[]): Promise<number> {
       if (wipe) for (const f of mailbox) if (lstatSync(f, { throwIfNoEntry: false })?.isFile()) unlinkSync(f);
     } finally { await lock?.release(); release(); }
     for (const at of above) try { rmdirSync(at); } catch { break; } // not empty: the messages, logs or something of the user's
-    list('Left', [...kept, ...left, ...(existsSync(state) && readdirSync(state).length ? [`${state}, with ${mailbox.length && !wipe ? 'the messages, ' : ''}agent-link's logs and whatever you put there`] : [])]);
+    // The same look as for the plan, at what is there now.
+    list('Left', [...sort(entries).stays, ...left, ...(existsSync(state) && readdirSync(state).length ? [`${state}, with ${mailbox.length && !wipe ? 'the messages, ' : ''}agent-link's logs and whatever you put there`] : [])]);
     print('\nDone.');
   } else { print('\nNothing to change.'); }
   print(`Last step, for the program itself: ${/\/node_modules\/@tanxarx\/agent-link$/.test(root) ? 'npm uninstall -g @tanxarx/agent-link' : `it runs from ${root}, which is not a global npm install. What happens to that folder is up to you`}`);

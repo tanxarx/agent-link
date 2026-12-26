@@ -15,7 +15,7 @@
     "dist/pane-session.js", "dist/paths.js", "dist/peer-pid.js", "dist/peers.js", "dist/procs.js", "dist/router.js",
     "dist/rpc.js", "dist/spawn.js", "dist/stop.js", "dist/store.js", "dist/stubs.js", "dist/version.js",
     "dist/workers.js",
-    "dist/found.js", "dist/owned.js", "dist/setup.js", "dist/toml.js", "dist/uninstall.js", "docs/setup.md",
+    "dist/found.js", "dist/owned.js", "dist/services.js", "dist/setup.js", "dist/toml.js", "dist/uninstall.js", "docs/setup.md",
     "commit.json", "skills/agent-link/SKILL.md", "docs/compatibility.md", "docs/launcher.md", "docs/owner-api.md", "docs/platforms.md", "docs/spawn.md", "docs/wsl2-check.md", "CHANGELOG.md", "THIRD_PARTY.md"
   ],
   "scripts": {

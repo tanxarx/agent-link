@@ -197,7 +197,8 @@ export class Owned {
 }
 
 /** The copies of the user's file that stay when setup's things are removed: all of them, unless the block can go; then the ones that somebody changed. */
-export const keptCopies = (e: Entry) => e.kind !== 'block' ? [] : e.backups.filter(b => there(b.path) && (look(e, true) !== 'ours' || !there(b.path)!.isFile() || hash(readFileSync(b.path)) !== b.sha256)).map(b => b.path);
+export const keptCopies = (e: Entry) => e.kind !== 'block' ? [] : e.backups.filter(b => there(b.path))
+  .map(b => ({ path: b.path, changed: !there(b.path)!.isFile() || hash(readFileSync(b.path)) !== b.sha256 })).filter(b => b.changed || look(e, true) !== 'ours');
 
 /** One setup or uninstall at a time in a state directory. The holder is named by process and start time; one that is gone does not count. */
 export function holdSetup(state: string): () => void {

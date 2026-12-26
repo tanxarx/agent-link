@@ -9,11 +9,12 @@ import { admittedFile, codexAdmitted, compareVersions, FIRST_CLAUDE, readAdmitte
 import { codexRefusal } from './compatibility.js';
 import type { Configuration } from './config.js';
 import { checkServerSockets } from './codex-server.js';
-import { codexEntry, codexSkills, daemons, findClaude, otherCommands, samePath, services, shellLaunchers, skillAt, word } from './found.js';
+import { codexEntry, codexSkills, daemons, findClaude, otherCommands, samePath, shellLaunchers, skillAt, word } from './found.js';
 import { readStart } from './identity.js';
 import { codexServerName, toml } from './install.js';
 import { checkSocketPath } from './ipc.js';
 import { findCodex } from './launch.js';
+import { services, startsHere } from './services.js';
 import { BEGIN, holdSetup, look, manifestFile, Owned, readManifest, textOf, closedTo, type Entry, type Manifest } from './owned.js';
 import { claudeConfigDir, codexHome, stateDir, toolSocket } from './paths.js';
 import { describeVersion, version } from './version.js';
@@ -133,9 +134,11 @@ async function plan(chosen: Set<string>): Promise<Plan> {
   if (config?.codex === false) p.found.push(`Codex is turned off in ${configFile} ("codex": false)`);
   if (config?.peers === false) p.found.push(`Claude Code is turned off in ${configFile} ("peers": false)`);
   const jobs = services();
-  for (const s of jobs) if (!mine(s.install) || !samePath(s.state, state))
-    p.found.push(`${s.label} starts the daemon of ${whose(s.install)} by itself, ${samePath(s.state, state) ? 'on this state directory' : `on another state directory, ${s.state}, whose sessions do not see the ones here`} (${s.file}).` +
-      `${samePath(s.state, state) ? '\nOnly one daemon can use it, so that one keeps running here instead of this install\'s.' : ''} To end that:\n${s.remove.join('\n')}`);
+  for (const s of jobs) {
+    const here = startsHere(s, state), of = s.install ? `the daemon of ${whose(s.install)}` : 'agent-link\'s daemon'; if (s.states && here && mine(s.install)) continue;
+    p.found.push(`${!s.states ? `${s.label} may start ${of} by itself, also on this state directory: ${s.why}` : `${s.label} starts ${of} by itself, ${here ? 'on this state directory' : `on another state directory, ${s.states.join(', ')}, whose sessions do not see the ones here`}`} (${s.file}).` +
+      `${s.states && here ? '\nOnly one daemon can use it, so that one keeps running here instead of this install\'s.' : ''} To end that:\n${s.remove.join('\n')}`);
+  }
   for (const l of shellLaunchers()) {
     const same = l.state !== undefined && samePath(l.state, state);
     p.found.push(l.missing ? `${l.file}, line ${l.line}, loads ${l.launcher}, which does not exist. That line can go`
@@ -144,7 +147,7 @@ async function plan(chosen: Set<string>): Promise<Plan> {
   if (!stateProblem) for (const d of await daemons(state)) {
     if (!d.mine) { p.found.push(`Another agent-link daemon runs (process ${d.pid}, of ${whose(d.install)}) on another state directory. Its sessions do not see the ones here`); continue; }
     running = true;
-    const job = jobs.some(s => samePath(s.state, state)), next = job ? '' : '\nClose linked Codex windows and run agent-link stop; the next agent-link codex starts this install\'s';
+    const job = jobs.some(s => startsHere(s, state)), next = job ? '' : '\nClose linked Codex windows and run agent-link stop; the next agent-link codex starts this install\'s';
     if (!mine(d.install)) p.found.push(`The daemon that runs on this state directory (process ${d.pid}) is of ${d.install ? whose(d.install) : 'an install that could not be found out'}, not of this one.${next}`);
     else if (d.version && d.version !== version) p.found.push(`The running daemon (process ${d.pid}) is still agent-link ${d.version}.${next}`);
     const means = config?.codex === false ? null : config?.codex?.backend ?? join(codexHome(), 'app-server-control', 'app-server-control.sock');

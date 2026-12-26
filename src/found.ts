@@ -1,12 +1,12 @@
 // What is on this computer already: the agents, and what an earlier or another agent-link install left. Reads only.
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { observe } from './identity.js';
 import { call } from './ipc.js';
 import { firstOnPath } from './launch.js';
-import { codexHome, stateDir } from './paths.js';
+import { codexHome } from './paths.js';
 
 const read = (path: string) => { try { return readFileSync(path, 'utf8'); } catch { return undefined; } };
 const real = (path: string) => { try { return realpathSync(path); } catch { return resolve(path); } };
@@ -60,47 +60,8 @@ export async function daemons(state: string): Promise<Daemon[]> {
   return list;
 }
 
-/** Something that starts the daemon by itself: a LaunchAgent, or a systemd user unit. */
-export type Service = { file: string; label: string; install?: string; state: string; remove: string[] };
-const unxml = (s: string) => s.replace(/&(lt|gt|quot|apos|amp);/g, (_, n: string) => ({ lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' })[n]!);
 /** One word of a shell command. */
 export const word = (s: string) => /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
-/** The words of a line, with quotes around a word or a part of it. */
-const words = (line: string) => [...line.matchAll(/(?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^\s"'\\;&|])+/g)].map(m => m[0].replace(/"((?:[^"\\]|\\.)*)"|'([^']*)'|\\(.)/g, (_, a?: string, b?: string, c?: string) => a?.replace(/\\(.)/g, '$1') ?? b ?? c!));
-/** Whether a program's arguments start agent-link's daemon, itself or in a shell command, and with which state directory. One that cannot be read from
- * the words (`$HOME/x`) could be this one, so it counts as that. `about`: the whole text, for an install that is gone. */
-function starts(args: string[], set: string | undefined, about: string): { install?: string; state: string } | undefined {
-  const all = args.flatMap((a, i) => /^-\w*c$/.test(args[i - 1] ?? '') ? words(a) : [a]);
-  const at = all.findIndex((w, i) => /(^|\/)agent-linkd$/.test(w) ? all.slice(0, i).every(b => /=|(^|\/)(env|exec|node|sh|bash|zsh)$|^-/.test(b)) : /\/dist\/daemon\.js$/.test(w) && all.slice(0, i).some(b => /(^|[/\s])node(js)?[\d.]*\)?$/.test(b)));
-  if (at < 0) return undefined;
-  const file = all[at]!, install = installOf(file);
-  if (!install && (existsSync(file) ? basename(file) !== 'agent-linkd' : !/agent-link/.test(about))) return undefined; // another program's daemon.js
-  const state = all.slice(0, at).findLast(w => w.startsWith('AGENT_LINK_STATE='))?.slice('AGENT_LINK_STATE='.length) ?? set;
-  return { install, state: !state ? join(homedir(), '.local', 'state', 'agent-link') : /[$%`]/.test(state) ? stateDir() : state };
-}
-export function services(): Service[] {
-  const home = homedir(), list: Service[] = [];
-  const files = (dir: string, end: string) => { try { return readdirSync(dir).filter(f => f.endsWith(end)).map(f => join(dir, f)); } catch { return []; } };
-  for (const file of files(join(home, 'Library', 'LaunchAgents'), '.plist')) {
-    let text = read(file) ?? '';
-    if (text.startsWith('bplist')) try { text = execFileSync('/usr/bin/plutil', ['-convert', 'xml1', '-o', '-', file], { encoding: 'utf8', timeout: 10_000 }); } catch { continue; } // Apple's binary form
-    text = text.replace(/<!--[\s\S]*?-->/g, '');
-    const strings = (t: string) => [...t.matchAll(/<string>([^<]*)<\/string>/g)].map(m => unxml(m[1]!)), after = (key: string, form: string) => new RegExp(`<key>${key}</key>\\s*${form}`).exec(text)?.[1];
-    const one = '<string>([^<]*)</string>', program = after('Program', one), args = strings(after('ProgramArguments', '<array>([\\s\\S]*?)</array>') ?? ''), set = after('AGENT_LINK_STATE', one);
-    const daemon = starts(program ? [unxml(program), ...args.slice(1)] : args, set && unxml(set), text); if (!daemon) continue;
-    const label = unxml(after('Label', one) ?? basename(file, '.plist'));
-    list.push({ file, label, ...daemon, remove: [`launchctl bootout gui/$(id -u)/${word(label)}`, `rm ${word(file)}`] });
-  }
-  for (const file of files(join(process.env.XDG_CONFIG_HOME || join(home, '.config'), 'systemd', 'user'), '.service')) {
-    // Like systemd: with its drop-in files, and the last setting counts.
-    const text = [file, ...files(`${file}.d`, '.conf')].map(f => read(f) ?? '').join('\n').replace(/\\\n/g, ' '), lines = (key: string) => [...text.matchAll(new RegExp(`^\\s*${key}=(.*)$`, 'gm'))].map(m => m[1]!.replace(/%h/g, home));
-    const set = lines('Environment').flatMap(words).findLast(w => w.startsWith('AGENT_LINK_STATE='))?.slice('AGENT_LINK_STATE='.length), label = basename(file);
-    // What another file sets cannot be known here.
-    const daemon = lines('ExecStart').map(l => starts(words(l.replace(/^[-@:+!]+/, '')), lines('EnvironmentFile').length ? '$' : set, text)).findLast(Boolean); if (!daemon) continue;
-    list.push({ file, label, ...daemon, remove: [`systemctl --user disable --now ${word(label)}`, `rm ${word(file)}`, 'systemctl --user daemon-reload'] });
-  }
-  return list;
-}
 
 /** A shell startup file that loads the generated zsh launcher, which gives a typed `codex` another meaning. */
 export type ShellLauncher = { file: string; line: number; launcher: string; install?: string; state?: string; missing: boolean };

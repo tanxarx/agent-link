@@ -27,7 +27,7 @@ export function tomlKeys(text: string): Key[] {
     for (const parts: string[] = [];;) {
       blank();
       if (text[i] === '"' || text[i] === "'") parts.push(string(false));
-      else { const bare = /^[\w-]+/.exec(text.slice(i, i + 1000))?.[0] ?? bad(); parts.push(bare); i += bare.length; }
+      else { const from = i; while (/[\w-]/.test(text[i] ?? '')) i++; if (i === from) bad(); parts.push(text.slice(from, i)); }
       blank(); if (text[i] !== '.') return parts; i++;
     }
   };
