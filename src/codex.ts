@@ -40,7 +40,7 @@ export type Track = {
   waiting: Map<string, { method: string; since: number }>;
 };
 const GOAL_FRESH_MS = 30_000;
-type Owned = { message: string; turn?: string; answer: string; clean: boolean; complete: boolean; last: number; stalled: boolean; steers: number; failed?: boolean; until?: number };
+type Owned = { message: string; turn?: string; answer: string; clean: boolean; complete: boolean; last: number; stalled: boolean; steers: number; failed?: boolean; returned?: boolean; until?: number };
 class Tunnel {
   current?: string;
   /** The real thread last refused as UNTESTED_VERSION, re-bound if its version is admitted later. */
@@ -364,8 +364,9 @@ export class Codex implements Adapter {
     } catch (error) {
       if (!w.failed) console.error(`Codex turn for ${w.message} not settled; trying again: ${String(error)}`);
       w.failed = true;
-      // The answer of a finished turn is no use once its request has expired, at most one ttl from here.
-      if (w.complete && Date.now() >= (w.until ??= Date.now() + this.router.limits.ttl)) return 'done';
+      // The answer of a finished turn is no use once its request has expired. That is at most one ttl from here, provided
+      // that deliver() has returned: the request's answer window starts then.
+      if (w.complete && w.returned && Date.now() >= (w.until ??= Date.now() + this.router.limits.ttl)) return 'done';
       return 'failed';
     }
   }
@@ -415,7 +416,7 @@ export class Codex implements Adapter {
       if (error instanceof NativeError && /busy|active turn|already.*running/i.test(error.message)) { t.owned = undefined; return { state: 'busy' }; }
       if (error instanceof NativeError) { t.owned = undefined; return { state: 'refused', reason: error.message }; }
       throw error;
-    }
+    } finally { owned.returned = true; }
   }
   canSteer(endpoint: Endpoint) {
     const t = [...this.tunnels].find(t => t.alive && t.current === endpoint.native);

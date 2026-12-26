@@ -58,6 +58,7 @@ class Turn {
   complete = false;
   stalled = false;
   failed = false;
+  returned = false;
   until?: number;
   last = Date.now();
   tools = new Set<string>();
@@ -434,7 +435,7 @@ export class Grok implements Adapter {
       if (this.turns.get(endpoint.native) === t) this.turns.delete(endpoint.native);
       if (error instanceof NativeError) return /busy|already|in progress/i.test(error.message) ? { state: 'busy' } : { state: 'refused', reason: error.message };
       throw error;
-    } finally { clearTimeout(timer); }
+    } finally { clearTimeout(timer); t.returned = true; }
   }
 
   /** Replaced turns whose answer could not be forwarded: flush() tries them again. Memory only: after a restart such a
@@ -463,8 +464,9 @@ export class Grok implements Adapter {
     } catch (error) {
       if (!t.failed) console.error(`Grok turn for ${t.message} not settled; trying again: ${String(error)}`);
       t.failed = true;
-      // The answer of a finished turn is no use once its request has expired, at most one ttl from here.
-      if (t.complete && Date.now() >= (t.until ??= Date.now() + this.router.limits.ttl)) return 'done';
+      // The answer of a finished turn is no use once its request has expired. That is at most one ttl from here, provided
+      // that deliver() has returned: the request's answer window starts then.
+      if (t.complete && t.returned && Date.now() >= (t.until ??= Date.now() + this.router.limits.ttl)) return 'done';
       return 'failed';
     }
   }

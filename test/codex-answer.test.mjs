@@ -179,6 +179,32 @@ test('failed forward: a Codex answer the store cannot write is forwarded once it
   assert.deepEqual(submitted(), [r.id, next], 'each message is submitted once');
 });
 
+test('failed forward: a Codex answer that first failed before its delivery was acknowledged is kept until its request expires', async t => {
+  let now = Date.now(); t.mock.method(Date, 'now', () => now);
+  const { store, router, codex, thread, replies, submitted, request } = setup(t);
+  const s = thread('one'); let broken = false, failures = 0;
+  t.mock.method(console, 'error', () => {});
+  const message = store.message.bind(store);
+  t.mock.method(store, 'message', id => { if (broken && id === submitted()[0]) { failures++; throw new Error('lookup failed'); } return message(id); });
+  s.onStart = turn => {
+    s.finish(turn, 'the answer');
+    broken = true; codex.flush(); broken = false;
+    now += 5000; // the acknowledgement, and with it the start of the answer window, comes this much later
+  };
+  const r = await request(s, 'request');
+  broken = true; codex.flush(); broken = false;
+  const next = s.send('next', 'notification');
+  t.mock.method(router, 'completed', () => { failures++; throw new Error('storage failed'); }, { times: 1 });
+  await router.tick();
+  assert.equal(store.message(next).state, 'delivered');
+  now = store.message(r.id).expires_at - 1;
+  broken = true; codex.flush(); broken = false;
+  assert.equal(failures, 4, 'precondition: it failed before and after the acknowledgement, when replaced, and just before the deadline');
+  codex.flush(); codex.flush();
+  assert.deepEqual(replies(r.id), ['the answer']);
+  assert.deepEqual(submitted(), [r.id, next], 'each message is submitted once');
+});
+
 test('lasting failure: Codex answers stay with their own requests, and no flush throws', async t => {
   const { file, store, router, codex, thread, replies, submitted, request, tickWithoutFlush } = setup(t);
   const s = thread('one'); const first = await request(s, 'first');
