@@ -56,9 +56,9 @@ takes in what the maintainer's watcher admitted through one reviewed step.
   worker (which may change only src, test, docs and README.md) can still add to it.
 - Step 3 (branch `build/rel-3-launcher`, unmerged) has its own wording in `src/launch.ts` and `src/codex-server.ts`; after both merge
   they should use `codexRefusal` from this build.
-- State: built, reviewed and finished; next is the pull request against `main`.
+- State: pull request #48 is open. Its review found that `ensure` could keep the launcher waiting (fixed); a new Finish follows.
 
-## Finish
+## Earlier finish: ready with limitations (2026-12-26)
 **Outcome**: ready with limitations
 **Candidate**: a028272cf097
 **Intent**: 6abacab04bfa (revision 1)
