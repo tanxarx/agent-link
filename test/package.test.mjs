@@ -31,7 +31,7 @@ test('package: ships the runtime, instructions, notices and user documents, and 
   // Each file by name: a folder or a pattern would also ship whatever else lies there when someone packs.
   for (const entry of pkg.files) assert.match(entry, /^[\w./-]+\.(js|md|json)$/, entry);
   assert.deepEqual(shipped, [...runtime, 'CHANGELOG.md', 'LICENSE', 'README.md', 'THIRD_PARTY.md', 'package.json',
-    'docs/compatibility.md', 'docs/launcher.md', 'docs/owner-api.md', 'docs/platforms.md', 'docs/setup.md', 'docs/spawn.md', 'docs/troubleshooting.md', 'docs/wsl2-check.md', 'skills/agent-link/SKILL.md'].sort());
+    'docs/compatibility.md', 'docs/configuration.md', 'docs/daemon.md', 'docs/launcher.md', 'docs/optional-agents.md', 'docs/owner-api.md', 'docs/platforms.md', 'docs/protocol.md', 'docs/setup.md', 'docs/spawn.md', 'docs/troubleshooting.md', 'docs/wsl2-check.md', 'skills/agent-link/SKILL.md'].sort());
 });
 
 test('package: is public, licensed, and runs nothing when it is installed', () => {
@@ -45,7 +45,7 @@ test('version: package.json is the only source for the CLI, the MCP server, hell
   const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
   assert.deepEqual([lock.name, lock.version, lock.packages[''].version], [pkg.name, pkg.version, pkg.version]);
   assert.equal(/^## (\d+\.\d+\.\d+)$/m.exec(readFileSync('CHANGELOG.md', 'utf8'))[1], pkg.version);
-  assert.match(blocks(section('README.md', '## First setup on macOS'))[0], new RegExp(`tanxarx-agent-link-${pkg.version.replaceAll('.', '\\.')}\\.tgz`));
+  assert.match(blocks(section('README.md', '## Install'))[0], new RegExp(`tanxarx-agent-link-${pkg.version.replaceAll('.', '\\.')}\\.tgz`));
   assert.equal(execFileSync(process.execPath, ['dist/cli.js', '--version'], { encoding: 'utf8' }).split(/[ \n]/)[0], pkg.version);
   const client = new Client({ name: 'version-check', version: '1' });
   t.after(() => client.close());

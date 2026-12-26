@@ -1,7 +1,7 @@
 # Working on agent-link from goal to deployed daemon
 
 Use this guide when changing **agent-link itself**. To install and use agent-link, start with the
-[README](README.md).
+[README](README.md). To send a change from outside, without the maintainer's tools, read [CONTRIBUTING](CONTRIBUTING.md).
 
 ```text
 goal → worktree from origin/main → /build → PR → merge on GitHub
@@ -21,7 +21,7 @@ unless the owner turns it on: the watcher merges and deploys its own Codex-relea
 | `.build/<slug>` in the primary checkout | One linked worktree per build or task, on its own branch from `origin/main`. Keep the slug short: tests put unix sockets under `<worktree>/.build/runtime/`, and macOS caps a socket path at 104 bytes. |
 | `.build/`, `.claude/` | Local only (git-ignored, public repo): build evidence, live-check scratch state, generated templates, the lane hook. |
 | `~/.local/state/agent-link` | Live state: `mail.sqlite`, `codex-admitted.json`, `codex-surface/`, `codex-watch.json`, logs. Written by the daemon and the watcher; a person writes it only for a hand admission (section 7). |
-| `~/Library/LaunchAgents/local.agent-link.{daemon,codex-watch}.plist` | The installed jobs. Installing or changing them is an owner action ([README](README.md#generate-and-explicitly-install-templates)). |
+| `~/Library/LaunchAgents/local.agent-link.{daemon,codex-watch}.plist` | The installed jobs. Installing or changing them is an owner action ([the daemon](docs/daemon.md#start-it-at-login-macos-optional), [the watcher](docs/codex-watch.md#install-owner-action)). |
 
 Every change reaches `main` through a PR, so the primary checkout only ever fast-forwards. Edits,
 merges and builds of unmerged code happen in worktrees.
@@ -272,3 +272,22 @@ list, the version and the notes. In a new worktree from `origin/main` ([section 
 
 `node test/rehearse-release.mjs` rehearses steps 1 and 3 and the `npm test` of step 4 on a copy, with made-up admissions (a few
 minutes). It leaves out two test files whose socket paths do not fit in the copy, and says so.
+
+## 10. Before calling it stable
+
+agent-link is a macOS preview until these are done. Each needs the owner: an account, a machine or other people.
+
+1. **Publish the package.** On [npmjs.com](https://www.npmjs.com/) sign in and create an organization named `tanxarx`: a scope belongs to an organization, or to a user, of that name. Run `npm login`,
+   then `npm whoami`. Then follow **Release** in [section 9](#9-package-and-release). Afterwards make the registry command the install in the README, in [setup](docs/setup.md#updating) and in
+   [compatibility](docs/compatibility.md#when-your-codex-is-refused), and check it on an empty account: `npm install -g @tanxarx/agent-link && agent-link --version`.
+2. **Turn on private vulnerability reporting,** which [SECURITY.md](SECURITY.md) names and which was off on 26 December 2026: run `gh api -X PUT
+   repos/tanxarx/agent-link/private-vulnerability-reporting`, or use the repository's security settings. `gh api repos/tanxarx/agent-link/private-vulnerability-reporting` then says `{"enabled":true}`.
+3. **Run [the WSL2 check](docs/wsl2-check.md)** on a real Windows machine, with the packed file of the release. Put its record in that page. Only then change "WSL2 verification pending", in
+   the places that the page names and in [compatibility](docs/compatibility.md).
+4. **Test with five unfamiliar users,** on both platforms. Give each a computer that meets the README's prerequisites and only the link to the README, and do not help.
+   - Pass: five of five get a matched reply (`agent-link doctor` says that one is on record) within five minutes each, counted from after the prerequisites.
+   - Then each repeats the exchange after an upgrade, and removes agent-link with the README's commands. Their own settings are as before.
+   - Record every intervention as an onboarding defect: one issue each, with the README line where it happened.
+5. **Record the two terminals.** Follow the README's first exchange on a clean account, with both windows visible, until the answer arrives. Keep names, folders and other sessions out of
+   the picture. Add it under "First exchange". The page has no placeholder for it.
+6. **Go through the [open issues](https://github.com/tanxarx/agent-link/issues).** The builds of the release plan filed their narrow findings there. Fix or accept each one, and say in the changelog which stay open.

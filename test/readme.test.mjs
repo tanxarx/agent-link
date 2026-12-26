@@ -1,4 +1,4 @@
-// Boundary owner: the README's source instructions, run as a new Mac user would paste them: an interactive zsh, an empty
+// Boundary owner: the first page's commands and messages, and those of docs/checkout.md, run as a new Mac user would paste them: an interactive zsh, an empty
 // home, a checkout in a folder with a space, and no Superset, tmux, launchd job, Grok or Pi.
 // Catches: a step that needs the maintainer's machine, a state path the daemon does not default to, settings that turn
 // Claude off, an install that touches what is already there, and a Claude-first example that nobody has to answer.
@@ -7,23 +7,20 @@ import './sockets.cjs';
 import './codex-home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { Store } from '../dist/store.js';
-import { Router } from '../dist/router.js';
 import { blocks, section } from './docs.mjs';
 import { endOwn, signalOwn } from './own.mjs';
 import { linux, macOnly } from './platform.mjs';
+import { claude as claudeSession, codex as codexSession, computer, until } from './stand-ins.mjs';
 
 const readme = readFileSync('README.md', 'utf8');
-const setup = section('README.md', '## First setup on macOS');
-const steps = blocks(setup.slice(0, setup.indexOf('### First messages')));
-const [build, prepared, open, claude] = steps;
+const steps = [...blocks(section('README.md', '## Install')), ...blocks(section('README.md', '## First exchange'))], [build, prepared, claude, open] = steps;
 assert.equal(prepared, 'agent-link setup\n'); const settings = 'agent-link setup --yes\n'; // a pasted shell has nobody to ask; test/setup.test.mjs has the question
-// The optional setup from the checkout: templates, Codex's own configuration, the zsh launcher.
-const optional = section('README.md', '## Run from the checkout, with the zsh launcher (optional)'), [prepare, check, launch] = blocks(optional), connect = prepare.replace('npm ci\nnpm run build\n', '');
+// The setup from a checkout: templates, Codex's own configuration, the zsh launcher.
+const [prepare, check, launch, linkSkill] = blocks(readFileSync('docs/checkout.md', 'utf8')), connect = prepare.replace('npm ci\nnpm run build\n', '');
 
 const zsh = macOnly('the setup it follows uses zsh, the macOS default shell, and its launcher');
 const python = execFileSync('python3', ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' }).trim(); // one with tomllib, not /usr/bin's
@@ -82,29 +79,29 @@ const toml = file => JSON.parse(spawnSync(python, ['-c', 'import json,sys,tomlli
 
 test('README first setup: the pasted steps open a linked Codex on the default state, with nothing else installed', zsh, async t => {
   const s = stranger(t);
-  assert.equal(steps.length, 4, 'install, settings, Codex, Claude');
+  assert.equal(steps.length, 4, 'install, setup, Claude, Codex'); assert.equal(open, 'cd ~/Projects/my-app\nagent-link codex\n');
   // Installing from npm's registry is test/packed.mjs's job; here the command is the checkout's.
   assert.match(build, /^npm ci\nnpm pack\nnpm install -g \.\/tanxarx-agent-link-[\d.]+\.tgz\nagent-link --version$/m);
   const project = join(s.home, 'Projects', 'my-app'), kept = join(s.home, 'kept'); mkdirSync(kept);
   // Variables the shell may already hold, read-only: no step may depend on or act on one.
-  const run = s.paste(`readonly trial='${kept}' skills='${kept}' state='${kept}'\n` + settings + open);
+  const run = s.paste(`readonly trial='${kept}' skills='${kept}' state='${kept}'\n` + settings + 'print "setup ended with $?"\n' + claude + open);
+  assert.match(run.out, /^setup ended with 0$/m);
   assert.ok(existsSync(kept));
-  const [server, tui, ...more] = s.calls().filter(c => c.kind !== 'mcp'), proxy = tui?.argv[1].slice('unix://'.length);
+  const [server, tui, ...more] = s.calls().filter(c => !['mcp', 'claude'].includes(c.kind)), proxy = tui?.argv[1].slice('unix://'.length);
   assert.deepEqual([server?.kind, tui?.kind, more], ['server', 'codex', []], run.err);
   assert.deepEqual([tui.cwd, tui.argv], [project, ['--remote', `unix://${proxy}`, '-C', project]]);
   assert.match(proxy.slice(s.state.length), /^\/cx-[0-9a-f]{12}$/);
   assert.ok(s.daemon(), 'the command started the daemon by itself');
   assert.ok(!existsSync(join(s.home, '.codex', 'config.toml')) && !existsSync(join(s.home, '.zshrc')), 'no configuration or startup file was written');
-  // The diagnostics the README names, run as written.
-  const [list, candidates] = blocks(section('README.md', '### When a session is missing'))[1].trim().split('\n').map(line => JSON.parse(s.paste(line + '\n').out));
+  const [list, candidates] = ['list', 'candidates'].map(command => JSON.parse(s.paste(`agent-link ${command}\n`).out));
   assert.deepEqual(list.map(e => [e.harness, e.name]), [['service', 'agent-link']]);
   assert.deepEqual(candidates, []);
   const status = JSON.parse(s.paste('agent-link status\n').out);
   assert.deepEqual(status.readiness, { codex: true, peers: true, grok: false }, 'Claude and Codex on, Grok off');
-  s.paste(claude);
-  assert.deepEqual(s.calls('claude').at(-1).argv, ['--name', 'reviewer']);
+  assert.equal(s.paste(claude).status, 7, 'the stand-in\'s own exit status'); assert.deepEqual(s.calls('claude').at(-1).argv, ['--name', 'reviewer']);
+  assert.match(s.paste('agent-link doctor\n').out, /^! 0 agents joined/m, 'the command for a session that is missing');
   // The documented way to stop it ends it cleanly, and only it: another state directory leaves this one running.
-  const [stop] = blocks(section('README.md', '### Later sessions, updates and undoing it')), running = s.daemon();
+  const [stop] = blocks(section('docs/setup.md', '## Updating')), running = s.daemon();
   assert.match(s.paste(stop, undefined, { AGENT_LINK_STATE: join(s.home, 'other') }).out, /^No agent-link daemon is running/);
   assert.equal(s.daemon(), running); process.kill(running, 0);
   // The same directory written another way, and a socket override that looks like an option, still mean this daemon.
@@ -113,11 +110,11 @@ test('README first setup: the pasted steps open a linked Codex on the default st
   assert.equal(s.daemon(), undefined);
   assert.throws(() => process.kill(server.pid, 0), 'its Codex server is gone too');
   assert.ok(existsSync(join(s.state, 'mail.sqlite')), 'stopping keeps the messages');
-  const [, undo] = blocks(section('README.md', '### Later sessions, updates and undoing it')); assert.match(undo, /^agent-link uninstall\n/);
+  const [undo] = blocks(section('README.md', '## Later sessions, updates and uninstall')); assert.equal(undo, 'agent-link uninstall\nnpm uninstall -g @tanxarx/agent-link\n');
   s.paste('agent-link uninstall --yes\n'); assert.deepEqual([existsSync(join(s.home, '.agents')), existsSync(join(s.state, 'config.json')), existsSync(join(s.state, 'mail.sqlite'))], [false, false, true]);
 });
 
-test('README zsh launcher: the optional setup from the checkout still opens Codex on its own background server', zsh, t => {
+test('checkout page: the zsh launcher still opens Codex on its own background server', zsh, t => {
   const s = stranger(t), project = join(s.home, 'Projects', 'my-app');
   s.paste(settings); s.addEntry();
   assert.match(s.paste(check).out, /^agent-link$/m);
@@ -143,7 +140,7 @@ test('README first setup: existing settings and Codex configuration are kept', z
   assert.equal(readlinkSync(join(s.home, '.claude', 'skills', 'agent-link')), join(s.checkout, 'skills', 'agent-link'));
 });
 
-test('README launcher: codex is redefined in the shell that loaded the file, and only there', zsh, t => {
+test('checkout page: codex is redefined in the shell that loaded the file, and only there', zsh, t => {
   const s = stranger(t);
   s.paste(connect);
   const load = launch.split('\n')[0] + '\n';
@@ -157,32 +154,48 @@ test('README launcher: codex is redefined in the shell that loaded the file, and
   assert.equal(s.daemon(), undefined);
 });
 
-test('README settings: every example keeps Claude and Codex on, and the state override is only an advanced option', () => {
-  const examples = blocks(readme, ['json']).map(text => JSON.parse(text));
+test('configuration page: every example keeps Claude and Codex on, and the state override is only an advanced option', () => {
+  const examples = blocks(readFileSync('docs/configuration.md', 'utf8'), ['json']).map(text => JSON.parse(text));
   assert.ok(examples.length);
   for (const example of examples) {
     assert.notEqual(example.peers, false, 'peers carries Claude as well as Pi'); assert.notEqual(example.codex, false);
     assert.equal(example.grok, false); assert.doesNotMatch(JSON.stringify(example), /absolute|path\/to|\.sock/);
   }
   for (const text of blocks(readme)) assert.doesNotMatch(text, /AGENT_LINK_(STATE|SOCKET)=|Projects\/agent-link/);
-  assert.match(section('README.md', '## Optional daemon configuration and environment'), /\*\*Another state directory \(advanced\)\.\*\*/);
+  assert.ok(section('docs/configuration.md', '## Another state directory (advanced)').includes('AGENT_LINK_STATE'));
 });
 
-test('README Claude-first message: agent-link takes it as a request that is owed one answer; unmarked text is not', t => {
-  const text = blocks(section('README.md', '### First messages'), ['text'])[1].trim().split('\n').at(-1);
-  mkdirSync('.build/runtime', { recursive: true, mode: 0o700 });
-  const dir = mkdtempSync(resolve('.build/runtime/rm-')), store = new Store(join(dir, 'mail.sqlite')), router = new Router(store);
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
-  const peer = (harness, native) => store.join({ native, harness, name: native, cwd: '/', binding: native, seen: Date.now() });
-  const from = peer('claude', 'reviewer'), to = peer('codex', 'codex-1a2b3c4d');
-  const stored = (key, body) => { const m = store.message(router.inbound(from, to, key, body).id); return { kind: m.kind, owed: m.request_state, body: m.body }; };
-  const question = 'Reply once with exactly PONG-43. Do not read files or run commands.';
-  assert.deepEqual(stored('marked', text), { kind: 'request', owed: 'open', body: question });
-  assert.deepEqual(stored('unmarked', question), { kind: 'notification', owed: null, body: question });
+test('README requests: each printed text gets its own answer in the session that asked, and the page shows what really arrives', async t => {
+  const first = section('README.md', '## First exchange'), daily = section('README.md', '## In daily work'), [ask, arrived, seen] = blocks(first, ['text']), [opinion, reverse] = blocks(daily, ['text']);
+  // What the prompts tell Codex to pass on, in their own words, and the message that Claude is told to send exactly.
+  const trial = /Ask it to (reply once with exactly PONG-42, without reading files or running commands)\./.exec(ask)[1], question = /^Use agent-link to send reviewer this request, .*: "([^"]+)"\n$/.exec(opinion)[1];
+  const [told, sent] = reverse.trim().split('\n'); assert.equal(told, 'Use SendMessage to send codex-1a2b3c4d exactly the next line, then finish your turn.');
+  const c = computer(t), reviewer = await claudeSession(c, 'reviewer'), backend = await codexSession(c, '0199-thread-1a2b3c4d'); assert.equal((await c.ensure()).code, 0);
+  const session = await backend.attach(c.at('s/codex.sock')), stub = await until('both join', async () => (await c.owner('status')).agents.joined === 2 && reviewer.peers().find(p => p.name === 'codex-1a2b3c4d'));
+  const withoutIds = text => text.replace(/msg_[0-9a-f-]{36}/g, 'msg_…');
+  const asks = async (body, answer, n) => {
+    const { id } = await session.tool('send', { to: 'reviewer', kind: 'request', body }, `call-${n}`); await until('Claude gets the request', () => reviewer.frames.length === n);
+    assert.ok(reviewer.frames.at(-1).message.content.includes(`\n\n${body}`));
+    await reviewer.send(stub.messagingSocketPath, `[agent-link reply_to=${id}] ${answer}`); await until('Codex gets the answer', () => backend.turns.length === n);
+    assert.equal((await session.tool('message_status', { message_id: id }, `status-${n}`)).request_state, 'answered'); return backend.turns.at(-1);
+  };
+  assert.equal(withoutIds(await asks(trial, 'PONG-42', 1)) + '\n', arrived);
+  // The line of doctor. Its Codex is the stand-in: the PATH has no other.
+  mkdirSync(c.at('bin')); symlinkSync(resolve('test/fixtures/codex/codex'), c.at('bin/codex')); symlinkSync(process.execPath, c.at('bin/node'));
+  const doctor = await new Promise(done => execFile(process.execPath, ['dist/cli.js', 'doctor'], { env: { ...c.env, PATH: `${c.at('bin')}:/usr/bin:/bin:/usr/sbin:/sbin`, FAKE_LOG: c.at('t/fake.log') } }, (_, out) => done(out)));
+  assert.ok(doctor.split('\n').includes(seen.trim()), doctor);
+  await asks(question, 'It holds.', 2);
+  // The other direction. The mark at the start makes it a request; the same words without it owe no answer.
+  const body = sent.replace('[agent-link request] ', ''), before = reviewer.frames.length; backend.answers(text => text.endsWith(`\n\n${body}`) && 'PONG-43');
+  await reviewer.send(stub.messagingSocketPath, sent); await until('Claude gets the answer', () => reviewer.frames.length > before);
+  const stored = async () => (await c.owner('messages', { after_seq: 0 })).messages.filter(m => m.body === body).map(m => [m.kind, m.request_state]);
+  assert.deepEqual(await stored(), [['request', 'answered']]); assert.match(reviewer.frames.at(-1).message.content, /\n\nPONG-43\n?/);
+  await reviewer.send(stub.messagingSocketPath, body); await until('it is stored', async () => (await stored()).length === 2);
+  assert.deepEqual((await stored()).at(-1), ['notification', null]);
 });
 
-test('README skill install: links the skill for both agents, and leaves a skill that is already there alone', t => {
-  const install = blocks(section('README.md', '### The `agent-link` skill for agents')).at(-1); // from a checkout; packed.mjs runs the other
+test('checkout page: the skill install links the skill for both agents, and leaves a skill that is already there alone', t => {
+  const install = linkSkill; // from a checkout; packed.mjs runs the one of docs/setup.md
   if (linux) t.diagnostic('checked with bash only: zsh is the default shell on macOS, not here');
   for (const shell of [...(linux ? [] : [undefined]), ['/bin/bash', '--norc', '-s']]) { // zsh, where it is the default
     const s = stranger(t), at = agent => join(s.home, agent, 'skills', 'agent-link');
@@ -205,28 +218,55 @@ test('README skill install: links the skill for both agents, and leaves a skill 
   }
 });
 
-test('README: shell blocks can be pasted into zsh, and links within the page resolve', () => {
-  // An interactive zsh does not treat a trailing `# note` as a comment: the words become arguments.
-  for (const text of blocks(readme)) assert.doesNotMatch(text, /(^|\s)#\s/m, text);
-  const slug = h => h.replace(/^#+ /, '').toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replace(/ /g, '-');
-  const anchors = text => new Set(text.replace(/^```[\s\S]*?^```$/gm, '').split('\n').filter(l => /^#+ /.test(l)).map(slug));
-  const workflow = readFileSync('WORKFLOW.md', 'utf8'), links = (text, to) => [...text.matchAll(to)].map(m => m[1]);
-  const used = links(readme, /\]\(#([^)]+)\)/g);
-  assert.ok(used.length > 5);
-  for (const anchor of [...used, ...links(workflow, /\]\(README\.md#([^)]+)\)/g)]) assert.ok(anchors(readme).has(anchor), `no heading for #${anchor}`);
-  for (const anchor of links(workflow, /\]\(#([^)]+)\)/g)) assert.ok(anchors(workflow).has(anchor), `no heading for WORKFLOW.md#${anchor}`);
+test('README: it is short, says what it is for and for whom, and has no recording that does not exist', () => {
+  assert.ok(readme.split('\n').length <= 201, 'at most 200 lines');
+  assert.match(readme, /^# agent-link\n\n\*\*Let Claude Code and Codex talk to each other in the terminals you already use\.\*\*/);
+  for (const text of ['macOS preview', 'WSL2 verification pending', 'one person on one computer', 'npm install -g @tanxarx/agent-link']) assert.ok(readme.includes(text), text);
+  assert.doesNotMatch(readme, /\bMVP\b|badge\.svg|!\[|recording|screenshot/i);
+  assert.match(readme, /not on the npm registry yet/); // until it is: WORKFLOW.md, section 10
 });
 
-test('platform pages: WSL2 stays pending until a run is recorded, links resolve, and every agent-link command is one the CLI has', () => {
-  const pages = ['README.md', 'docs/platforms.md', 'docs/wsl2-check.md'], text = Object.fromEntries(pages.map(p => [p, readFileSync(p, 'utf8')]));
-  const slug = h => h.replace(/^#+ /, '').toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replace(/ /g, '-');
-  for (const page of pages.slice(1)) for (const [, path, anchor] of text[page].matchAll(/\]\((?!https?:)([^)#]*)(?:#([^)]+))?\)/g)) {
-    const file = path ? join('docs', path) : page; assert.ok(existsSync(file), `${page}: ${path}`);
-    if (anchor) assert.ok(readFileSync(file, 'utf8').split('\n').some(l => /^#+ /.test(l) && slug(l) === anchor), `${page}: ${path}#${anchor}`);
+const PAGES = ['README.md', 'WORKFLOW.md', 'CONTRIBUTING.md', 'SECURITY.md', ...readdirSync('docs').filter(f => f.endsWith('.md') && !/^(findings|plan)-|^design-/.test(f)).map(f => `docs/${f}`)];
+const slug = h => h.replace(/^#+ /, '').toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replace(/ /g, '-');
+const OURS = 'https://github.com/tanxarx/agent-link/blob/main/';
+/** The files of this repository that a page links to: relative, or by their address on GitHub. */
+const links = page => [...readFileSync(page, 'utf8').replace(/^```[\s\S]*?^```$/gm, '').matchAll(/\]\(([^)\s]+)\)/g)].map(([, to]) => to)
+  .filter(to => to.startsWith(OURS) || !/^[a-z]+:/.test(to)).map(to => { const own = !to.startsWith(OURS), [path, anchor] = (own ? to : to.slice(OURS.length)).split('#');
+    return { to, own, file: !path ? page : own ? join(dirname(page), path) : path, anchor }; });
+
+test('guides: every link to a file or a heading of this repository resolves, and the index has every page', () => {
+  const broken = PAGES.flatMap(page => links(page).filter(({ file, anchor }) => !existsSync(file) ||
+    anchor && !readFileSync(file, 'utf8').replace(/^```[\s\S]*?^```$/gm, '').split('\n').some(l => /^#+ /.test(l) && slug(l) === anchor)).map(({ to }) => `${page}: ${to}`));
+  assert.deepEqual(broken, []); assert.ok(links('README.md').length > 15);
+  const listed = new Set(links('docs/README.md').map(l => l.file));
+  for (const file of readdirSync('docs', { recursive: true }).filter(f => /\.(md|html)$/.test(f) && f !== 'README.md')) assert.ok(listed.has(join('docs', file)), `docs/README.md does not list ${file}`);
+  // In an installed copy, a page can follow a relative link only to what is installed with it. The README is read on GitHub and npm, which know the repository.
+  const shipped = JSON.parse(readFileSync('package.json', 'utf8')).files;
+  for (const page of shipped.filter(f => f.startsWith('docs/'))) for (const { to, own, file } of links(page)) assert.ok(!own || file === 'README.md' || shipped.includes(file), `${page}: ${to} is not in the package`);
+});
+
+test('guides: shell blocks can be pasted into zsh, and every agent-link command and npm script is one that exists', () => {
+  const help = execFileSync(process.execPath, ['dist/cli.js', 'help'], { encoding: 'utf8' }), { scripts } = JSON.parse(readFileSync('package.json', 'utf8')); let seen = 0;
+  for (const page of PAGES) for (const text of blocks(readFileSync(page, 'utf8'))) {
+    // An interactive zsh does not treat a trailing `# note` as a comment: the words become arguments. The maintainer's pages have some.
+    if (!['WORKFLOW.md', 'docs/codex-watch.md'].includes(page)) assert.doesNotMatch(text, /(^|\s)#\s/m, `${page}: ${text}`);
+    for (const [, command] of text.matchAll(/(?:^|\$\(|time )(?:agent-link|node dist\/cli\.js) ([\w-]+)/gm)) { seen++; if (command !== 'help') assert.match(help, new RegExp(`(^|[ |])${command}\\b`, 'm'), `${page}: ${command}`); }
+    for (const [, script] of text.matchAll(/\bnpm run ([\w:]+)/g)) assert.ok(scripts[script], `${page}: npm run ${script}`);
+    for (const [file] of text.matchAll(/(?<=node (?:--test )?|\.mjs )(?:scripts|test|\.github)\/[\w./-]+\.mjs/g)) assert.ok(existsSync(file), `${page}: ${file}`);
   }
+  assert.ok(seen > 40, `${seen}`);
+});
+
+test('project pages: a report is private and names no address, and the problem form asks for the redacted one', () => {
+  const security = readFileSync('SECURITY.md', 'utf8'), form = readFileSync('.github/ISSUE_TEMPLATE/problem.yml', 'utf8');
+  assert.ok(security.includes('https://github.com/tanxarx/agent-link/security/advisories/new'));
+  for (const page of PAGES.slice(0, 4)) assert.doesNotMatch(readFileSync(page, 'utf8'), /[\w.+-]+@[\w-]+\.[a-z]{2,}/i, page);
+  assert.ok(form.indexOf('docs/troubleshooting.md') < form.indexOf('agent-link doctor --json`') && form.includes('Output of `agent-link doctor --json`'));
+  assert.match(section('WORKFLOW.md', '## 10. Before calling it stable'), /npm[^]*WSL2 check[^]*five unfamiliar users[^]*onboarding defect[^]*two terminals[^]*open issues/);
+});
+
+test('platform pages: WSL2 stays pending until a run is recorded', () => {
+  const pages = ['README.md', 'docs/platforms.md', 'docs/compatibility.md', 'docs/wsl2-check.md'], text = Object.fromEntries(pages.map(p => [p, readFileSync(p, 'utf8')]));
   if (text['docs/wsl2-check.md'].includes('**Runs so far:** none.'))
-    for (const page of pages.slice(0, 2)) assert.match(text[page], /^\| Ubuntu on WSL2 \| \*\*WSL2 verification pending\*\* \| [^|]*macOS only for now \|$/m, page);
-  const help = execFileSync(process.execPath, ['dist/cli.js', 'help'], { encoding: 'utf8' });
-  const used = pages.slice(1).flatMap(page => [...blocks(text[page]).join('').matchAll(/(?:^|\$\(|time )agent-link ([\w-]+)/gm)].map(m => m[1]));
-  assert.ok(used.length > 8); for (const command of used.filter(c => c !== 'help')) assert.match(help, new RegExp(`(^|[ |])${command}\\b`, 'm'), command);
+    { assert.match(text['docs/platforms.md'], /^\| Ubuntu on WSL2 \| \*\*WSL2 verification pending\*\* \| [^|]*macOS only for now \|$/m); for (const page of ['README.md', 'docs/compatibility.md']) assert.ok(text[page].includes('WSL2 verification pending'), page); }
 });

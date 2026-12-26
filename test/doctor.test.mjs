@@ -23,6 +23,7 @@ import { Store } from '../dist/store.js';
 import { section } from './docs.mjs';
 import { endOwn, signalOwn } from './own.mjs';
 import { readStart } from '../dist/identity.js';
+import { makeHome, tree as treeOf } from './setup-home.mjs';
 import { claude, codex, computer, node, until } from './stand-ins.mjs';
 
 const THREAD = '0199-thread-12345678';
@@ -70,7 +71,7 @@ const healthy = () => ({
   endpoints: [SERVICE, CL, CX], candidates: [], mail: [mail(1, CX, CL, { request_state: 'answered' }), mail(2, CL, CX, { kind: 'notification', in_reply_to: 'msg_00000000-0000-4000-8000-000000000001', request_state: null })],
   programs: { node: '/usr/bin/node', claude: '/usr/bin/claude', codex: '/usr/bin/codex' },
   claude: { config: '/home/u/.claude', registry: '/home/u/.claude/sessions', other: [], unread: [], settings: [], entries: [{ pid: 101, harness: 'claude', session: 'n1', live: true, cwd: '/home/u/app', version: '2.1.358', socket: '/run/user/1000/cc-socks/101.sock' }] },
-  codex: { bin: '/usr/bin/codex', version: good, choice: { server: 'own', because: 'no entry' }, windows: [{ pid: 102, to: 'here' }] }, pi: [],
+  codex: { bin: '/usr/bin/codex', version: good, choice: { server: 'own', because: 'no entry' }, windows: [{ pid: 102, to: 'here' }] }, pi: [], setup: { made: [] },
 });
 const user = '/home/u/.claude/settings.json', managed = { choice: { server: 'managed', because: 'entry' }, server: { version: good } };
 const entry = (over = {}) => ({ enabled: true, transport: { type: 'stdio', command: '/usr/bin/node', args: [resolve('dist/mcp.js')], env: { AGENT_LINK_STATE: '/home/u/s' } }, ...over });
@@ -134,6 +135,9 @@ const SYMPTOMS = [
   ['awaiting approval', f => { f.mail.push(mail(3, CL, CX)); f.status.codex_waiting = [CX.id]; }, 'MAIL_AWAITING_APPROVAL', /answer the question in that window/],
   ['uncertain', f => { f.mail.push(mail(3, CL, CX, { state: 'unknown', created: NOW - 9e8 })); }, 'MAIL_UNCERTAIN', /resolve <message id> done/],
   ['expired', f => { f.mail.push(mail(3, CL, CX, { request_state: 'unanswered' })); }, 'MAIL_EXPIRED', /ask again/],
+  // What setup made.
+  ['a link of setup is gone', f => { f.setup = { made: [{ path: '/home/u/other/skills/agent-link', kind: 'link', now: 'gone' }] }; }, 'SETUP_GONE', /run agent-link setup\. /],
+  ['the Codex entry of setup is gone', f => { f.setup = { made: [{ path: '/home/u/other/config.toml', kind: 'block', now: 'gone' }] }; }, 'SETUP_GONE', /agent-link setup --codex-config/],
 ];
 test('symptoms: each is reported by its code, with an action and a way to check it, and a healthy setup by none', async () => {
   const well = await examine(healthy()); assert.deepEqual(well.filter(x => x.level === 'warn').map(x => x.code), []);
@@ -393,6 +397,43 @@ test('live test: anything but the matched answer fails, and says how far it got'
   assert.equal(choose(CX.id, twins), CX); assert.match(prompt(CL, CX, 'x'), /SendMessage.*\[agent-link request\]/);
 });
 
+// ---- 5b. What setup made ---------------------------------------------------------------------------------------------------------
+test('setup: doctor says when it has not run, what of it is gone or changed, and when its record cannot be read, and touches nothing', async t => {
+  const h = makeHome(t), record = join(h.state, 'setup.json'), skill = join(h.home, '.claude/skills/agent-link'), config = join(h.state, 'config.json');
+  const of = async () => {
+    const before = treeOf(h.home), said = await h.run(['doctor']), shared = await h.run(['doctor', '--json']);
+    assert.deepEqual(treeOf(h.home), before, 'doctor changed something'); assert.equal(said.err + shared.err, '');
+    assert.ok(!shared.out.includes(h.home), 'a folder of the user is in the report');
+    return { out: said.out, checks: JSON.parse(shared.out).checks.filter(x => x.check === 'setup') };
+  };
+  let now = await of(); assert.deepEqual(now.checks.map(x => [x.code, x.level]), [['SETUP_NOT_RUN', 'info']]);
+  assert.match(now.out, /^· agent-link setup has not run for this state directory\. .*link the instructions.*turn Grok off/m);
+  assert.equal((await h.run(['setup', '--yes'])).status, 0);
+  now = await of(); assert.deepEqual(now.checks.map(x => [x.code, x.level]), [['SETUP_AS_MADE', 'ok']]);
+  // Gone, and changed: each is named, with what to do and how to see it. The action works.
+  rmSync(skill); writeFileSync(config, '{ "grok": false, "codex": { "steer": true } }');
+  now = await of(); assert.deepEqual(now.checks.map(x => [x.code, x.level]).sort(), [['SETUP_CHANGED', 'info'], ['SETUP_GONE', 'warn']]);
+  assert.ok(now.out.includes(`! the link to the instructions ${skill}, which agent-link setup made, is gone\n    do:    run agent-link setup.`), now.out);
+  assert.ok(now.out.includes(`· the file ${config} is not as agent-link setup made it`)); for (const x of now.checks) assert.ok(x.action && x.verify, x.code);
+  assert.equal((await h.run(['setup', '--yes'])).status, 0);
+  now = await of(); assert.deepEqual(now.checks.map(x => x.code), ['SETUP_CHANGED'], 'setup made the link again and left the settings alone');
+  // The copy of the user's configuration that setup made before it added the entry.
+  mkdirSync(join(h.home, '.codex'), { recursive: true }); writeFileSync(join(h.home, '.codex/config.toml'), 'model = "mine"\n'); writeFileSync(config, '{ "grok": false, "codex": { "server": "own" } }');
+  assert.equal((await h.run(['setup', '--yes', '--codex-config'])).status, 0); now = await of(); assert.deepEqual(now.checks.map(x => x.code), ['SETUP_CHANGED']);
+  const copy = JSON.parse(readFileSync(record, 'utf8')).entries.find(e => e.kind === 'block').backups[0].path;
+  appendFileSync(copy, '# mine\n'); now = await of(); assert.deepEqual(now.checks.map(x => [x.code, x.level]).sort(), [['SETUP_CHANGED', 'info'], ['SETUP_COPY', 'info']]); assert.match(now.out, /was changed since/);
+  rmSync(copy); now = await of(); assert.ok(now.out.includes(`${copy}, which agent-link setup made before it changed that file, is gone`), now.out);
+  // One thing that cannot be looked at (here a name longer than a system allows) hides none of the others.
+  const m = JSON.parse(readFileSync(record, 'utf8')), long = join(h.state, 'x'.repeat(300)); m.entries.find(e => e.kind === 'block').backups[0].path = long; writeFileSync(record, JSON.stringify(m)); rmSync(skill);
+  now = await of(); assert.deepEqual(now.checks.map(x => [x.code, x.level]).sort(), [['SETUP_CHANGED', 'info'], ['SETUP_GONE', 'warn'], ['SETUP_NOT_COMPARED', 'unknown']]);
+  // A record that cannot be used is a check that could not be made, with the reason, on screen and in the report.
+  for (const [text, why] of [['{', /is not the record that agent-link setup writes/], ['{"format":2}', /was written by a newer agent-link/]]) {
+    writeFileSync(record, text); now = await of();
+    assert.deepEqual(now.checks.map(x => [x.code, x.level]), [['SETUP_UNREADABLE', 'unknown']]); assert.match(now.checks[0].title, why);
+    assert.match(now.out, /^\? what agent-link setup made cannot be told: /m); assert.match(now.out, why); assert.match(now.out, /could not be made \(marked \?\)/);
+  }
+});
+
 // ---- 6. The report ---------------------------------------------------------------------------------------------------------------
 test('report: versions, platform, states and codes, and no name, folder, user or message', async t => {
   const c = computer(t), run = cli(c), secret = ['zebra', c.root, 'walrus'], work = c.at('zebra folder'); mkdirSync(join(work, '.claude'), { recursive: true });
@@ -435,6 +476,6 @@ test('report: one function decides what is shown of a name, a folder, foreign te
 test('docs: the troubleshooting page has every warning, and the help names the commands', async t => {
   const page = readFileSync('docs/troubleshooting.md', 'utf8'), source = readFileSync('src/doctor.ts', 'utf8');
   for (const code of new Set([...source.matchAll(/'([A-Z]+(?:_[A-Z]+)+)'/g)].map(m => m[1]))) if (new RegExp(`code: .*'${code}'.*level: 'warn'|, '${code}'\\)`).test(source)) assert.ok(page.includes(`\`${code}\``), `${code} is not explained`);
-  assert.ok(section('README.md', '### When a session is missing').includes('agent-link doctor'));
+  assert.ok(section('README.md', '## First exchange').includes('agent-link doctor'));
   const help = (await cli(computer(t))('help')).out; for (const command of ['doctor [--json]', 'restart | logs', 'test <session> <session>']) assert.ok(help.includes(command), command);
 });
