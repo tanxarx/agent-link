@@ -1,32 +1,27 @@
 #!/usr/bin/env node
-import { lstat, readFile, open } from 'node:fs/promises';
-import { join, dirname, resolve } from 'node:path';
+import { open } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { isEntry } from './entry.js';
 import { Store } from './store.js';
 import { Router } from './router.js';
-import { checkSocketPath, listen, privateDirectory, removeOwnedSocket } from './ipc.js';
+import { checkSocketPath, listen, privateDirectory } from './ipc.js';
 import { stateDir, toolSocket } from './paths.js';
 import { admittedFile } from './admitted.js';
 import { Codex } from './codex.js';
 import { Peers, chooseSocketDir, claudeSocketDirs } from './peers.js';
 import { Stubs } from './stubs.js';
 import { acquireLock } from './lock.js';
-import { Grok, type GrokOptions } from './grok.js';
+import { Grok } from './grok.js';
+import { configuration, type Configuration } from './config.js';
+import { CodexServers } from './codex-server.js';
 import { Subscriptions } from './owner.js';
 import { APIError } from './errors.js';
 import { serve, type Deps } from './dispatch.js';
-import { Workers, type WorkerOptions } from './workers.js';
+import { Workers } from './workers.js';
 
-export type Configuration = {
-  codex?: false | { backend?: string; steer?: boolean };
-  peers?: false | { registry?: string; socketDir?: string };
-  grok?: false | Omit<GrokOptions, 'mcpScript' | 'toolSocket'>;
-  /** Owner scope files for `spawn --scope <name>`; default ~/.config/agent-link/scopes. */
-  scopes?: string;
-  workers?: Omit<WorkerOptions, 'scopes'>;
-};
+export type { Configuration };
 /** How a daemon is set up; each value is resolved once at start-up, with today's defaults. */
 export type DaemonSettings = {
   /** The state directory (the mailbox, the lock, config.json). Default: AGENT_LINK_STATE or ~/.local/state/agent-link. */
@@ -42,10 +37,6 @@ export type DaemonSettings = {
   admitted?: string;
 };
 export const DEFAULT_LIMITS: Router['limits'] = { pair: 20, window: 600_000, hop: 6, ttl: 600_000 };
-async function configuration(dir: string): Promise<Configuration> {
-  try { return JSON.parse(await readFile(join(dir, 'config.json'), 'utf8')); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}; throw error; }
-}
 export async function startDaemon(settings: DaemonSettings = {}) {
   // Resolved once; nothing below reads the environment for these again.
   const dir = resolve(settings.state ?? stateDir());
@@ -60,19 +51,17 @@ export async function startDaemon(settings: DaemonSettings = {}) {
   const lock = await acquireLock(dir);
   let store: Store | undefined; let router: Router | undefined;
   let peers: Peers | undefined; let stubs: Stubs | undefined; let codex: Codex | undefined; let grok: Grok | undefined;
-  let workers: Workers | undefined;
+  let workers: Workers | undefined; let servers: CodexServers | undefined;
   const managedBackend = join(homedir(), '.codex', 'app-server-control', 'app-server-control.sock');
   const backend = config.codex === false ? undefined : config.codex?.backend ?? managedBackend;
   let stopping = false; let subscriptions: Subscriptions | undefined;
   /** Set once start-up is complete: until then every request is refused with STARTING. */
   let deps: Deps | undefined;
-  const server = await listen(socket, request => serve(deps, request), (request, conn) => {
+  const tools = await listen(socket, request => serve(deps, request), (request, conn) => {
     if (request.method !== 'subscribe') return false;
     if (!deps || !subscriptions) throw new APIError('STARTING', 'daemon is starting');
     subscriptions.subscribe(request, conn); return true;
-  }).catch(async error => { await lock.release(); throw error; });
-  await lock.socket(socket);
-  const inode = (await lstat(socket)).ino;
+  }, (path, made) => lock.socket(path, made)).catch(async error => { await lock.release(); throw error; });
   let interval: NodeJS.Timeout | undefined; let discovery: Promise<void> | undefined; let projection: Promise<void> | undefined;
   let step: () => void = () => {};
   try {
@@ -98,7 +87,8 @@ export async function startDaemon(settings: DaemonSettings = {}) {
     if (config.codex !== false) {
       codex = new Codex(store, router, join(dir, 'codex.sock'), backend!, undefined, admittedFile(dir));
       codex.steering = config.codex?.steer === true;
-      await codex.start(); await lock.socket(join(dir, 'codex.sock')); router.adapters.set('codex', codex);
+      await codex.start((path, made) => lock.socket(path, made)); router.adapters.set('codex', codex);
+      servers = new CodexServers(dir, socket, codex, (path, made) => lock.socket(path, made)); await servers.restore();
     }
     if (config.grok !== false) {
       grok = new Grok(store, router, { ...config.grok, mcpScript: fileURLToPath(new URL('./mcp.js', import.meta.url)), toolSocket: socket });
@@ -120,26 +110,46 @@ export async function startDaemon(settings: DaemonSettings = {}) {
       // this step; a second drain after delivery has started sends the notices its synchronous part raised (a recipient
       // that left). A delivery that resolves later raises its notice for the next step. The delivery promise is
       // handled before anything else can throw.
-      store!.pruneEvents(); flushTurns(); workers!.tick(); router!.expire(); router!.drainNotices(service);
+      store!.pruneEvents(); flushTurns(); workers!.tick(); servers?.step(); router!.expire(); router!.drainNotices(service);
       const delivering = router!.tick({ expire: false });
       void delivering.catch(error => console.error(String(error)));
       router!.drainNotices(service);
     };
-    deps = { store, router, workers, codex, peers, grok, dir, admitted, backend, managedBackend };
+    deps = { store, router, workers, codex, servers, peers, grok, dir, admitted, backend, managedBackend, stop, using };
     step();
     if (tickMs !== false) interval = setInterval(() => { try { step(); } catch (error) { console.error(String(error)); } }, tickMs);
   } catch (error) {
-    stopping = true; router?.stopWakeups(); await codex?.close(); await grok?.close(); await discovery; await projection; await router?.settle(); await stubs?.close(); subscriptions?.close(); server.close(); store?.close();
-    await removeOwnedSocket(socket, inode); await lock.release(); throw error;
+    stopping = true; router?.stopWakeups(); await servers?.close(); await codex?.close(); await grok?.close(); await discovery; await projection; await router?.settle(); await stubs?.close(); subscriptions?.close(); await tools.shut(); store?.close();
+    await lock.release(); throw error;
+  }
+  /** What a stop would cut off, in words. */
+  async function using(): Promise<string[]> {
+    const open = store!.joinedEndpoints().filter(e => e.harness === 'codex' || e.harness === 'grok');
+    const early = (codex?.linked() ?? 0) - open.filter(e => e.harness === 'codex').length;
+    return [...open.map(e => `${e.name} in ${e.cwd}`), ...(early > 0 ? [`${early} open Codex window${early > 1 ? 's' : ''} without a session yet`] : []), ...await servers?.using() ?? []];
+  }
+  /** Decided with new TUIs and launches held off, so that none can connect between the look and the end. */
+  async function stop(force: boolean) {
+    if (stopping) throw new APIError('STOPPING', 'the daemon is already stopping');
+    const hold = (on: boolean) => { if (codex) codex.held = on; if (servers) servers.held = on; };
+    hold(true);
+    try {
+      const used = await using();
+      if (used.length && !force) { hold(false); return { using: used, servers: 0, kept: [] }; }
+      const owned = servers?.list().filter(s => s.pid !== null).length ?? 0;
+      await servers?.close(true); const kept = servers?.left ?? [];
+      setTimeout(() => { void close(); }, 50); // after the answer has left
+      return { using: used, servers: Math.max(0, owned - kept.length), kept };
+    } catch (error) { hold(false); throw error; }
   }
   async function close() {
     if (stopping) return; stopping = true;
     router?.stopWakeups();
     if (interval) clearInterval(interval);
-    await codex?.close(); await grok?.close(); await discovery; await projection; await router?.settle(); await stubs?.close();
+    await servers?.close(); await codex?.close(); await grok?.close(); await discovery; await projection; await router?.settle(); await stubs?.close();
     subscriptions?.close();
-    await new Promise<void>(resolve => server.close(() => resolve()));
-    store?.close(); await removeOwnedSocket(socket, inode); await lock.release();
+    await tools.shut(); await tools.over;
+    store?.close(); await lock.release();
   }
   return { store, router, workers, close, step: () => step(), settings: { state: dir, socket, limits, tickMs, admitted } };
 }

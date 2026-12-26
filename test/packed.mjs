@@ -9,7 +9,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -59,14 +59,13 @@ register('data:text/javascript,' + encodeURIComponent('import { appendFileSync }
   env = { PATH: `${join(prefix, 'bin')}:${dirname(process.execPath)}:${PATH}`, HOME: home, TMPDIR: join(dir, 't'), LANG: 'en_US.UTF-8',
     npm_config_prefix: prefix, npm_config_cache: join(dir, 'cache'), npm_config_update_notifier: 'false', GIT_CONFIG_GLOBAL: '/dev/null' };
 });
-after(() => {
-  const record = join(state, 'daemon.json');
-  if (existsSync(record)) try { process.kill(JSON.parse(readFileSync(record, 'utf8')).pid, 'SIGTERM'); } catch {}
+after(async () => {
+  if (existsSync(join(prefix, 'bin/agent-link'))) await run('agent-link', ['stop', '--force'], { env: { ...env, NODE_OPTIONS: '' } });
   rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
 test('packed: the README\'s install commands work on an unbuilt copy, and leave the home folder empty', async () => {
-  const src = join(dir, 'src'), commands = blocks(section('README.md', '## Install the command'))[0].trim().split('\n');
+  const src = join(dir, 'src'), commands = blocks(section('README.md', '## First setup on macOS'))[0].trim().split('\n').slice(3);
   assert.deepEqual(commands.map(c => c.replace(/\d+\.\d+\.\d+/, 'V')), ['npm pack', 'npm install -g ./tanxarx-agent-link-V.tgz', 'agent-link --version']);
   const file = commands[1].split('./')[1];
   if (process.env.AGENT_LINK_TARBALL) { copyFileSync(process.env.AGENT_LINK_TARBALL, join(src, file)); commands.shift(); }
@@ -113,14 +112,30 @@ test('packed: agent-linkd says why it cannot start', async () => {
 test('packed: agent-link starts the daemon itself, and its templates point into the install', async () => {
   assert.equal(await ok('agent-link', ['ensure']), join(state, 'codex.sock') + '\n');
   assert.deepEqual(JSON.parse(await ok('agent-link', ['status'])).readiness, { codex: true, peers: true, grok: false });
-  const [templates] = blocks(section('README.md', '## Install the command'))[1].trim().split('\n');
-  await ok('/bin/bash', ['-ec', templates]);
-  const out = join(home, '.config/agent-link/install'), names = readdirSync(out).sort();
+  await ok('agent-link', ['templates', join(home, 'files')]);
+  const out = join(home, 'files'), names = readdirSync(out).sort();
   assert.deepEqual(names, ['agent-link-codex.zsh', 'codex-mcp.toml', 'grok-config.toml', 'local.agent-link.daemon.plist', 'superset-preset.json'], 'no job for the watcher, which is not shipped');
   const paths = names.flatMap(n => readFileSync(join(out, n), 'utf8').match(/\/[^'"<>\s]*\/dist\/[\w-]+\.js/g) ?? []);
   assert.equal(new Set(paths).size, 4, 'mcp, daemon, cli and pane-session');
   for (const path of paths) { assert.ok(path.startsWith(installed + '/dist/')); assert.ok(existsSync(path), path); }
   await ok('agent-link', ['stop']);
+  loaded();
+});
+
+test('packed: agent-link codex opens a linked Codex from the shells this system has', async () => {
+  // The stand-in Codex runs without the module trace: it is not part of the install.
+  const at = join(dir, 'codex-bin'), log = join(dir, 'codex.log'), work = join(home, 'a project'); mkdirSync(at); mkdirSync(work);
+  symlinkSync(resolve('test/fixtures/codex/codex'), join(at, 'codex'));
+  const shells = [['/bin/bash', '--norc', '--noprofile', '-c'], ['/bin/zsh', '-f', '-c'], ['/bin/sh', '-c']].filter(([s]) => existsSync(s));
+  for (const [shell, ...flags] of shells) {
+    rmSync(log, { force: true });
+    const r = await run(shell, [...flags, 'agent-link codex "hello there"'], { cwd: work, env: { ...env, NODE_OPTIONS: '', PATH: `${at}:${env.PATH}`, FAKE_LOG: log } });
+    assert.equal(r.status, 7, `${shell}: ${r.stderr}`); // the stand-in's own exit status
+    const tui = readFileSync(log, 'utf8').trim().split('\n').map(l => JSON.parse(l)).find(c => c.kind === 'codex');
+    assert.deepEqual([tui.cwd, tui.argv.toSpliced(1, 1)], [work, ['--remote', '-C', work, 'hello there']]); assert.match(tui.argv[1], new RegExp(`^unix://${state}/cx-[0-9a-f]{12}$`));
+  }
+  assert.equal(JSON.parse(await ok('agent-link', ['status'])).codex_servers.length, 1, 'one server for all of them');
+  assert.match(await ok('agent-link', ['stop']), /^Stopped the agent-link daemon/);
   loaded();
 });
 
@@ -157,7 +172,7 @@ test('packed: agent-link-mcp answers over stdio with the package\'s version and 
 });
 
 test('packed: the skill, linked as the README says, finds the installed CLI', async () => {
-  const links = blocks(section('README.md', '## Install the command')).at(-1);
+  const links = blocks(section('README.md', '### The `agent-link` skill for agents'))[0];
   for (let i = 0; i < 2; i++) await ok('/bin/bash', ['-e'], { input: links, env: { ...env, NODE_OPTIONS: '' } });
   const find = blocks(section(join(installed, 'skills/agent-link/SKILL.md'), '## The `agent-link` command'))[0];
   for (const agent of ['.claude', '.agents'])

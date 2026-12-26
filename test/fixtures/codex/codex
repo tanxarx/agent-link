@@ -1,0 +1,67 @@
+#!/usr/bin/env node
+// Stands in for the Codex program in launcher tests. Records every call in $FAKE_LOG. No model, account or terminal.
+// FAKE_VERSION (0.180.0) · FAKE_ENTRY=1: config.toml has an agent-link entry; =broken: it cannot be read ·
+// FAKE_SERVER_EXIT: the app-server prints a reason and ends · FAKE_LOADED: a file; while it exists a thread is loaded ·
+// FAKE_MUTE: a file; while it exists the app-server runs without answering · FAKE_DAEMON_GONE=1: `daemon start` succeeds with no server ·
+// FAKE_SLOW_START: ms until it listens · FAKE_SLOW_END: ms from SIGTERM to its end · FAKE_WORKING=1: that thread runs a turn; =asks: one that
+// waits for a person · FAKE_TUI_HOLD: a file; the TUI connects and stays until it is gone.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { connect as reach, createServer } from 'node:net';
+const argv = process.argv.slice(2), { env } = process, version = env.FAKE_VERSION ?? '0.180.0';
+if (argv.join(' ') === '--version') { console.log(`codex-cli ${version}`); process.exit(0); }
+const kind = env.FAKE_NAME === 'claude' ? 'claude' : env.FAKE_NAME === 'background' ? 'background' : argv[0] === 'app-server' ? (argv[1] === 'daemon' ? 'daemon' : 'server') : argv[0] === 'mcp' ? 'mcp' : 'codex';
+/** This process's start time, in the form of agent-link's records. */
+const start = () => process.platform === 'linux' ? `boot ${readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()} +${readFileSync('/proc/self/stat', 'utf8').replace(/^.*\) /s, '').split(' ')[19]}`
+  : execFileSync('ps', ['-o', 'lstart=', '-p', String(process.pid)], { encoding: 'utf8', env: { ...env, TZ: 'UTC', LC_ALL: 'C' } }).trim();
+const ids = ['CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'PI_SESSION_ID', 'SUPERSET_TERMINAL_ID', 'PARADEV_PANE_ID', 'MARK', 'AGENT_LINK_CODEX_PROBE'];
+appendFileSync(env.FAKE_LOG, JSON.stringify({ kind, argv, pid: process.pid, start: /server|background/.test(kind) ? start() : undefined, ppid: process.ppid, cwd: process.cwd(), env: Object.fromEntries(ids.filter(k => k in env).map(k => [k, env[k]])) }) + '\n');
+if (kind === 'mcp') {
+  if (env.FAKE_ENTRY === 'broken') { console.error('Error: failed to load bootstrap configuration'); process.exit(1); }
+  if (argv[1] === 'get' && !env.FAKE_ENTRY) { console.error("Error: No MCP server named 'agent-link' found."); process.exit(1); }
+  console.log('{}'); process.exit(0);
+}
+if (kind === 'daemon') { // Codex's own background server: a link at its usual place, as the real one makes it
+  const place = join(env.CODEX_HOME ?? join(env.HOME, '.codex'), 'app-server-control'), socketPath = resolve(place, 'app-server-control.sock'), short = join(dirname(env.FAKE_LOG), 'bg');
+  if (!env.FAKE_DAEMON_EXIT && !env.FAKE_DAEMON_GONE && !existsSync(short)) {
+    mkdirSync(place, { recursive: true });
+    spawn(process.execPath, [process.argv[1], 'app-server', '--listen', `unix://${short}`], { env: { ...env, FAKE_NAME: 'background', FAKE_VERSION: env.FAKE_MANAGED_VERSION ?? version }, detached: true, stdio: 'ignore' }).unref();
+    while (!existsSync(short)) await new Promise(r => setTimeout(r, 10));
+    symlinkSync(short, socketPath);
+  }
+  console.log(JSON.stringify({ status: 'started', socketPath, appServerVersion: env.FAKE_MANAGED_VERSION ?? version })); process.exit(Number(env.FAKE_DAEMON_EXIT ?? 0));
+}
+if (kind === 'server' || kind === 'background') {
+  if (env.FAKE_SERVER_EXIT) { console.error('fake: no such model provider'); process.exit(Number(env.FAKE_SERVER_EXIT)); }
+  const socket = (env.FAKE_LISTEN ?? argv.find(a => a.startsWith('--listen='))?.slice('--listen='.length) ?? argv[argv.indexOf('--listen') + 1]).slice('unix://'.length);
+  const answer = m => ({ initialize: { userAgent: `agent-link/${version} (fake)` }, 'thread/loaded/list': { data: env.FAKE_LOADED && existsSync(env.FAKE_LOADED) ? ['t'] : [] },
+    'thread/read': { thread: { status: { type: env.FAKE_WORKING ? 'active' : 'idle', activeFlags: env.FAKE_WORKING === 'asks' ? ['waitingOnApproval'] : [] } } } }[m.method] ?? {});
+  // Just enough WebSocket for short messages, without a package: an installed copy under test has none to lend.
+  const server = createServer(c => { let head = '', data; c.on('error', () => {}); c.on('data', d => {
+    if (env.FAKE_MUTE && existsSync(env.FAKE_MUTE)) return; // runs, and does not answer
+    if (!data) {
+      head += d.toString('latin1'); if (!head.includes('\r\n\r\n')) return;
+      data = Buffer.alloc(0); const key = /sec-websocket-key: (.*)\r/i.exec(head)?.[1] ?? '';
+      c.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')}\r\n\r\n`); return;
+    }
+    data = Buffer.concat([data, d]);
+    while (data.length >= 6) {
+      const long = (data[1] & 127) === 126, n = long ? data.readUInt16BE(2) : data[1] & 127, at = long ? 8 : 6; if (data.length < at + n) return;
+      const op = data[0] & 15, mask = data.subarray(at - 4, at), text = Buffer.from(data.subarray(at, at + n).map((b, k) => b ^ mask[k % 4])).toString(); data = data.subarray(at + n);
+      if (op === 8) { c.end(Buffer.from([0x88, 0])); return; } if (op !== 1) continue;
+      const m = JSON.parse(text); if (m.id === undefined) continue;
+      const out = Buffer.from(JSON.stringify({ id: m.id, result: answer(m) })); c.write(Buffer.concat([out.length < 126 ? Buffer.from([0x81, out.length]) : Buffer.from([0x81, 126, out.length >> 8, out.length & 255]), out]));
+    }
+  }); });
+  // As the real one: the socket is elsewhere, with a link at the path that was asked for. Killed, it leaves both.
+  const real = join(dirname(env.FAKE_LOG), `r${process.pid}`); // short
+  rmSync(real, { force: true });
+  setTimeout(() => server.listen(real, () => symlinkSync(real, socket)), Number(env.FAKE_SLOW_START ?? 0));
+  process.on('SIGTERM', () => setTimeout(() => { rmSync(socket, { force: true }); rmSync(real, { force: true }); process.exit(0); }, Number(env.FAKE_SLOW_END ?? 0)));
+} else if (env.FAKE_TUI_HOLD) {
+  const { default: WebSocket } = await import('ws');
+  let c; const connect = () => { c = new WebSocket('ws://localhost/', { createConnection: () => reach(argv[argv.indexOf('--remote') + 1].slice('unix://'.length)) }); c.on('error', () => {}); c.on('close', () => setTimeout(connect, 200)); };
+  connect(); setInterval(() => { if (!existsSync(env.FAKE_TUI_HOLD)) process.exit(7); }, 25);
+} else process.exit(7);

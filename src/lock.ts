@@ -1,8 +1,8 @@
-import { lstat, readFile, writeFile, unlink, rename } from 'node:fs/promises';
-import { join, dirname } from 'node:path';
+import { lstat, readFile, unlink, rename } from 'node:fs/promises';
+import { isAbsolute, join, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { judge, observe, readStart, startSource, systemProbe, validStart, type Probe } from './identity.js';
-import { removeOwnedSocket } from './ipc.js';
+import { createFile, removeMade, removeOwnedSocket, type Made } from './ipc.js';
 
 /** Recovery only removes the exact recorded sockets owned by a daemon proven gone: its pid is free (ESRCH) or now
  * belongs to another process. A record whose daemon cannot be confirmed gone is left untouched. */
@@ -31,7 +31,8 @@ export async function acquireLock(dir: string, probe: Probe = systemProbe) {
       throw new Error(`the daemon record ${path} has no usable start time and its pid ${record.pid} is still running, so agent-linkd cannot tell whether that process is a daemon; check pid ${record.pid}, and remove ${path} if it is not agent-linkd`);
     }
     for (const entry of record.sockets ?? []) {
-      if (dirname(entry.path) !== dir || !Number.isSafeInteger(entry.inode)) throw new Error('invalid recorded socket');
+      // Elsewhere only a socket setting (AGENT_LINK_SOCKET) puts one, and then its birth time is on record too.
+      if (!isAbsolute(entry.path) || (dirname(entry.path) !== dir && typeof entry.born !== 'number') || !Number.isSafeInteger(entry.inode)) throw new Error('invalid recorded socket');
       await removeOwnedSocket(entry.path, entry.inode, entry.born);
     }
     const current = await lstat(path);
@@ -40,18 +41,24 @@ export async function acquireLock(dir: string, probe: Probe = systemProbe) {
     await unlink(path);
   }
   const record = { pid: process.pid, start, owner: randomUUID(), sockets: [] as { path: string; inode: number; born: number }[] };
-  await writeFile(path, JSON.stringify(record), { flag: 'wx', mode: 0o600 });
+  /** The record as this daemon wrote it last. Another file at that path, or a link, is not replaced or removed. */
+  let mine: Made = await createFile(path, JSON.stringify(record));
+  // One at a time: two sockets recorded at once would share the temporary file.
+  let last: Promise<void> = Promise.resolve();
+  const add = async (socket: string, made?: Made) => {
+    const { ino, birthtimeMs } = made ?? await lstat(socket);
+    // As it was given: to shorten `x/..` would name another place where x is a link.
+    record.sockets.push({ path: isAbsolute(socket) ? socket : `${process.cwd()}/${socket}`, inode: ino, born: birthtimeMs });
+    const temporary = `${path}.${record.owner}.tmp`;
+    const next = await createFile(temporary, JSON.stringify(record)), now = await lstat(path).catch(() => undefined);
+    if (now?.ino !== mine.ino || now.birthtimeMs !== mine.birthtimeMs) { await removeMade(temporary, next); throw new Error(`${path} is not this daemon's record any more, so it was left alone`); }
+    await rename(temporary, path); mine = next;
+  };
   return {
-    async socket(socket: string) {
-      const { ino, birthtimeMs } = await lstat(socket);
-      record.sockets.push({ path: socket, inode: ino, born: birthtimeMs });
-      const temporary = `${path}.${record.owner}.tmp`;
-      await writeFile(temporary, JSON.stringify(record), { flag: 'wx', mode: 0o600 });
-      await rename(temporary, path);
-    },
+    /** `made`: the socket as whoever made it saw it, when that is known: by now the path could hold another one. */
+    socket(socket: string, made?: Made) { return last = last.catch(() => {}).then(() => add(socket, made)); },
     async release() {
-      const current = JSON.parse(await readFile(path, 'utf8').catch(() => '{}'));
-      if (current.owner === record.owner) await unlink(path);
+      await removeMade(path, mine);
     },
   };
 }

@@ -1,6 +1,6 @@
 # Owner socket API v1
 
-The app is a client of `<state>/tools.sock` (`AGENT_LINK_SOCKET` overrides it). It must not
+The app is a client of `<state>/tools.sock` (`AGENT_LINK_SOCKET` overrides it; its folder may have at most 93 bytes on macOS and 97 on Linux). It must not
 open `mail.sqlite`. The socket and state directory remain private to the local user. This is
 **not an authentication boundary between that user's processes**: anything able to connect can
 use owner controls. None of these controls grants consent inside a harness.
@@ -110,7 +110,20 @@ signals stay on the CLI side; the daemon keeps the records, the app-server side 
 | `{"method":"worker.update","id",...}` | tmux/pane/worktree fields. When `pane_pid` is first reported or changes, the daemon reads that process's start into `pane_start` (never set by callers; a repeat with the same pid keeps it). |
 | `{"method":"worker.kill","id","state":"killed"\|"failed","reason"}` | The whole kill, run by the daemon (fence, drop, native interrupt and terminals, process trees, tmux session, endpoint). Returns the report with `unconfirmed[]`. Allow it a long client timeout. |
 
-`status` also reports `codex_backend` and `managed_backend`.
+`status` also reports `codex_backend` and `managed_backend`, `codex_linked` (connected Codex terminals), and `codex_servers`: the Codex servers that agent-link owns, as
+`{version, home, pid, linked}` (`linked`: connected terminals).
+
+`{"method":"daemon.usage"}` returns `{"using": [...]}`: what stopping the daemon would cut off now, one line of text each (linked sessions,
+Codex windows, running turns, and servers that do not answer). It changes nothing.
+
+`{"method":"daemon.stop","force":false}` is `agent-link stop`: `using` lists what is in use. If it is empty, or with `force`, the daemon
+and its Codex servers (`servers`: how many) end; otherwise nothing is stopped. `kept` names servers that could not be ended, because their keeper had been killed.
+
+`{"method":"codex.serve","bin","version","home","env","pid"}` is for `agent-link codex`: it starts or reuses the owned server for that
+Codex program, version and `CODEX_HOME`, and returns `{proxy}`. `pid` is the launcher, which
+becomes the Codex window. `env` stays in memory. Errors: `UNTESTED_VERSION`,
+`CODEX_SERVER_FAILED` (it did not start, or did not answer and was ended), `CODEX_SERVER_ENDING` (the one from before a daemon restart is finishing a turn), `CODEX_SERVER_MISMATCH`,
+`WINDOW_UNKNOWN`, `CODEX_WINDOW_UNSAVED`, `STOPPING`, `CODEX_DISABLED`.
 
 ## Subscribe
 

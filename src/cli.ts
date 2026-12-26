@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { ensureDaemon } from './ensure.js';
 import { backendRefusal } from './compatibility.js';
 import { stopDaemon } from './stop.js';
+import { codexCommand } from './launch.js';
 import { describeVersion } from './version.js';
 import { existsSync } from 'node:fs';
 import { workerCommand } from './spawn.js';
@@ -18,18 +19,25 @@ const workers = workerSupport();
 const [command = 'help', id, action, ...flags] = process.argv.slice(2);
 async function ensure() {
   const proxy = await ensureDaemon();
+  if (id === '--daemon-only') { console.log(proxy); return; } // `agent-link codex` asks the server that it uses, and no other
   // The launcher reads stdout and leaves stderr to the user: say now what `candidates` would say once the session is refused.
   const refused = await backendRefusal();
   if (refused) console.error(`agent-link: ${refused}`);
   console.log(proxy);
 }
 try {
-  if (command === 'help' || command === '--help') console.log(`agent-link ${describeVersion()}\n  --version | status | list | pause | resume | trace [message_id] | ensure | stop | templates [output-dir]\n  hello | candidates | endpoints [--include-left] | messages ['{"after_seq":0,"limit":100}']\n  subscribe [after_seq] | resolve <message_id> <done|drop|resend> [--confirm-duplicate]\n  spawn codex --name <name> --cwd <dir> [--scope <owner scope>] [--worktree <path>] [--env K=V]... [--model M] [--effort E]\n    [--request-id <id>] [--timeout 90s] [--orchestrator <endpoint>] [--hang-minutes 20] [--codex-bin <path>] --json\n  kill <worker> [--remove-worktree] --json | workers [--all] [--name <worker>] --json | escalations --json\nState directory: AGENT_LINK_STATE (default ~/.local/state/agent-link).\nDaemon in the foreground: agent-linkd (in a checkout: node dist/daemon.js)\nCodex TUIs must use the native proxy printed by ensure, not the upstream daemon.\nConfiguration: <state>/config.json; set codex, peers or grok to false to disable discovery.\nOn this machine: ${workers.supported ? 'messaging and worker spawning.' : `messaging; ${workers.reason}.`}`);
+  if (command === 'help' || command === '--help') console.log(`agent-link ${describeVersion()}\n  codex [any codex arguments]   open Codex linked to agent-link, in this folder\n  --version | status | list | pause | resume | trace [message_id] | ensure | stop [--force] | templates [output-dir]\n  hello | candidates | endpoints [--include-left] | messages ['{"after_seq":0,"limit":100}']\n  subscribe [after_seq] | resolve <message_id> <done|drop|resend> [--confirm-duplicate]\n  spawn codex --name <name> --cwd <dir> [--scope <owner scope>] [--worktree <path>] [--env K=V]... [--model M] [--effort E]\n    [--request-id <id>] [--timeout 90s] [--orchestrator <endpoint>] [--hang-minutes 20] [--codex-bin <path>] --json\n  kill <worker> [--remove-worktree] --json | workers [--all] [--name <worker>] --json | escalations --json\nState directory: AGENT_LINK_STATE (default ~/.local/state/agent-link).\nDaemon in the foreground: agent-linkd (in a checkout: node dist/daemon.js)\nConfiguration: <state>/config.json; set codex, peers or grok to false to disable discovery.\nOn this machine: ${workers.supported ? 'messaging and worker spawning.' : `messaging; ${workers.reason}.`}`);
   else if (command === '--version' || command === '-V') console.log(describeVersion());
   else if (command === 'ensure') await ensure();
+  // Everything after `codex` is Codex's, options included.
+  else if (command === 'codex') process.exitCode = await codexCommand(process.argv.slice(3));
   else if (command === 'stop') {
-    const pid = await stopDaemon(stateDir());
+    if (id !== undefined && id !== '--force') throw new Error(`unknown stop option: ${id}`);
+    const { pid, servers, cut, kept } = await stopDaemon(stateDir(), id === '--force');
+    if (cut.length) console.log(`Cut off:\n  ${cut.join('\n  ')}`);
+    for (const p of kept) console.error(`agent-link: left alone: ${p}`);
     console.log(pid ? `Stopped the agent-link daemon (process ${pid}). Messages are kept in ${stateDir()}.` : `No agent-link daemon is running for ${stateDir()}.`);
+    if (servers) console.log(`Stopped ${servers} Codex server${servers > 1 ? 's' : ''} that agent-link had started. Codex keeps the sessions: open one again with agent-link codex resume.`);
   }
   else if (['spawn', 'kill', 'workers', 'escalations'].includes(command)) process.exitCode = await workerCommand(command, process.argv.slice(3));
   else if (command === 'templates') {

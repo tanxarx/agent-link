@@ -4,10 +4,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFile, execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { readStart } from '../dist/identity.js';
+import { stopDaemon } from '../dist/stop.js';
 import { otherStart } from './platform.mjs';
 const node = process.execPath;
 
@@ -81,8 +82,22 @@ test('CLI: stop ends only the process that wrote this state directory\'s record'
   write(undefined);
   const unsure = await stop(); assert.equal(unsure.status, 1); assert.match(unsure.stderr, /nothing was stopped/);
   assert.equal(bystander.exitCode ?? bystander.signalCode, null, 'the other process was never signalled');
-  // The control: the same call ends the process the record does identify.
+  // A process that is the recorded one but does not answer as a daemon: the command cannot tell what it is doing.
   write(readStart(bystander.pid));
-  const stopped = await stop(); assert.equal(stopped.status, 0, stopped.stderr); assert.match(stopped.stdout, /^Stopped/);
-  await gone; assert.equal(bystander.signalCode, 'SIGTERM');
+  const silent = await stop(); assert.equal(silent.status, 1); assert.match(silent.stderr, /does not say what it is doing/);
+  assert.equal(bystander.exitCode ?? bystander.signalCode, null);
+});
+
+test('CLI: a daemon from before the daemon.stop method is stopped only with --force', async t => {
+  mkdirSync('.build/runtime', { recursive: true, mode: 0o700 });
+  const state = mkdtempSync(resolve('.build/runtime/so-')), socket = join(state, 'tools.sock');
+  const old = spawn(node, ['-e', `require('node:net').createServer(c => c.on('data', d => { c.end(JSON.stringify({ error: { code: 'UNKNOWN_METHOD', message: 'unknown' } }) + '\\n'); })).listen(process.argv[1]);`, socket], { stdio: 'ignore' });
+  const gone = new Promise(r => old.once('exit', (code, signal) => r(signal)));
+  t.after(async () => { old.kill('SIGKILL'); await gone; rmSync(state, { recursive: true }); });
+  for (let i = 0; i < 200 && !existsSync(socket); i++) await sleep(25);
+  writeFileSync(join(state, 'daemon.json'), JSON.stringify({ pid: old.pid, start: readStart(old.pid), owner: 'x', sockets: [{ path: socket, inode: lstatSync(socket).ino }] }));
+  // It cannot say which windows are open, so that counts as in use, and the way through is named.
+  await assert.rejects(stopDaemon(state), e => /in use:\n  the daemon \(process \d+\) is from an older agent-link and cannot say which Codex windows are open\nClose it and try again, or cut it off with agent-link stop --force/.test(e.message) && /launchctl kickstart -k/.test(e.message));
+  assert.equal(old.signalCode, null);
+  const { pid, cut } = await stopDaemon(state, true); assert.equal(pid, old.pid); assert.equal(cut.length, 1); assert.equal(await gone, 'SIGTERM');
 });

@@ -1,5 +1,95 @@
 # Launcher and install templates
 
+## `agent-link codex`
+
+`agent-link codex [any codex arguments]` opens Codex linked to agent-link, from any shell, with nothing sourced or configured
+(`src/launch.ts`):
+
+1. **Arguments.** `src/codex-args.ts` decides whether the line opens a session, and where `--remote` and `-C` go. The zsh launcher is
+   generated from the same tables, and `test/codex-args.test.mjs` runs both on the same command lines. The [rules](#the-codex-launcher)
+   are below. A line that is not a linked session runs as typed, with a note on stderr. A profile (`-p`) is refused, because Codex
+   drops it silently in a linked session.
+2. **Codex.** The first `codex` on `PATH` that answers `--version` as Codex does. Shell functions are not seen, a wrapper that leads
+   back to `agent-link codex` is passed over, and Superset's wrapper is used like any other.
+3. **Server.** With `codex.server` `"own"`, the daemon has a [keeper](#the-keeper) start `codex app-server --listen
+   unix://<state>/u<random>/s` in the background, with agent-link's MCP server supplied by `-c` options, and puts a proxy socket
+   `<state>/cx-<id>` in front of it. There is one per Codex program, version and `CODEX_HOME`, and `<id>` is made from those three,
+   so a terminal that reconnects never reaches another account's server. Every launch compares the three themselves as well. With
+   `"managed"` it does what the zsh launcher does: `codex app-server daemon start` and `<state>/codex.sock`. Without the setting:
+   `managed` if `codex mcp get agent-link` finds an entry or `codex.backend` is set, else `own`. Whichever it is, it has to answer
+   through the proxy, with a tested version, before Codex opens.
+4. **Codex takes over the process** (same pid, terminal, job control and exit status). On Node before 22.15 it runs as a child instead.
+
+Any failure prints its reason and `Codex was not opened`, and returns 1. It never falls back to an unlinked session.
+
+The owned server gets the environment of the terminal that started it, without session and pane IDs. If it dies, the next
+reconnecting terminal starts it again. No approval, sandbox or hook setting is passed, so Codex asks before it uses an agent-link
+tool. Its log is `<state>/codex-server.log`, and `agent-link status` lists it (`codex_servers`). It ends when its windows are closed
+and Codex has unloaded its sessions, about a minute after the last window closes. `agent-link stop` refuses while a linked session is
+open; `--force` cuts it off. [Evidence and limits](findings-2026-12-26-owned-codex-server.md).
+
+### The keeper
+
+Each owned server is the child of a small process of its own, [`src/codex-keeper.ts`](../src/codex-keeper.ts). Its rules:
+
+- **Who starts it.** The daemon, one per server. The keeper makes a folder `<state>/u<random>`, starts Codex in it and tells the
+  daemon where it listens.
+- **What it watches.** Its child, and one pipe from the daemon.
+- **When it ends the server.** At once when the daemon says so: nobody uses the server, or `agent-link stop`. When the pipe closes, the
+  daemon has died or was restarted: then it lets a running turn finish, for 10 minutes at most, and ends the server. Without a running
+  turn that is at once. A turn that waits for a person (an approval, a question) does not count, because nobody can answer it any more.
+  A server that does not answer may be working, so it gets the 10 minutes too.
+- **How.** SIGTERM, on which Codex closes cleanly, and SIGKILL after 5 seconds, both through the handle of the child it started.
+- **What it never does.** It signals no process that it did not start, looks none up and signals no group. It removes only the socket link
+  that its own child made, and its own folder if that is empty. It checks that each is still the same one right before.
+
+agent-link ends or removes only what it can prove is its own at that moment. The rule has one limit: a program of the same user that replaces
+a file of agent-link's within the instant in which agent-link creates it, inside a private folder with a random name. Node has no single
+operation that rules this out.
+
+**What a person sees when the daemon restarts**, for an upgrade or after a crash. The open window says "Reconnecting to server…" and
+tries every second. The new daemon offers it the same socket, but lets it in only when the old server has ended, because Codex allows
+one server at a time to hold a session. Without a running turn the session is back within seconds. With one, the turn first runs to its
+end, and its answer is in the session afterwards. Codex stops trying by itself after about 100 seconds and offers "Try again": press
+Enter once the turn can be over. A turn that is cut off after 10 minutes loses its answer; the session and everything before it are kept. Until the old
+server has ended, `agent-link codex` for the same Codex says so and opens nothing. Without launchd, the next `agent-link codex` or
+`agent-link ensure` starts the daemon again; windows wait until then.
+
+To offer open windows their socket again, the daemon keeps a list of them in `<state>/codex-windows.json`: the Codex program, version
+and home, and each window's process with its start time. A window that cannot be put on that list is not opened. Nothing is ended or removed because of that file, and it holds no environment,
+so a server started for such a window before the next launch gets the daemon's own.
+
+**If Codex was updated meanwhile**, an open window gets a server of the release it runs, when `codex` is a link to one that is still
+there (Codex's own installer makes such links). Otherwise it gets the new one, if that is a verified version.
+
+**The one limit:** if Codex was replaced in place by a release that agent-link has not verified, the window cannot come back. agent-link
+does not start that release, because the window would no longer be linked. Close the window and open its session again: with
+`agent-link codex resume` once your Codex is a verified one, or with `codex resume` without agent-link. The session is kept. The window
+shows only Codex's own "Couldn't reconnect to the app server", which agent-link cannot change; `agent-link candidates` lists the window
+with the reason and what to do ([compatibility](compatibility.md#when-your-codex-is-refused)).
+
+**If a keeper is killed**, its server goes on. It is used while it answers, and agent-link never ends it, because nothing would prove
+that the process is its own. `daemon.log` and `agent-link stop` name its process so that you can end it.
+
+### What other parts of agent-link may use
+
+| To know or do | Use |
+|---|---|
+| Which Codex the launcher finds | `findCodex()` in `src/launch.ts`: `{bin, version}`, or an error that lists what was passed over |
+| Which server it would use, and why | `chooseServer(bin)` in `src/launch.ts`: `{server, because, backend?}` |
+| How a command line is treated | `planCodex(args)` in `src/codex-args.ts` |
+| Whether an app-server answers, and its version | `serverVersion(socket)` in `src/codex-server.ts`, also through a proxy socket |
+| The servers agent-link owns | `codex_servers` in the owner method `status` |
+| What a stop would cut off | the owner method `daemon.usage` |
+| Stop the daemon and its servers | `stopDaemon(dir, force)` in `src/stop.ts`, or `agent-link stop [--force]` |
+| Whether a socket path fits | `socketFits(path)` in `src/ipc.ts` |
+
+`codex-windows.json`, the folders `u…` and the sockets `cx-…` are private to `src/codex-server.ts` and the keeper.
+
+The Paradev pane reporter below belongs to the zsh launcher only.
+
+## Templates
+
 `src/install.ts` renders the files a user installs to put Codex and Grok on the agent-link network.
 Rendering is pure: `templates()` reads no files and writes nothing. Installing any of them is an
 owner action; agent-link never edits `~/.codex/config.toml`, `~/.grok/config.toml`, `~/.zshrc`,
@@ -47,6 +137,8 @@ explicit `codex app-server daemon restart` bypass the helper and can reintroduce
 
 ## The Codex launcher
 
+The zsh function, `agent_link_codex`. It is optional: `agent-link codex` needs no sourcing.
+
 For a TUI launch (bare `codex`, a prompt, `resume`, `fork`):
 
 1. `command codex app-server daemon start`. On failure it prints Codex's output and returns that
@@ -70,7 +162,7 @@ Argument rules:
 - Passed through unchanged, with no daemon start or ensure: every non-TUI subcommand in
   `codexPassthrough` (Codex 0.162.1's documented list, unchanged in 0.163.0, plus 0.164.0's `migrate-nfs-db` and the hidden `responses-api-proxy`,
   `stdio-to-uds`, `execpolicy` and the `cloud-tasks` alias), `-h`/`--help`/`-V`/`--version` anywhere before `--`,
-  and any call that already names `--remote` or `--no-daemon`.
+  and any call that already names `--remote`, `--no-daemon` or `--cloud`.
 - No permission, approval or sandbox option is ever added or removed; the caller's are kept.
 
 ### In a Paradev pane
@@ -134,7 +226,10 @@ An installed package generates no `local.agent-link.codex-watch.plist`: the watc
   listening; print **only** the proxy's absolute socket path and a newline on stdout; on any failure
   print the reason on stderr and exit non-zero. The launcher passes the exit status through.
 - `agent-link stop`: stop the daemon recorded in the state directory's `daemon.json`, only if that pid is still the process
-  that wrote the record. Prints what it did; exits 0 when none is running, non-zero when it cannot tell. It ignores
+  that wrote the record. Prints what it did; exits 0 when none is running, non-zero when it cannot tell. Refuses while a linked Codex or Grok session is
+  open, a Codex turn runs in a server of agent-link's own, or either cannot say what it is doing
+  (a daemon from before 0.4.0 never can). `--force` cuts these off and names them. A server from before a daemon restart that is
+  finishing its turn is not touched: its keeper ends it. It ignores
   `AGENT_LINK_SOCKET`. A launchd service with `KeepAlive` starts again: use `launchctl` for that one.
 - The proxy socket path must not contain a newline. The TUI connects to `unix://<proxy>`, never to
   the backend daemon socket.

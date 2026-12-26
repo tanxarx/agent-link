@@ -7,12 +7,17 @@ import type { Codex } from './codex.js';
 import type { Peers } from './peers.js';
 import type { Grok } from './grok.js';
 import type { Workers } from './workers.js';
+import type { CodexServers } from './codex-server.js';
 import { ownerRead } from './owner.js';
 import { APIError } from './errors.js';
 
 export type Deps = {
-  store: Store; router: Router; workers: Workers; codex?: Codex; peers?: Peers; grok?: Grok;
+  store: Store; router: Router; workers: Workers; codex?: Codex; servers?: CodexServers; peers?: Peers; grok?: Grok;
   /** The daemon's state directory, the admission file `hello` reads, and the Codex backend it was configured with. */
+  /** What a stop would cut off. */
+  using?: () => Promise<string[]>;
+  /** Stops the daemon unless something is in use. */
+  stop?: (force: boolean) => Promise<{ using: string[]; servers: number }>;
   dir: string; admitted: string; backend?: string; managedBackend: string;
 };
 
@@ -62,12 +67,18 @@ export const OWNER_HANDLERS: Record<string, ((deps: Deps, request: any) => unkno
   status: d => ({ paused: d.store.paused(), endpoints: d.store.joinedEndpoints().length,
     ...d.store.counts(),
     proxy: d.codex ? join(d.dir, 'codex.sock') : null,
-    codex_backend: d.backend ?? null, managed_backend: d.backend === d.managedBackend,
+    codex_backend: d.backend ?? null, managed_backend: d.backend === d.managedBackend, codex_linked: d.codex?.linked() ?? 0, codex_servers: d.servers?.list() ?? [],
     readiness: { codex: !!d.codex, peers: !!d.peers, grok: !!d.grok } }),
   pause: d => { d.store.pause(true); return { paused: true }; },
   resume: d => { d.store.pause(false); return { paused: false }; },
   workers: (d, r) => d.workers.list(r),
   escalations: d => d.workers.escalations(),
+  /** `agent-link codex`: the proxy socket of an app-server that agent-link owns, started if it is not running. */
+  'codex.serve': (d, r) => { if (!d.servers) throw new APIError('CODEX_DISABLED', 'this daemon runs no Codex server'); return d.servers.open(r); },
+  /** What `daemon.stop` would cut off now. Changes nothing. */
+  'daemon.usage': async d => ({ using: await d.using?.() ?? [] }),
+  /** `agent-link stop`: `using` says what is in use. If it is empty, or with `force`, the daemon ends right after this answer. */
+  'daemon.stop': (d, r) => { if (!d.stop) throw new APIError('UNKNOWN_METHOD', 'this daemon cannot be stopped this way'); return d.stop(r.force === true); },
   'worker.reserve': (d, r) => d.workers.reserve(r),
   'worker.bind': (d, r) => d.workers.bind(r),
   'worker.update': (d, r) => d.workers.update(r),

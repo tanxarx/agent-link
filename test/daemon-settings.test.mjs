@@ -104,7 +104,7 @@ test('serve: every request before start-up completes is refused with STARTING', 
 
 test('owner methods: the advertised list is the handler table, in today\'s order', async t => {
   assert.deepEqual(OWNER_METHODS, ['hello', 'endpoints', 'candidates', 'messages', 'subscribe', 'resolve', 'list', 'trace', 'status', 'pause', 'resume',
-    'workers', 'escalations', 'worker.reserve', 'worker.bind', 'worker.update', 'worker.kill']);
+    'workers', 'escalations', 'codex.serve', 'daemon.usage', 'daemon.stop', 'worker.reserve', 'worker.bind', 'worker.update', 'worker.kill']);
   for (const method of OWNER_METHODS) assert.ok(method === 'subscribe' ? OWNER_HANDLERS[method] === 'stream' : typeof OWNER_HANDLERS[method] === 'function', method);
   const d = await startDaemon({ state: state(t), tickMs: false }); t.after(() => d.close());
   assert.deepEqual((await call(d.settings.socket, { method: 'hello' })).methods, OWNER_METHODS);
@@ -122,4 +122,11 @@ test('owner module: OWNER_METHODS is still exported, and tested() without a path
   const out = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script, join(dir, 'codex-admitted.json')],
     { encoding: 'utf8', env: { ...process.env, AGENT_LINK_STATE: dir } }));
   assert.deepEqual(out, { same: true, codex: '0.999.1', explicit: '0.999.1' });
+});
+
+test('settings: with Codex off, a long state directory works with a short socket of its own; with Codex on it is refused', async t => {
+  const dir = state(t), long = join(dir, 'x'.repeat(90)); mkdirSync(long, { mode: 0o700 }); const socket = join(dir, 't.sock');
+  await assert.rejects(startDaemon({ state: long, socket, tickMs: false }), /socket path is \d+ bytes and this system allows \d+: .*codex\.sock/);
+  writeFileSync(join(long, 'config.json'), JSON.stringify({ codex: false, peers: false, grok: false }));
+  const d = await startDaemon({ state: long, socket, tickMs: false }); await d.close();
 });

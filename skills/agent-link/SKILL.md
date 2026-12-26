@@ -63,7 +63,7 @@ A peer message starts with a header:
 A session missing from `ListAgents` / `list_agents` has not joined. See why with `agent-link candidates` (read-only): each found-but-refused session has a `code` and a `reason`, for example:
 
 - `UNTESTED_VERSION`: this Codex or Grok release has not been verified with this agent-link. The session itself keeps working; it only cannot send or receive messages. For Codex the `reason` names the version that was seen, the versions that are supported, how to update agent-link, and a verified Codex version to use instead. Give the user that text in full, and leave the choice and the installing to them.
-- A Codex TUI joins only when started through the agent-link launcher (`agent_link_codex`, or `codex` in a shell that loaded it). A plain `codex`, `codex exec` or a TUI given its own `--remote` stays off the network and is not listed as a candidate.
+- A Codex TUI joins only when the user opened it with `agent-link codex` (or through the optional zsh launcher). A plain `codex`, `codex exec` or a TUI given its own `--remote` stays off the network and is not listed as a candidate.
 - `HOME_SCREEN`, `AMBIGUOUS_TUI` (Grok): the TUI has no conversation yet, or has more than one open session.
 
 Joining is fixed by the owner: report the session, its `code` and its `reason`, and leave config, launchers and the watcher to them.
@@ -80,7 +80,7 @@ load the updated launcher.
 
 ## Spawning Codex workers
 
-Codex workers are visible Codex sessions that you start, brief and stop yourself. Use them when a task splits into independent pieces. If you have a skill made for running Codex workers, follow it. Otherwise use the command directly (macOS with `tmux`; from a Claude Code session, which then receives the worker's events):
+Codex workers are visible Codex sessions that you start, brief and stop yourself. Use them when a task splits into independent pieces. If you have a skill made for running Codex workers, follow it. Otherwise use the command directly (macOS with `tmux`, and agent-link's entry in Codex's `config.toml`; from a Claude Code session, which then receives the worker's events):
 
 ```sh
 agent-link spawn codex --name w1 --cwd /path/to/project --json

@@ -47,7 +47,9 @@ when a process started, and its file modes. A later version may differ. A GitHub
 
 ## What is different on Linux
 
-- **Starting Codex.** The [launcher](launcher.md) is a zsh file, tested on macOS only. In bash these two commands do its main work:
+- **Starting Codex.** `agent-link codex` works in bash and starts a Codex server of its own. Its tests run on Ubuntu with a stand-in for
+  Codex; a real one has not been tried there. The generated [zsh launcher](launcher.md#the-codex-launcher) is for macOS. With
+  agent-link's entry in Codex's configuration, these two commands do its main work:
 
   ```sh
   codex app-server daemon start
