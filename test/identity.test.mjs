@@ -225,8 +225,7 @@ test('stopTrees: identity rechecked before TERM and KILL; a reused pid is stoppe
   assert.equal(alive(pid), true);
   // A root with a recorded identity that the snapshot shows as another process: neither it nor its tree is signalled.
   pid = await stubborn(t);
-  const now = readStart(pid);
-  let r = await stopTrees([pid], systemProbe, { recorded: [{ pid, start: now === B ? A : B }] });
+  let r = await stopTrees([pid], systemProbe, { recorded: [{ pid, start: otherStart }] });
   assert.deepEqual(r, { stopped: [pid], alive: [], unknown: [] }, 'the recorded process is gone');
   assert.equal(alive(pid), true, 'the process now at that pid was not signalled');
   const quiet = spawn('sleep', ['30'], { stdio: 'ignore' });

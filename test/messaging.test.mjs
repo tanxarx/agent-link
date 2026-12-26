@@ -73,7 +73,8 @@ async function codex(c, thread) {
     if (m.method === 'turn/start') result = { turn: { id: `turn-${turns.push(m.params.input[0].text)}` } };
     ws.send(JSON.stringify({ id: m.id, result }));
     const text = m.method === 'turn/start' && answer(turns.at(-1));
-    if (text) for (const event of [{ method: 'item/completed', params: { threadId: thread, turnId: result.turn.id, item: { type: 'agentMessage', phase: 'final_answer', text } } },
+    // As Codex does: the turn is announced before anything in it, so its answer never precedes it.
+    if (text) for (const event of [{ method: 'turn/started', params: { threadId: thread, turn: { id: result.turn.id } } }, { method: 'item/completed', params: { threadId: thread, turnId: result.turn.id, item: { type: 'agentMessage', phase: 'final_answer', text } } },
       { method: 'turn/completed', params: { threadId: thread, turn: { id: result.turn.id, status: 'completed' } } }]) ws.send(JSON.stringify(event));
   }));
   await new Promise(r => http.listen(c.at('up.sock'), r));
