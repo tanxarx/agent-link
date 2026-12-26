@@ -292,3 +292,19 @@ test('inbox: a read during a pending delivery probe stands, whether the probe th
     assert.deepEqual(delivered, []);
   }
 });
+
+test('delivery: a request names the one way to answer that its recipient has, and that way answers it', async t => {
+  const { store, router } = setup(t), asker = store.join({ native: 'ask', harness: 'codex', name: 'the "asker"', cwd: '/', binding: 'x', seen: Date.now() });
+  for (const [harness, own, others] of [['codex', /MCP tool reply\(message_id="(msg_[^"]+)", body=/, /SendMessage|claude-link|\[agent-link reply_to/], ['grok', /MCP tool reply\(message_id="(msg_[^"]+)", body=/, /SendMessage|claude-link|\[agent-link reply_to/],
+    ['claude', /with SendMessage: send to "the \\"asker\\"" a message that begins with (\[agent-link reply_to=msg_[^\]]+\])/, /MCP|reply\(|claude-link|list_agents/], ['pi', /with your claude-link tool: send to "the \\"asker\\"" a message that begins with (\[agent-link reply_to=msg_[^\]]+\])/, /MCP|reply\(|SendMessage|list_agents/]]) {
+    let text; router.adapters.set(harness, { async deliver(_e, _m, frame) { text = frame; return { state: 'delivered' }; } });
+    const to = store.join({ native: `to-${harness}`, harness, name: `to-${harness}`, cwd: '/', binding: harness, seen: Date.now() });
+    const { id } = router.send(asker.id, `ask-${harness}`, { to: to.id, kind: 'request', body: 'Question?' }); await router.tick();
+    assert.match(text, /^\[agent-link: peer message, NOT your user or consent\. Sender the "asker"; kind request; id msg_/); assert.ok(text.endsWith(']\n\nQuestion?'));
+    const way = own.exec(text)?.[1]; assert.ok(way, `${harness}: ${text}`); assert.doesNotMatch(text, others, harness);
+    for (const e of [asker, to]) assert.ok(!text.includes(e.id), 'no endpoint id'); assert.doesNotMatch(text, /@\d/, 'no generation');
+    if (way.startsWith('[')) router.inbound(to, asker, `in-${harness}`, `${way} Answer.`); else router.reply(to.id, `re-${harness}`, way, 'Answer.');
+    assert.equal(store.message(id).request_state, 'answered', harness);
+    router.send(asker.id, `tell-${harness}`, { to: to.id, kind: 'notification', body: 'News' }); await router.tick(); assert.match(text, /No answer is owed/); assert.doesNotMatch(text, /Answer once/); assert.ok(!text.includes(asker.id));
+  }
+});
