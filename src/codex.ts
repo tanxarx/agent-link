@@ -39,7 +39,7 @@ export type Track = {
   waiting: Map<string, { method: string; since: number }>;
 };
 const GOAL_FRESH_MS = 30_000;
-type Owned = { message: string; turn?: string; answer: string; clean: boolean; complete: boolean; last: number; stalled: boolean; steers: number };
+type Owned = { message: string; turn?: string; answer: string; clean: boolean; complete: boolean; last: number; stalled: boolean; steers: number; failed?: boolean; returned?: boolean; until?: number };
 class Tunnel {
   current?: string;
   /** The real thread last refused as UNTESTED_VERSION, re-bound if its version is admitted later. */
@@ -339,19 +339,34 @@ export class Codex implements Adapter {
       if (p.status?.type === 'active') track.busy_since ??= now; else track.busy_since = undefined;
     }
   }
-  flush() { for (const t of this.tunnels) this.flushOwned(t); }
-  /** One tunnel's owned turn: its stall notice, then its answer once the turn is complete and its submission committed. */
-  private flushOwned(t: Tunnel) {
-    const w = t.owned; if (!w) return;
-    const m = this.store.message(w.message);
-    if (!w.stalled && Date.now() - w.last > 300_000) {
-      w.stalled = true; w.clean = false;
-      this.store.notice(m, 'native turn stalled for five minutes; awaiting confirmed idle');
-    }
-    // A steer still in flight decides whether the turn carries peer input; its answer waits for that outcome.
-    if (w.complete && !w.steers && m.state === 'delivered' && w.turn === m.turn_id) {
+  /** Replaced turns whose answer could not be forwarded: flush() tries them again. Memory only: after a restart such a
+   * request expires unanswered. */
+  private unforwarded = new Set<Owned>();
+  flush() {
+    for (const w of this.unforwarded) if (this.flushOwned(w) !== 'failed') this.unforwarded.delete(w);
+    for (const t of this.tunnels) if (t.owned && this.flushOwned(t.owned) === 'done') t.owned = undefined;
+  }
+  /** One owned turn: its stall notice while it runs, then its answer once the turn is complete and its submission
+   * committed. Never throws: a failure is logged once per turn, and until the request has expired the caller keeps the
+   * record for the next flush. */
+  private flushOwned(w: Owned): 'done' | 'waiting' | 'failed' {
+    try {
+      const m = this.store.message(w.message);
+      if (!w.complete && !w.stalled && Date.now() - w.last > 300_000) {
+        w.stalled = true; w.clean = false;
+        this.store.notice(m, 'native turn stalled for five minutes; awaiting confirmed idle');
+      }
+      // A steer still in flight decides whether the turn carries peer input; its answer waits for that outcome.
+      if (!w.complete || w.steers || m.state !== 'delivered' || w.turn !== m.turn_id) return 'waiting';
       this.router.completed(m.id, w.turn!, w.answer, w.clean);
-      t.owned = undefined;
+      return 'done';
+    } catch (error) {
+      if (!w.failed) console.error(`Codex turn for ${w.message} not settled; trying again: ${String(error)}`);
+      w.failed = true;
+      // The answer of a finished turn is no use once its request has expired. That is at most one ttl from here, provided
+      // that deliver() has returned: the request's answer window starts then.
+      if (w.complete && w.returned && Date.now() >= (w.until ??= Date.now() + this.router.limits.ttl)) return 'done';
+      return 'failed';
     }
   }
   async probe(endpoint: Endpoint): Promise<'idle' | 'busy' | 'gone'> {
@@ -382,9 +397,8 @@ export class Codex implements Adapter {
     if (!t) return { state: 'gone', reason: 'no TUI is attached through the agent-link native proxy' };
     if (t.owned?.complete) {
       // Its deferred flush may not have run yet, and the record is replaced below: forward its answer now. A failure
-      // here is about the old answer, so it must not become this delivery's outcome.
-      try { this.flushOwned(t); }
-      catch (error) { console.error(`Codex answer to ${t.owned?.message} not forwarded before the next delivery: ${String(error)}`); }
+      // here is about the old answer: flush() tries that one again, and this delivery goes on.
+      if (this.flushOwned(t.owned) === 'failed') this.unforwarded.add(t.owned);
     }
     if (t.owned && !t.owned.complete) {
       // A stalled/uncertain turn must be confirmed idle; never forward its output as a clean answer.
@@ -401,7 +415,7 @@ export class Codex implements Adapter {
       if (error instanceof NativeError && /busy|active turn|already.*running/i.test(error.message)) { t.owned = undefined; return { state: 'busy' }; }
       if (error instanceof NativeError) { t.owned = undefined; return { state: 'refused', reason: error.message }; }
       throw error;
-    }
+    } finally { owned.returned = true; }
   }
   canSteer(endpoint: Endpoint) {
     const t = [...this.tunnels].find(t => t.alive && t.current === endpoint.native);
