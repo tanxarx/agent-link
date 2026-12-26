@@ -48,7 +48,8 @@ export class Router {
       throw new Error('sender is not joined at this generation; embedded, exec and helper threads are not on the network');
     return e;
   }
-  send(caller: string, key: string, args: { to: string; body: string; kind: 'notification' | 'request' }, reply?: string): Acceptance {
+  /** `mustClose`: refuse a reply that comes too late to answer its request, instead of sending it as a notification. */
+  send(caller: string, key: string, args: { to: string; body: string; kind: 'notification' | 'request' }, reply?: string, mustClose = false): Acceptance {
     const sender = this.caller(caller);
     if (!key || key.length > 1024) throw new Error('missing or invalid stable invocation key');
     let accepted: Message | undefined;
@@ -71,6 +72,7 @@ export class Router {
       const hop = parent ? parent.hop + 1 : 0;
       if (hop > this.limits.hop) throw new Error('hop budget exceeded');
       const closes = parent?.request_state === 'open' && parent.expires_at > now;
+      if (mustClose && !closes) throw new Error('request is no longer open');
       if (parent?.request_state === 'answered') throw new Error('request already answered');
       const m: Message = {
         id: uid('msg'), conversation_id: parent?.conversation_id ?? uid('conv'),
@@ -212,9 +214,10 @@ export class Router {
   completed(messageId: string, turnId: string, answer: string, clean: boolean) {
     const m = this.store.message(messageId);
     if (!clean || !answer || m.turn_id !== turnId || m.request_state !== 'open' || m.expires_at <= Date.now()) return;
-    try { this.reply(m.to_id, `auto:${m.id}:${turnId}`, m.id, answer); }
+    try { this.send(m.to_id, `auto:${m.id}:${turnId}`, { to: '', body: answer, kind: 'notification' }, m.id, true); }
     catch (error) {
       if ((error as NodeJS.ErrnoException)?.code === 'ERR_SQLITE_ERROR') throw error;
+      if (m.expires_at <= Date.now()) return; // its deadline passed meanwhile: expire() tells the sender
       this.store.notice(m, `automatic answer not forwarded: ${String(error)}`);
     }
   }

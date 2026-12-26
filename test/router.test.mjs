@@ -65,6 +65,18 @@ test('identity: concurrent same-folder attribution, ambiguity, retries and sende
   assert.throws(() => send(r, b, outsider, 'large', 'notification', 'é'.repeat(8193)), /16 KiB/);
 });
 
+test('correlation: an automatic answer whose deadline passes while it is recorded is not sent as a notification', t => {
+  const advance = clock(t); const { router: r, store, a, b } = setup(t);
+  const { id } = send(r, a, b, 'one', 'request'); store.patch(id, { state: 'delivered', turn_id: 'turn-one' });
+  advance(store.message(id).expires_at - Date.now() - 1);
+  const result = store.result.bind(store); // the first read of the reply's transaction
+  t.mock.method(store, 'result', (...args) => { advance(1); return result(...args); }, { times: 1 });
+  r.completed(id, 'turn-one', 'just too late', true);
+  assert.deepEqual([store.messages().length, store.message(id).request_state, store.noticesFor(id).length], [1, 'open', 0]);
+  r.expire();
+  assert.deepEqual(store.noticesFor(id).map(n => n.reason), ['request expired unanswered']);
+});
+
 test('correlation: out-of-order explicit answers win completion races; no answer-to-answer loop', t => {
   const { router: r, store, a, b } = setup(t);
   const one = send(r, a, b, 'one', 'request'), two = send(r, a, b, 'two', 'request');
