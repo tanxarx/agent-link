@@ -2,7 +2,7 @@
 **Build**: b-20261226-one-launcher-for-linked-af17
 **Format**: 1
 **Started**: 2026-12-26 · **Owner's words**: "go ahead … let it implement all of the things. Have a license which says people can use it, kind of giving them a free product."
-**Intent revision**: 7
+**Intent revision**: 8
 **Source**: ~/Projects/mac-setup/agent-link/agent-link-release-plan.md @ 6c20980e3e7678ae0441d212195e59cdacde7bfe
 
 ## Goal
@@ -52,9 +52,14 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
 - Never open an unlinked session after a link failure. Never stop a server or daemon that a session uses, unless the user says so with
   `agent-link stop --force`, which names what it cuts off.
 - agent-link only kills or removes what it can prove is its own, at the moment it acts. What it cannot prove, it leaves alone and says so.
+  The one limit of this rule (owner, 2026-12-26, D8): a program of the same user that replaces agent-link's own freshly created file within
+  the instant of its creation. No operation of Node excludes that.
 - The launcher does not assume macOS. The existing machine API keeps its shape; additions only.
 - Live checks: few model turns, isolated agent-link state, and nothing left running.
 - Authorized: push `build/rel-3-launcher` and open its pull request against `main` (the owner's standing rule for build branches).
+- Authorized: push and open that pull request with narrow review findings open, each filed as a GitHub issue and listed in the pull request;
+  this is the last review round ("Accept F10, cap it"). What he was offered: fix F5; refuse socket paths that close to the system's limit, which
+  settles F4 and F11; run the one review that is due; real breaks get fixed; narrow leftovers are filed as issues; then sign-in, push, PR.
 
 ## Exclusions
 - `setup` and `uninstall` (step 4), `doctor` and restart policy (step 5), moving spawned workers to the owned server, publishing.
@@ -67,6 +72,10 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
   of one minute would avoid that and cut off every longer turn; the owner can choose it (`LINGER_MS` in `src/app-server.ts`).
 
 ## Decisions
+- D9 (2026-12-26, rev 8): owner — "Accept F10, cap it", passed on by the orchestrating session. The second part caps the reviews: see the
+  authorization under Constraints. A real break, which an ordinary user can hit with ordinary paths and settings, is still fixed first.
+- D8 (2026-12-26, rev 8): owner — "Accept F10, cap it". The first part: the rule about proof does not have to hold against a program of the same
+  user that races agent-link within the instant in which it creates a file. The constraint now says so.
 - D7 (2026-12-26, rev 7): owner — "accept as limitation", passed on by the orchestrating session. The question: #10 promises that an open
   window comes back after a daemon restart, which fails when Codex was replaced in place by an unverified release meanwhile, because
   agent-link does not start a server on it. The alternative was to run the unverified Codex for that window. #11 replaces #10: all of
@@ -119,13 +128,9 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
   still holds its session is told "This conversation is unavailable" for good. So a new daemon lets nobody in before the old server is over.
 - Resumed 2026-12-26 on D7. Done: the four fixes of the finish before, each with a test; the merge of `main` with #48 (one refusal text,
   `codexRefusal()`; one version question to a server, `serverVersion()` in `src/app-server.ts`); the limit of #11 said in `agent-link candidates`, the log
-  and the pages; all checks; a full review and two repairs. Stopped with that budget spent. Next, on the owner's word:
-  (1) F5: in `using()` of `src/codex-server.ts`, leave out a connected process's parent only if that process has no window record of its own.
-  (2) F4 and F11, both only for an `AGENT_LINK_SOCKET` within 8 bytes of the system's limit (`nameBeside` in `src/ipc.ts`): compare names without
-  case and draw them from more letters; or refuse such a path with its reason, which is simpler and takes away what F8 restored.
-  (3) F10: a decision. Node cannot bind a socket and read its identity in one operation, so a program of the same user that replaces it within that
-  instant, inside a folder of ours with a random name and mode 0700, cannot be excluded. Recommended: accept that as the end of "can prove".
-  (4) All checks, the review that is due, `sign-in` once, Finish, push, pull request, CI, connector (two rounds).
+  and the pages; all checks; a full review and two repairs.
+- Last round, on D8 and D9. Order: F5; F4 and F11 by refusing such paths; all checks; one full review (the intent changed); real breaks fixed and at
+  most one verify; narrow leftovers filed as issues; `sign-in` once; Finish, push, pull request, CI, connector (two rounds).
 - Issue #36 was fixed elsewhere (#46). Steps 4 to 6 build on this one side by side:
   what they need from the launcher is an exported function or an owner-API call, listed in `docs/launcher.md`.
 - Found live: a launcher that becomes Codex must not be the daemon's parent, or a dead daemon stays a zombie and looks alive.
@@ -334,7 +339,7 @@ Latest output per check: ~/Projects/agent-link/.git/worktrees/rel/build-lane/bui
 - The ids are this review's own. The F1, F13 and F17 of the finish before are fixed (proxy close, folder inside the state directory, one start at
   a time); its F2, F9, F11, F14, F15 and F16 went with the design.
 
-## Finish
+## Earlier finish: incomplete (2026-12-26, before the cap)
 **Outcome**: incomplete
 **Candidate**: c44ae30a0799
 **Intent**: 1803f9aa5f17 (revision 7)
