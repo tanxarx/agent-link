@@ -7,6 +7,7 @@ import { stateDir, toolSocket } from './paths.js';
 import { ensureDaemon } from './ensure.js';
 import { readStart } from './identity.js';
 import { codexDaemonEnv } from './codex-env.js';
+import { workerSupport } from './peer-pid.js';
 import { run, which, executable, descendants, ancestors, stopTrees, tmux, paneAlive } from './procs.js';
 
 /** A named spawn failure: printed as `{state: <name>, ...}`, after everything the spawn started is stopped. */
@@ -124,6 +125,9 @@ const ready = (w: any) => ({ state: w.state, name: w.name, endpoint_id: w.endpoi
 async function spawnCodex(argv: string[]) {
   const { options: o, positionals } = parse(argv, ['name', 'cwd', 'scope', 'worktree', 'model', 'effort', 'request-id', 'timeout',
     'orchestrator', 'hang-minutes', 'codex-bin'], ['json'], ['env']);
+  // Before anything is looked up, started, reserved or created: here the join could only time out.
+  const support = workerSupport();
+  if (!support.supported) { print({ state: 'unsupported', name: o.name ?? null, code: 'WORKERS_UNSUPPORTED', reason: support.reason }); return 1; }
   if (positionals.join(' ') !== 'codex') throw new Error('usage: agent-link spawn codex --name <name> --cwd <dir> [--scope <owner scope name>] ...');
   if (typeof o.name !== 'string') throw new Error('--name is required');
   const base = resolve(o.cwd ?? process.cwd());
