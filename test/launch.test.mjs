@@ -246,8 +246,10 @@ test('owned Codex server: its name follows account and version, and nothing fore
   // Started in the other order, each account finds its own name again: a TUI that reconnects by path cannot change accounts.
   assert.equal((await of('/home/b')).proxy, b.proxy); assert.equal((await of('/home/a')).proxy, a.proxy);
   await until('both ended', () => !m.servers.list().length); await until('sockets gone', () => !readdirSync(s.state).some(f => /^(cx|up)-/.test(f)));
-  const path = a.proxy.replace('/cx-', '/up-'); writeFileSync(path, 'mine');
-  await assert.rejects(of('/home/a'), /exists and is not the socket of an ended Codex server/); assert.equal(readFileSync(path, 'utf8'), 'mine');
+  const path = a.proxy.replace('/cx-', '/up-'), other = join(s.dir, 'mine'); writeFileSync(other, 'mine');
+  for (const put of [() => writeFileSync(path, 'mine'), () => symlinkSync(other, path)]) {
+    put(); await assert.rejects(of('/home/a'), /exists and is not the socket of an ended Codex server/); assert.equal(readFileSync(path, 'utf8'), 'mine'); rmSync(path);
+  }
 });
 
 test('agent-link ensure: waits for a daemon that another launch has only just started', async t => {

@@ -52,11 +52,13 @@ async function end(r: { pid: number; start: string }, child?: ChildProcess) {
   }
   if (child || gone(r) || observe(r) === 'same') try { process.kill(-r.pid, 'SIGKILL'); } catch { /* the group is empty */ }
 }
-/** Removes the socket file of a server that has ended. Anything else at that path is not ours to remove. */
+/** Removes the socket file of a server that has ended. Anything else at that path is not ours to remove. Codex puts a link
+ * there, to a socket in a folder of its own, and a killed server leaves it. */
 async function clear(path: string) {
   const file = await lstat(path).catch(() => undefined);
   if (!file) return;
-  if (!file.isSocket() || file.uid !== process.getuid?.() || await socketAlive(path))
+  const target = file.isSymbolicLink() ? await stat(path).catch(() => undefined) : file; // a link to nothing is a leftover too
+  if ((target && !target.isSocket()) || file.uid !== process.getuid?.() || await socketAlive(path))
     throw new APIError('SOCKET_IN_USE', `${path} exists and is not the socket of an ended Codex server; look at what it is before removing it`);
   await unlink(path);
 }

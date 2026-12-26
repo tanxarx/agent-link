@@ -46,6 +46,8 @@ answer with the real account and Codex home, on isolated agent-link state.
 - **One place per session.** A server keeps a session loaded for 60 s after its last terminal leaves. Until then another server is
   refused ("already has an active writer"), and Codex shows "This conversation is open in another app" with a retry key. On Codex's
   own server this does not arise between linked and plain sessions, since they share it.
+- **A killed server leaves a link.** Codex binds its socket in `/tmp/codex-daemon-<uid>/` and puts a link at the path it was given. After
+  a kill the link stays, so agent-link removes one that leads to a dead socket or to nothing, and refuses anything else there.
 - **Environment.** Commands run with the environment of the terminal that started the server. The same is true of Codex's own server.
 - **Analytics.** Codex starts its own server with `--analytics-default-enabled`. agent-link does not pass that, so Codex's default
   for an app-server applies: off, unless the user turned analytics on.
