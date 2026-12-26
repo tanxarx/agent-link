@@ -6,6 +6,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, linkSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { observe, readStart } from './identity.js';
+import { tomlKeys, type Key } from './toml.js';
 
 /** One thing that setup made. `directory`: a folder that was missing. `file`: a whole file. `link`: a symbolic link. `block`: a part of a
  * file of the user's, with the copies that were made of that file before each change (`made`: setup made the file too).
@@ -48,27 +49,23 @@ export function readManifest(state: string): Manifest | null {
   return m;
 }
 
-/** The keys that a TOML text sets or opens, each as its full path. By line, which is enough here: a line inside a longer string can only add one.
- * `first`: it stands before every table, and is not the name of one. */
-export function tomlKeys(text: string): { path: string[]; first: boolean }[] {
-  const part = `(?:[\\w-]+|"(?:[^"\\\\]|\\\\.)*"|'[^']*')`, dotted = `${part}(?:[ \\t]*\\.[ \\t]*${part})*`;
-  const open = new RegExp(`^\\s*\\[\\[?[ \\t]*(${dotted})[ \\t]*\\]`), set = new RegExp(`^\\s*(${dotted})[ \\t]*=`), names = (key: string) => key.match(new RegExp(part, 'g'))!.map(n => {
-    if (n[0] === '"') try { return JSON.parse(n) as string; } catch { return n; }
-    return n[0] === "'" ? n.slice(1, -1) : n;
-  });
-  let table: string[] = [];
-  return text.split('\n').flatMap((line): { path: string[]; first: boolean }[] => {
-    const o = open.exec(line); if (o) return [{ path: table = names(o[1]!), first: false }];
-    const s = set.exec(line); return s ? [{ path: [...table, ...names(s[1]!)], first: !table.length }] : [];
-  });
-}
-/** Whether a text of Codex's configuration has anything of an entry named agent-link. */
-const mentions = (text: string) => tomlKeys(text).some(k => k.path[0] === 'mcp_servers' && k.path[1] === 'agent-link');
+const ofEntry = (k: Key) => k.path[0] === 'mcp_servers' && k.path[1] === 'agent-link';
+/** Whether a text of Codex's configuration has anything of an entry named agent-link. One that cannot be read may have. */
+const mentions = (text: string) => { try { return tomlKeys(text).some(ofEntry); } catch { return true; } };
 /** Why a block cannot be added at the end of this text, if so. */
 export function closedTo(text: string): string | undefined {
-  if (mentions(text)) return 'it has an agent-link entry already';
-  if (tomlKeys(text).some(k => k.first && k.path[0] === 'mcp_servers')) return 'it writes its mcp_servers without a table, and to that no block can be added';
+  let keys; try { keys = tomlKeys(text); } catch (error) { return (error as Error).message; }
+  if (keys.some(ofEntry)) return 'it has an agent-link entry already';
+  if (keys.some(k => !k.opens && !k.under.length && k.path[0] === 'mcp_servers')) return 'it writes its mcp_servers without a table, and to that no block can be added';
   return undefined;
+}
+/** Whether a block in a configuration is the entry there, and not an example inside a string; and (`out`) whether the rest is still one that Codex reads
+ * without it: no other setting of the entry, and no line that belongs to the block's last table. */
+function stands(text: string, block: string, out: boolean): boolean {
+  const from = text.indexOf(block), end = from + block.length;
+  let keys; try { keys = tomlKeys(text); } catch { return false; }
+  if (!keys.some(k => k.opens && ofEntry(k) && k.at >= from && k.at < end)) return false;
+  return !out || !keys.some(k => ofEntry(k) && (k.at < from || k.at >= end)) && keys.find(k => k.at >= end)?.opens !== false;
 }
 
 /** What is at an entry's place now, against what setup wrote. `out`: whether it can go. For a block that asks more: with a setting of agent-link's
@@ -82,10 +79,7 @@ export function look(e: Entry, out = false): Look {
   if (e.kind === 'link') return now.isSymbolicLink() && written.includes(readlinkSync(e.path)) ? 'ours' : 'changed';
   if (e.kind === 'file') { try { return now.isFile() && written.includes(textOf(e.path)) ? 'ours' : 'changed'; } catch { return 'changed'; } }
   let text; try { text = textOf(e.path); } catch { return 'changed'; }
-  if (written.reduce((n, w) => n + (w ? times(text, w) : 0), 0) === 1) {
-    const [before, after] = text.split(written.find(w => w && text.includes(w))!) as [string, string];
-    return out && (mentions(before) || mentions(after) || !(after.split('\n').map(l => l.trim()).find(l => l !== '' && !l.startsWith('#')) ?? '[').startsWith('[')) ? 'changed' : 'ours';
-  }
+  if (written.reduce((n, w) => n + (w ? times(text, w) : 0), 0) === 1 && stands(text, written.find(w => w && text.includes(w))!, out)) return 'ours';
   return text.includes(BEGIN) || mentions(text) ? 'changed' : 'gone';
 }
 /** The first line of a block. There is no last one: Codex puts what it adds later before a comment at the end of the file, so inside the block. */
@@ -147,38 +141,38 @@ export class Owned {
     }
     delete e.before; this.save();
   }
-  /** Adds a block at the end of a file of the user's, or exchanges ours in it for another. The file is copied into the state directory first. */
-  block(path: string, text: string) {
+  /** Adds a block at the end of a file of the user's, or exchanges ours in it for another. The file is copied into the state directory first. Returns
+   * what puts the file back as it was, if nobody wrote in it since; it says whether it did. */
+  block(path: string, text: string): () => boolean {
     let e = this.entries.find((x): x is Entry & { kind: 'block' } => x.kind === 'block' && x.path === path);
     if (e && look(e) === 'changed') throw new Error(`${path} was changed just now; run the command again`);
     if (e && look(e) === 'gone') { this.drop(e); e = undefined; }
     if (!there(path)) {
-      e = { kind: 'block', path, text, made: true, backups: [] }; this.entries.push(e); this.save();
-      try { place(path, text, 0o600); } catch (error) { this.drop(e); throw error; }
-      return;
+      const made: Entry = { kind: 'block', path, text, made: true, backups: [] }; this.entries.push(made); this.save();
+      try { place(path, text, 0o600); } catch (error) { this.drop(made); throw error; }
+      return () => { if (!there(path)?.isFile() || textOf(path) !== text) return false; unlinkSync(path); this.drop(made); return true; };
     }
     const real = realpathSync(path), was = textOf(path), same = () => textOf(real) === was; // through a link: the user's file may be kept elsewhere
     const closed = e ? undefined : closedTo(was); if (closed) throw new Error(`nothing was added to ${path}: ${closed}`);
     const copy = join(this.state, `${basename(path)}.before-setup-${randomBytes(4).toString('hex')}`), backup = { path: copy, sha256: hash(Buffer.from(was)) };
     // The line ends in front of the block belong to it, so that taking it out restores the file exactly.
     const old = e && (e.before && was.includes(e.before) ? e.before : e.text), full = (old !== undefined ? /^\n*/.exec(old)![0] : was === '' ? '' : was.endsWith('\n') ? '\n' : '\n\n') + text;
+    const next = old !== undefined ? was.replace(old, () => full) : was + full;
     if (e) { e.before = old; e.text = full; e.backups.push(backup); }
     else { e = { kind: 'block', path, text: full, made: false, backups: [backup] }; this.entries.push(e); }
-    this.save();
-    try { place(copy, was, 0o600); replace(real, old !== undefined ? was.replace(old, () => full) : was + full, same); }
-    catch (error) {
+    const entry = e, back = () => {
       if (there(copy)?.isFile() && textOf(copy) === was) unlinkSync(copy);
-      e.backups.pop(); if (old === undefined) this.drop(e); else { e.text = old; delete e.before; this.save(); }
-      throw error;
-    }
+      entry.backups.pop(); if (old === undefined) this.drop(entry); else { entry.text = old; delete entry.before; this.save(); }
+    };
+    this.save();
+    try { place(copy, was, 0o600); replace(real, next, same); } catch (error) { back(); throw error; }
     delete e.before; this.save();
+    return () => { if (!there(real)?.isFile() || textOf(real) !== next) return false; replace(real, was, () => textOf(real) === next); back(); return true; };
   }
   /** Removes what an entry made, if it is still ours, and its line in the manifest. Returns what was found; `changed` stays on record. A folder goes
    * only when it is empty. Otherwise (`changed`) it is the user's from now on. */
-  remove(e: Entry): Look { return this.take(e, look(e, true)); }
-  /** Takes back a block that was added just now, also when something else in the file made Codex refuse it. */
-  undo(e: Entry): Look { return this.take(e, look(e)); }
-  private take(e: Entry, found: Look): Look {
+  remove(e: Entry): Look {
+    let found = look(e, true);
     if (found === 'changed' && e.kind !== 'directory') return found;
     if (found === 'ours') {
       if (e.kind === 'directory') { try { rmdirSync(e.path); } catch { found = 'changed'; } }
@@ -202,8 +196,8 @@ export class Owned {
   }
 }
 
-/** The copies of a user's file that somebody changed since setup made them: they are not setup's to delete. */
-export const changedCopies = (e: Entry) => e.kind !== 'block' ? [] : e.backups.map(b => b.path).filter((path, i) => there(path) && !(there(path)!.isFile() && hash(readFileSync(path)) === e.backups[i]!.sha256));
+/** The copies of the user's file that stay when setup's things are removed: all of them, unless the block can go; then the ones that somebody changed. */
+export const keptCopies = (e: Entry) => e.kind !== 'block' ? [] : e.backups.filter(b => there(b.path) && (look(e, true) !== 'ours' || !there(b.path)!.isFile() || hash(readFileSync(b.path)) !== b.sha256)).map(b => b.path);
 
 /** One setup or uninstall at a time in a state directory. The holder is named by process and start time; one that is gone does not count. */
 export function holdSetup(state: string): () => void {

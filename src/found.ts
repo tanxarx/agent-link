@@ -1,5 +1,5 @@
 // What is on this computer already: the agents, and what an earlier or another agent-link install left. Reads only.
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -19,8 +19,9 @@ export const findClaude = () => firstOnPath('claude', bin => new Promise(done =>
 
 /** The folder of the install that a program file belongs to: `<install>/dist/daemon.js`, also through npm's links. */
 export function installOf(file: string): string | undefined {
-  const at = real(file);
-  return /^(cli|daemon|mcp|pane-session)\.js$/.test(basename(at)) && basename(dirname(at)) === 'dist' ? dirname(dirname(at)) : undefined;
+  const at = real(file), root = dirname(dirname(at));
+  if (!/^(cli|daemon|mcp|pane-session)\.js$/.test(basename(at)) || basename(dirname(at)) !== 'dist') return undefined;
+  try { return /^(@tanxarx\/)?agent-link$/.test(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).name) ? root : undefined; } catch { return undefined; } // many programs have a dist/daemon.js
 }
 /** The program file in a command line whose paths may hold spaces: the first part from a ` /` on that is a file of an install. */
 function installIn(command: string): string | undefined {
@@ -64,23 +65,39 @@ export type Service = { file: string; label: string; install?: string; state: st
 const unxml = (s: string) => s.replace(/&(lt|gt|quot|apos|amp);/g, (_, n: string) => ({ lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' })[n]!);
 /** One word of a shell command. */
 export const word = (s: string) => /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
+/** The words of a line, with quotes around a word or a part of it. */
+const words = (line: string) => [...line.matchAll(/(?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^\s"'\\;&|])+/g)].map(m => m[0].replace(/"((?:[^"\\]|\\.)*)"|'([^']*)'|\\(.)/g, (_, a?: string, b?: string, c?: string) => a?.replace(/\\(.)/g, '$1') ?? b ?? c!));
+/** Whether a program's arguments start agent-link's daemon, itself or in a shell command, and with which state directory. One that cannot be read from
+ * the words (`$HOME/x`) could be this one, so it counts as that. `about`: the whole text, for an install that is gone. */
+function starts(args: string[], set: string | undefined, about: string): { install?: string; state: string } | undefined {
+  const all = args.flatMap((a, i) => /^-\w*c$/.test(args[i - 1] ?? '') ? words(a) : [a]);
+  const at = all.findIndex((w, i) => /(^|\/)agent-linkd$/.test(w) ? all.slice(0, i).every(b => /=|(^|\/)(env|exec|node|sh|bash|zsh)$|^-/.test(b)) : /\/dist\/daemon\.js$/.test(w) && all.slice(0, i).some(b => /(^|[/\s])node(js)?[\d.]*\)?$/.test(b)));
+  if (at < 0) return undefined;
+  const file = all[at]!, install = installOf(file);
+  if (!install && (existsSync(file) ? basename(file) !== 'agent-linkd' : !/agent-link/.test(about))) return undefined; // another program's daemon.js
+  const state = all.slice(0, at).findLast(w => w.startsWith('AGENT_LINK_STATE='))?.slice('AGENT_LINK_STATE='.length) ?? set;
+  return { install, state: !state ? join(homedir(), '.local', 'state', 'agent-link') : /[$%`]/.test(state) ? stateDir() : state };
+}
 export function services(): Service[] {
-  const home = homedir(), usual = join(home, '.local', 'state', 'agent-link'), list: Service[] = [];
+  const home = homedir(), list: Service[] = [];
   const files = (dir: string, end: string) => { try { return readdirSync(dir).filter(f => f.endsWith(end)).map(f => join(dir, f)); } catch { return []; } };
   for (const file of files(join(home, 'Library', 'LaunchAgents'), '.plist')) {
-    const text = (read(file) ?? '').replace(/<!--[\s\S]*?-->/g, ''), strings = [...text.matchAll(/<string>([^<]*)<\/string>/g)].map(m => unxml(m[1]!));
-    const binary = text.startsWith('bplist'), program = binary ? /(\/dist\/daemon\.js|\/agent-linkd)/.exec(text)?.[0] : strings.find(s => /(\/dist\/daemon\.js|\/agent-linkd)\b/.test(s)); if (!program) continue;
-    const label = unxml(/<key>Label<\/key>\s*<string>([^<]*)</.exec(text)?.[1] ?? basename(file, '.plist')), at = /<key>AGENT_LINK_STATE<\/key>\s*<string>([^<]*)</.exec(text)?.[1];
-    list.push({ file, label, install: installIn(` ${program}`), // One in Apple's binary form, or one that sets it inside a shell command, could mean this state directory, so it counts as that.
-      state: binary || program.includes('AGENT_LINK_STATE') ? stateDir() : at ? unxml(at) : usual, remove: [`launchctl bootout gui/$(id -u)/${word(label)}`, `rm ${word(file)}`] });
+    let text = read(file) ?? '';
+    if (text.startsWith('bplist')) try { text = execFileSync('/usr/bin/plutil', ['-convert', 'xml1', '-o', '-', file], { encoding: 'utf8', timeout: 10_000 }); } catch { continue; } // Apple's binary form
+    text = text.replace(/<!--[\s\S]*?-->/g, '');
+    const strings = (t: string) => [...t.matchAll(/<string>([^<]*)<\/string>/g)].map(m => unxml(m[1]!)), after = (key: string, form: string) => new RegExp(`<key>${key}</key>\\s*${form}`).exec(text)?.[1];
+    const one = '<string>([^<]*)</string>', program = after('Program', one), args = strings(after('ProgramArguments', '<array>([\\s\\S]*?)</array>') ?? ''), set = after('AGENT_LINK_STATE', one);
+    const daemon = starts(program ? [unxml(program), ...args.slice(1)] : args, set && unxml(set), text); if (!daemon) continue;
+    const label = unxml(after('Label', one) ?? basename(file, '.plist'));
+    list.push({ file, label, ...daemon, remove: [`launchctl bootout gui/$(id -u)/${word(label)}`, `rm ${word(file)}`] });
   }
   for (const file of files(join(process.env.XDG_CONFIG_HOME || join(home, '.config'), 'systemd', 'user'), '.service')) {
-    const text = [file, ...files(`${file}.d`, '.conf')].map(f => read(f) ?? '').join('\n').replace(/\\\n/g, ' '), start = /^ExecStart=(.*(?:\/dist\/daemon\.js|agent-linkd)\b.*)$/m.exec(text)?.[1]; if (!start) continue;
-    // Like systemd: the last setting counts, and quotes go around a word or a part of it.
-    const words = [...[...text.matchAll(/^\s*Environment=(.*)$/gm)].map(m => m[1]!), start].flatMap(l => [...l.matchAll(/(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s"'])+/g)].map(m => m[0].replace(/"((?:[^"\\]|\\.)*)"|'([^']*)'/g, (_, a?: string, b?: string) => a?.replace(/\\(.)/g, '$1') ?? b!)));
-    const label = basename(file), at = words.findLast(w => w.startsWith('AGENT_LINK_STATE='))?.slice('AGENT_LINK_STATE='.length).replace(/%h/g, home);
-    list.push({ file, label, install: installIn(` ${start.replace(/["']/g, '')}`), // What cannot be read here could be this state directory, so it counts as that.
-      state: /^\s*EnvironmentFile=/m.test(text) || at?.includes('%') ? stateDir() : at || usual, remove: [`systemctl --user disable --now ${word(label)}`, `rm ${word(file)}`, 'systemctl --user daemon-reload'] });
+    // Like systemd: with its drop-in files, and the last setting counts.
+    const text = [file, ...files(`${file}.d`, '.conf')].map(f => read(f) ?? '').join('\n').replace(/\\\n/g, ' '), lines = (key: string) => [...text.matchAll(new RegExp(`^\\s*${key}=(.*)$`, 'gm'))].map(m => m[1]!.replace(/%h/g, home));
+    const set = lines('Environment').flatMap(words).findLast(w => w.startsWith('AGENT_LINK_STATE='))?.slice('AGENT_LINK_STATE='.length), label = basename(file);
+    // What another file sets cannot be known here.
+    const daemon = lines('ExecStart').map(l => starts(words(l.replace(/^[-@:+!]+/, '')), lines('EnvironmentFile').length ? '$' : set, text)).findLast(Boolean); if (!daemon) continue;
+    list.push({ file, label, ...daemon, remove: [`systemctl --user disable --now ${word(label)}`, `rm ${word(file)}`, 'systemctl --user daemon-reload'] });
   }
   return list;
 }

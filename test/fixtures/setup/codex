@@ -2,12 +2,13 @@
 // Stands in for Codex in the setup tests: its version, and what `codex mcp get agent-link --json` reads from config.toml.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+// FAKE_REFUSES: it reads no configuration with an entry; with FAKE_TAKES, only none with an approval in it.
 const argv = process.argv.slice(2).join(' '), { env } = process;
 if (argv === '--version') { console.log(`codex-cli ${env.FAKE_CODEX ?? '0.180.0'}`); process.exit(0); }
 if (argv !== 'mcp get agent-link --json') { console.error(`unexpected: ${argv}`); process.exit(9); }
 const file = join(env.CODEX_HOME ?? join(env.HOME, '.codex'), 'config.toml'), text = existsSync(file) ? readFileSync(file, 'utf8') : '';
 const tables = text.split(/^(?=\[)/m), mine = tables.filter(t => t.startsWith('[mcp_servers.agent-link]'));
-if (mine.length > 1 || env.FAKE_REFUSES && mine.length) { console.error('Error: failed to load configuration: duplicate key'); process.exit(1); }
+if (mine.length > 1 || env.FAKE_REFUSES && mine.length && (!env.FAKE_TAKES || text.includes('default_tools_approval_mode'))) { console.error('Error: failed to load configuration: duplicate key'); process.exit(1); }
 if (!mine.length) { console.error("Error: No MCP server named 'agent-link' found."); process.exit(1); }
 const value = (t, key) => { const m = new RegExp(`^${key} = (.*)$`, 'm').exec(t ?? ''); return m ? JSON.parse(m[1]) : undefined; };
 const vars = tables.find(t => t.startsWith('[mcp_servers.agent-link.env]'));

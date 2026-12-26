@@ -41,7 +41,8 @@ export function options<K extends string>(args: string[], known: readonly K[], u
 }
 
 export const SETUP_USAGE = 'agent-link setup [--dry-run] [--yes] [--no-claude-instructions] [--no-codex-instructions] [--codex-config [--approve-tools]]';
-type Step = { say: string; run(owned: Owned): void };
+/** `run` can return what takes the step back. */
+type Step = { say: string; run(owned: Owned): void | (() => boolean) };
 /** `ready`: what is as it should be. `problems`: with one of them nothing is changed. */
 type Plan = { ready: string[]; problems: string[]; found: string[]; steps: Step[]; left: string[]; codex?: string };
 
@@ -254,15 +255,15 @@ export async function setupCommand(args: string[]): Promise<number> {
     if (says(await plan(chosen)) !== says(p)) throw new Error('something in this plan changed while it was waiting for your answer. Nothing was changed; run agent-link setup again');
     const owned = new Owned(state, version, packageRoot());
     for (const path of folders) owned.entries.push({ kind: 'directory', path });
+    let back: (() => boolean) | undefined;
     for (const step of p.steps) {
-      try { step.run(owned); } catch (error) { throw new Error(`stopped at: ${step.say}\n${reason(error)}\nWhat was done before that is on record: run agent-link setup again to go on, or agent-link uninstall to take it back`); }
+      try { back = step.run(owned) || back; } catch (error) { throw new Error(`stopped at: ${step.say}\n${reason(error)}\nWhat was done before that is on record: run agent-link setup again to go on, or agent-link uninstall to take it back`); }
     }
     owned.save();
     // Codex has the last word on its own configuration.
-    const block = owned.entries.find(e => e.kind === 'block' && samePath(e.path, join(codexHome(), 'config.toml')));
-    if (block && p.codex && p.steps.some(s => s.say.includes('config.toml'))) {
+    if (back && p.codex) {
       const now = await codexEntry(p.codex);
-      if (!('none' in now) || now.none) { const out = owned.undo(block) === 'ours'; throw new Error(`Codex did not accept the entry${out ? ', so it was taken out again' : `. It is still in ${block.path}, which was changed meanwhile: take it out there`}${'failed' in now ? `:\n${now.failed}` : ''}`); }
+      if (!('none' in now) || now.none) throw new Error(`Codex did not accept the change of its configuration${back() ? ', so that was taken back' : `. It is still there, because ${join(codexHome(), 'config.toml')} was changed meanwhile: look at it there`}${'failed' in now ? `:\n${now.failed}` : ''}`);
     }
   } finally { release(); for (const at of folders.toReversed()) try { rmdirSync(at); } catch { break; } } // only what was made for nothing is empty
   print(`\nDone. ${manifestFile(state)} says what setup made; agent-link uninstall takes it back.`); next();
