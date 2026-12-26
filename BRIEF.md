@@ -2,7 +2,7 @@
 **Build**: b-20261226-one-launcher-for-linked-af17
 **Format**: 1
 **Started**: 2026-12-26 · **Owner's words**: "go ahead … let it implement all of the things. Have a license which says people can use it, kind of giving them a free product."
-**Intent revision**: 6
+**Intent revision**: 7
 **Source**: ~/Projects/mac-setup/agent-link/agent-link-release-plan.md @ 6c20980e3e7678ae0441d212195e59cdacde7bfe
 
 ## Goal
@@ -37,6 +37,12 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
    not ended while a window uses it, and nothing is left running afterwards. When its daemon dies or is restarted, its keeper lets
    running work finish and then ends it, and an open window resumes its session on a new server, which may take up to about a minute.
    (replaces #4, 2026-12-26)
+   (superseded by #11, 2026-12-26: the owner on the one case in which the window cannot come back, "accept as limitation")
+11. Given a server that agent-link owns, when terminals open at the same moment, close or crash, then there is one server for them, it is
+   not ended while a window uses it, and nothing is left running afterwards. When its daemon dies or is restarted, its keeper lets
+   running work finish and then ends it, and an open window resumes its session on a new server, which may take up to about a minute,
+   unless Codex was replaced in place by a release that agent-link has not verified: then the window has to be reopened.
+   (replaces #10, 2026-12-26)
 
 ## Constraints
 - The generated zsh launcher keeps behaving as it does today for the people who use it: the shared rules decide what is linked and
@@ -55,15 +61,16 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
 
 ## Open assumptions
 - Real sessions are checked on macOS only. Linux is covered with a stand-in Codex until step 7.
-- #10, "lets running work finish": running work is a turn that runs; one that waits for a person is not, since nobody can answer it any
+- #11, "lets running work finish": running work is a turn that runs; one that waits for a person is not, since nobody can answer it any
   more. The limit is 10 minutes. The "about a minute" is counted from the end of the old server: without a running turn a window is back in
   seconds, and behind a long turn it waits for that turn. Codex gives up reconnecting after about 100 s and then needs one Enter. A limit
   of one minute would avoid that and cut off every longer turn; the owner can choose it (`LINGER_MS` in `src/app-server.ts`).
-- #10 is about a Codex that can be linked. If Codex is replaced in place by an untested release while a window is open, and its server
-  has to start again, #3 and the constraint "never open an unlinked session" decide: nothing is started, and the reason is logged. With
-  Codex's own installer the old release stays on disk, and the window goes on with it.
 
 ## Decisions
+- D7 (2026-12-26, rev 7): owner — "accept as limitation", passed on by the orchestrating session. The question: #10 promises that an open
+  window comes back after a daemon restart, which fails when Codex was replaced in place by an unverified release meanwhile, because
+  agent-link does not start a server on it. The alternative was to run the unverified Codex for that window. #11 replaces #10: all of
+  #10, with only this exception added. His answer resumes the build with a fresh repair budget.
 - D6 (2026-12-26, rev 6): orchestrating session's direction — the pull request goes to `main`, since #43 is merged. Nothing else changed.
 - D1 (2026-12-26, rev 2): orchestrating session's direction for this step ("must keep behaving as it does today"), which the builder
   had left out: the zsh launcher constraint. The new notes and refusals belong to `agent-link codex`.
@@ -110,10 +117,10 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
   handover, the lock around it, the reaper, matching by `ps`, and with them F2, F9, F11, F14, F15 and F16.
 - Found live, and the reason for `earlierEnded` in `src/codex-server.ts`: a window that reconnects to a second server while the first one
   still holds its session is told "This conversation is unavailable" for good. So a new daemon lets nobody in before the old server is over.
-- Stopped 2026-12-26 with the repair budget spent. Next, on the owner's word: (1) his answer on F6; (2) the four small repairs below;
-  (3) merge `origin/main` with #48 (`3e1d4bb`), using its `codexRefusal()` for the refusal text in `src/launch.ts` and `program()`, one
-  implementation and time limit for the version question to a server, `docs/compatibility.md` on the owned server, and its CI filter kept;
-  (4) all checks, the full review that the merge requires, `sign-in` once, Finish, push, pull request.
+- Resumed 2026-12-26 on D7. No cap on reviews was given: a blocking finding is fixed, or the build stops and reports. Order: (1) F14, F13, F3,
+  F7, each with a test; (2) merge `origin/main` with #48 (`3e1d4bb`): `codexRefusal()` for every refusal, one version question to a server with
+  one limit, `docs/compatibility.md` on the owned server and the limit of #11, its CI filter kept; the window and `agent-link` say why a session
+  has to be reopened; (3) all checks and the full review; (4) `sign-in` once; (5) Finish, push, pull request, CI, connector (two rounds).
   F3: record the socket setting as it was given if absolute, else joined to the working folder without normalising (`src/lock.ts`, `add`);
   `resolve` drops `x/..`, which is another place when `x` is a link. F7: take the record's identity from the open file handle that wrote it
   (`open` with `wx`, `write`, `stat`), not from the path afterwards; the same in `add` and in `save()` of `src/codex-server.ts`.
@@ -253,7 +260,7 @@ Latest output per check: ~/Projects/agent-link/.git/worktrees/rel/build-lane/bui
 - `Review verify: BLOCK — 7 unresolved (3 not fixed, 4 new from the fixes; 3 broken-example, 1 regression, 3 boundary; ids: F1, F2, F4, F9, F10, F11, F12; 2 limitation(s))`
 - `Review verify: BLOCK — 9 unresolved (4 not fixed, 5 new from the fixes; 3 broken-example, 3 regression, 3 boundary; ids: F1, F2, F9, F11, F13, F14, F15, F16, F17; 3 limitation(s))`
 
-## Finish
+## Earlier finish: incomplete (2026-12-26, the keeper's first review)
 **Outcome**: incomplete
 **Candidate**: df30c08bf2be
 **Intent**: ef5721e7c548 (revision 6)
