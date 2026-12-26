@@ -4,6 +4,7 @@
 // departed rows), a limit that counts ended workers, a changed error text or order, a wrong `remaining`, and a hot path that
 // reads every worker or endpoint again. Offline: no row names a real process, terminal or Codex thread, and no
 // notification is sent. No wall-clock thresholds.
+import './sockets.cjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';

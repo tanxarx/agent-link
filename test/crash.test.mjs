@@ -1,6 +1,7 @@
 // Durability owner: actual SIGKILL, SQLite WAL and public Router acceptance/submission boundaries.
 // Unlike close/reopen tests this catches crash-loss of uncheckpointed transactions/attempt intent.
 // No native model/transport claim; only a test-owned child process is killed.
+import './sockets.cjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';

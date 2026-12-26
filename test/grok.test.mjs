@@ -4,6 +4,7 @@
 // answers, native requests answered with consent, and blind resubmission after an unacknowledged prompt.
 // Transport: a protocol fixture in the real process topology (TUI -> leader socket <- stdio client), so
 // ps/lsof/lock-file linkage runs for real. Live evidence is separate: scripts/grok-live.mjs.
+import './sockets.cjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fork, spawn, execFileSync } from 'node:child_process';

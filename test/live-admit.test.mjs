@@ -1,5 +1,6 @@
 // Boundary owner: what a live script's isolated daemon admits (scripts/live-admit.mjs), and that a live script
 // refuses a Codex outside it before starting anything. The live Codex runs themselves are check:ex5 / check:ex6.
+import './sockets.cjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile, readFile, chmod } from 'node:fs/promises';

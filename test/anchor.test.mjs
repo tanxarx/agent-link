@@ -1,6 +1,7 @@
 // Boundary owner: the real process behind one stub's PID, from spawnAnchor() to its exit.
 // Catches the wrong executable or label per platform, a shared PID, and anchors that outlive a closed pipe,
 // SIGTERM or a SIGKILLed daemon. Stub tests see only registry entries and sockets, not what holds the PID.
+import './sockets.cjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';

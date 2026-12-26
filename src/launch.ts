@@ -10,7 +10,7 @@ import { programVersion, serverVersion } from './app-server.js';
 import { codexRefusal } from './compatibility.js';
 import { configuration } from './config.js';
 import { call, checkSocketLength } from './ipc.js';
-import { stateDir, toolSocket } from './paths.js';
+import { codexHome, stateDir, toolSocket } from './paths.js';
 
 /** Why nothing was opened. Never followed by an unlinked session. */
 class Refusal extends Error {}
@@ -22,15 +22,21 @@ const run = (file: string, args: string[], env: NodeJS.ProcessEnv, cwd?: string)
 /** The first `codex` on PATH that is Codex: it answers `--version` as Codex does. A shell function is invisible here, and a
  * script that leads back to `agent-link codex` ends at once (PROBE) and is skipped, so this cannot call itself. */
 export async function findCodex(): Promise<{ bin: string; version: string }> {
+  const { found, passed } = await firstOnPath('codex', bin => programVersion(bin, process.env));
+  if (found) return found;
+  throw new Refusal(`Codex was not found on PATH.${passed.length ? ` Passed over:\n  ${passed.join('\n  ')}` : ' Install it, then try again.'}`);
+}
+/** The first program of that name on PATH that says its version as `ask` expects it, and what was passed over before it. */
+export async function firstOnPath(name: string, ask: (bin: string) => Promise<{ version?: string; said: string }>): Promise<{ found?: { bin: string; version: string }; passed: string[] }> {
   const passed: string[] = [];
   for (const dir of new Set((process.env.PATH ?? '').split(':').map(d => resolve(d || '.')))) {
-    const bin = join(dir, 'codex');
+    const bin = join(dir, name);
     try { if (!statSync(bin).isFile()) continue; accessSync(bin, constants.X_OK); } catch { continue; }
-    const { version, said } = await programVersion(bin, process.env);
-    if (version) return { bin, version };
-    passed.push(`${bin}: ${said.split('\n')[0] || 'did not answer --version as Codex does'}`);
+    const { version, said } = await ask(bin);
+    if (version) return { found: { bin, version }, passed };
+    passed.push(`${bin}: ${said.split('\n')[0] || `did not answer --version as ${name === 'codex' ? 'Codex' : 'Claude Code'} does`}`);
   }
-  throw new Refusal(`Codex was not found on PATH.${passed.length ? ` Passed over:\n  ${passed.join('\n  ')}` : ' Install it, then try again.'}`);
+  return { passed };
 }
 
 /** The shell's name for the current folder ($PWD, symlinks kept) when it is this folder: Codex trusts folders by path. */
@@ -76,7 +82,7 @@ export async function chooseServer(bin: string): Promise<ServerChoice> {
 }
 
 /** The Codex home in full, links resolved: it says whose account a server is for. */
-const codexHome = () => { const home = resolve(process.env.CODEX_HOME || join(homedir(), '.codex')); try { return realpathSync(home); } catch { return home; } };
+const realCodexHome = () => { const home = codexHome(); try { return realpathSync(home); } catch { return home; } };
 /** Two names of one file. */
 const same = (a: string, b: string) => { try { const x = statSync(a), y = statSync(b); return x.dev === y.dev && x.ino === y.ino; } catch { return resolve(a) === resolve(b); } };
 
@@ -99,7 +105,7 @@ async function link(bin: string, version: string): Promise<string> {
   let proxy = ensured.out.trim(), behind = 'its own Codex server';
   if (ensured.code !== 0 || !isAbsolute(proxy)) throw new Refusal(ensured.err.trim().replace(/^(\w*Error): /, '') || 'the agent-link daemon did not start');
   if (own) {
-    const request = { method: 'codex.serve', bin, version, home: codexHome(), env: ownServerEnv(), pid: process.pid };
+    const request = { method: 'codex.serve', bin, version, home: realCodexHome(), env: ownServerEnv(), pid: process.pid };
     if (Buffer.byteLength(JSON.stringify(request)) > 120 * 1024) throw new Refusal('the environment of this shell is too large to pass on (over 120 KB)');
     try { proxy = (await call(toolSocket(), request, 30_000)).proxy; }
     catch (error) {

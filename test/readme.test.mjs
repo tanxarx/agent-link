@@ -3,6 +3,8 @@
 // Catches: a step that needs the maintainer's machine, a state path the daemon does not default to, settings that turn
 // Claude off, an install that touches what is already there, and a Claude-first example that nobody has to answer.
 // The daemon, CLI, templates and launcher are real, and what the text asks the reader to do by hand is done by the test; `codex` only records how it was called (no TUI, no model).
+import './sockets.cjs';
+import './codex-home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -18,7 +20,8 @@ import { linux, macOnly } from './platform.mjs';
 const readme = readFileSync('README.md', 'utf8');
 const setup = section('README.md', '## First setup on macOS');
 const steps = blocks(setup.slice(0, setup.indexOf('### First messages')));
-const [build, settings, open, claude] = steps;
+const [build, prepared, open, claude] = steps;
+assert.equal(prepared, 'agent-link setup\n'); const settings = 'agent-link setup --yes\n'; // a pasted shell has nobody to ask; test/setup.test.mjs has the question
 // The optional setup from the checkout: templates, Codex's own configuration, the zsh launcher.
 const optional = section('README.md', '## Run from the checkout, with the zsh launcher (optional)'), [prepare, check, launch] = blocks(optional), connect = prepare.replace('npm ci\nnpm run build\n', '');
 
@@ -46,6 +49,7 @@ function stranger(t) {
   // `codex mcp list` reads the configuration as TOML, as the real one does; the shared stand-in does the rest.
   for (const name of ['codex', 'claude']) {
     writeFileSync(join(bin, name), `#!/bin/sh
+if [ "${name} $*" = "claude --version" ]; then echo "2.1.358 (Claude Code)"; exit; fi
 if [ "$*" = "mcp list" ]; then exec "$PYTHON" -c 'import os,tomllib; print(*tomllib.load(open(os.environ["HOME"]+"/.codex/config.toml","rb"))["mcp_servers"])'; fi
 FAKE_NAME=${name} exec node '${resolve('test/fixtures/codex/codex')}' "$@"\n`);
     chmodSync(join(bin, name), 0o755);
@@ -109,6 +113,8 @@ test('README first setup: the pasted steps open a linked Codex on the default st
   assert.equal(s.daemon(), undefined);
   assert.throws(() => process.kill(server.pid, 0), 'its Codex server is gone too');
   assert.ok(existsSync(join(s.state, 'mail.sqlite')), 'stopping keeps the messages');
+  const [, undo] = blocks(section('README.md', '### Later sessions, updates and undoing it')); assert.match(undo, /^agent-link uninstall\n/);
+  s.paste('agent-link uninstall --yes\n'); assert.deepEqual([existsSync(join(s.home, '.agents')), existsSync(join(s.state, 'config.json')), existsSync(join(s.state, 'mail.sqlite'))], [false, false, true]);
 });
 
 test('README zsh launcher: the optional setup from the checkout still opens Codex on its own background server', zsh, t => {
@@ -134,6 +140,7 @@ test('README first setup: existing settings and Codex configuration are kept', z
   assert.equal(toml(config).model, 'mine');
   assert.deepEqual(Object.keys(toml(config).mcp_servers), ['other', 'agent-link']);
   assert.equal(readFileSync(own, 'utf8'), '{"grok":{"binary":"grok"}}');
+  assert.equal(readlinkSync(join(s.home, '.claude', 'skills', 'agent-link')), join(s.checkout, 'skills', 'agent-link'));
 });
 
 test('README launcher: codex is redefined in the shell that loaded the file, and only there', zsh, t => {

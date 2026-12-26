@@ -1,5 +1,6 @@
 // Boundary owner: the watcher's decisions (what to qualify, when to admit, retry, wait for the owner, notify),
 // with the real-binary checks replaced by scripted steps. scripts/watch-e2e.mjs runs the real steps.
+import './sockets.cjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, cp, mkdtemp, mkdir, rm, writeFile, symlink, readFile } from 'node:fs/promises';

@@ -1,6 +1,8 @@
 // Boundary owner: which releases agent-link says it supports, and whether that is what it does on a computer that has nothing else.
 // Catches: a published table that differs from the gate, an admission that reached the maintainer's Mac only, a refusal that does not
 // say what to do, and a release step that publishes an unchecked release or the maintainer's paths, or writes to the live state.
+import './sockets.cjs';
+import './codex-home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';

@@ -6,6 +6,8 @@
 // failed wake that becomes an unhandled rejection (node:test fails the test on one); a head lookup that scans the history.
 // Adapters are stand-ins, except the real Codex adapter behind a stand-in tunnel where its answers matter. No wall-clock
 // thresholds: order comes from event-loop turns, counters and settle(). A daemon's interval is a mocked timer.
+import './sockets.cjs';
+import './codex-home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';

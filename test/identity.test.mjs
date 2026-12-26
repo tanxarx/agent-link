@@ -2,6 +2,7 @@
 // stopTrees, against a failing `ps` (an injected probe, or a failing `ps` first on PATH for a real daemon process).
 // Catches: a failed `ps` read as "process gone", a live pid taken as proof of identity, a lock or socket removed for a
 // daemon that may still run, and KILL sent to a pid that no longer is the process TERM was meant for.
+import './sockets.cjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';

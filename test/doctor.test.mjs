@@ -2,6 +2,8 @@
 // Catches: readiness that only means "enabled", a symptom without an action or a check, a doctor that changes something, a report that
 // names the user's sessions, folders or messages, a restart that loses mail, and a live test that passes without a matched answer.
 // The daemon and the CLI are real processes; the sessions are stand-ins (test/stand-ins.mjs), and so is Codex.
+import './sockets.cjs';
+import './codex-home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';

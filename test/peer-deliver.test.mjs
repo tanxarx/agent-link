@@ -5,6 +5,8 @@
 // a recipient that is gone; a daemon that does not tell Peers about its projection.
 // Real private sockets, registry files and child processes, all in a temporary registry; the work is counted through
 // mocks of the built-in modules that call through. An entry owned by another user is not covered (it needs a second user).
+import './sockets.cjs';
+import './codex-home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';

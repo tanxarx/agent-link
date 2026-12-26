@@ -1,4 +1,6 @@
 // Owner: the daemon's config.json opt-in reaches the Codex adapter; without it a busy thread is never steered.
+import './sockets.cjs';
+import './codex-home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';

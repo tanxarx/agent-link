@@ -19,6 +19,8 @@ export const BUILTIN_CODEX = VERIFIED_CODEX.map(v => v.version);
 export const VERIFIED_CLAUDE: (Verified & { codex: string })[] = [
   { version: '2.1.358', codex: '0.180.0', date: '2026-12-25', evidence: 'https://github.com/tanxarx/agent-link/pull/39' },
 ];
+/** The first Claude Code whose sessions can write to each other the way agent-link relies on (README, Prerequisites). */
+export const FIRST_CLAUDE = '2.1.224';
 /** Exact releases the watcher (src/codex-watch.ts) admitted on the same evidence. */
 export type Admission = { version: string; admitted_at: string; evidence: string };
 export const admittedFile = (state: string) => join(state, 'codex-admitted.json');

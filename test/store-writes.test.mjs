@@ -2,6 +2,7 @@
 // temporary trigger, created through the test's own connection, fails its last statement, and none of its effects may
 // remain. Also: savepoint frames, refused async bodies, the private handle, the thrown-submission path and the
 // daemon step's single expiry pass. No test-only production switches.
+import './sockets.cjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';

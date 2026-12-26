@@ -17,7 +17,7 @@ function checked(path: string, what: string) {
   return resolve(path);
 }
 /** TOML basic string: escapes `"`, `\`, controls and DEL, which TOML forbids raw. */
-const toml = (s: string) => '"' + s.replace(/["\\\u0000-\u001f\u007f]/g, c =>
+export const toml = (s: string) => '"' + s.replace(/["\\\u0000-\u001f\u007f]/g, c =>
   c === '"' ? '\\"' : c === '\\' ? '\\\\' : '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')) + '"';
 const xml = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]!);
 /** zsh single-quoted word; a quote inside becomes '\'' . */
@@ -132,7 +132,7 @@ export function templates(projectRoot: string, stateDirectory: string): Record<s
     executionMode: 'split-pane',
   };
   return {
-    'codex-mcp.toml': `# agent-link: add to ~/.codex/config.toml (owner action; agent-link never edits it).
+    'codex-mcp.toml': `# agent-link: add to ~/.codex/config.toml. "agent-link setup --codex-config" can do it, without the pre-approval below.
 # Pre-approval applies to this server's own tools only (send, reply, list_agents, message_status, inbox).
 [mcp_servers.${codexServerName}]
 command = ${toml(node)}
