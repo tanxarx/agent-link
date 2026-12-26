@@ -88,6 +88,11 @@ and how to check that it worked; `status` counts real agents; `restart`, `logs` 
   is the right review: the intent has not changed, no upstream was merged, and doctor's design is the same; only where `logs` reads from is new.
   Next step: the checks, that verify, `## Finish`, push, pull request to `main`.
 
+- The verify closed F2, F4, F8, F14, F15, F16, left F17 and found F18 to F22, all from the repairs. All six are repaired, each with a regression case.
+- F17, refined by the orchestrating session (its direction, replacing its own "does not print them"; not the owner's words): an earlier line that is
+  exactly one of the fixed messages in `src/log.ts` is told in agent-link's own words; every other one is counted, and nothing is copied from it.
+  F18, also its direction: files are named `~/.local/state/agent-link/…` or `$AGENT_LINK_STATE/…` in `logs` and in reports. Example 4 agrees with both.
+
 ## Earlier finish: incomplete (2026-12-26)
 **Outcome**: incomplete
 **Candidate**: 728db8dc81f1
