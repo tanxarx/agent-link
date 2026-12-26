@@ -15,6 +15,10 @@ This is the one check that uses your models, about two turns in each session. It
 the two windows, and passes when each session got the answer that belongs to its own request. Claude Code and Pi reach each other without
 agent-link, so it cannot match their messages: name at least one Codex session. Names and ids are in `agent-link doctor`.
 
+A line with `?` is a check that could not be made, and says why, for example because the daemon is not running (`NOT_CHECKED`), a Codex window's
+address cannot be judged without it (`CODEX_WINDOWS_UNKNOWN`), a Claude Code session names no folder (`CLAUDE_FOLDER_UNKNOWN`), a file could not be
+read (`CLAUDE_UNREADABLE`, `CLAUDE_SETTINGS_UNREADABLE`), or Codex's entry starts an unknown program (`MCP_NOT_KNOWN`). It does not count as fine.
+
 ## By symptom
 
 | What you see | Look for these codes in `agent-link doctor --json` | What helps |
@@ -60,8 +64,10 @@ Claude Code asks. If you or your organisation turned messages off, agent-link le
 is queued. It has no `--force`: `agent-link stop --force` cuts things off and names them. A message that a session sends in the moment of the
 restart is stored, and can then fail because its recipient had to join again; the sender is told.
 
-`agent-link logs [--lines 20]` shows the latest errors of the daemon's log, with their time, and without folders, quoted
-text and the names of known sessions. Lines that an older daemon wrote are only counted: they do not show where a quoted text ends.
+`agent-link logs [--lines 20]` shows the latest errors of the daemon with their time, and without folders, quoted text and the names of known
+sessions. They are in `<state>/errors.log`, which only the daemon writes. What it says on standard error is in `daemon.log`, or in
+`agentlinkd.log` when launchd runs it. Lines in there from before this version do not show where a quoted text ends, so `logs` says how many
+there are and where the file is, and does not print them.
 
 ## Report a problem
 

@@ -12,7 +12,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { codexWindow, doctorCommand, examine, human, inbound, known, mailState, NOT_VISIBLE, report } from '../dist/doctor.js';
 import { choose, judge, prompt } from '../dist/exchange.js';
 import * as look from '../dist/look.js';
-import { logLine, redact, redactLog, render } from '../dist/redact.js';
+import { ERRORS, logLine } from '../dist/log.js';
+import { redact, redactLog, render } from '../dist/redact.js';
 import { buildOf, version } from '../dist/version.js';
 import { VERIFIED_CODEX } from '../dist/admitted.js';
 import { section } from './docs.mjs';
@@ -55,8 +56,8 @@ const healthy = () => ({
   status: { queued: 0, unknown: 0, paused: false, codex_linked: 1, codex_waiting: [], adapters: { claude: 'enabled', codex: 'enabled' }, claude: { registry: '/home/u/.claude/sessions', socket_dirs: ['/run/user/1000/cc-socks'] } },
   endpoints: [SERVICE, CL, CX], candidates: [], mail: [mail(1, CX, CL, { request_state: 'answered' }), mail(2, CL, CX, { kind: 'notification', in_reply_to: 'msg_00000000-0000-4000-8000-000000000001', request_state: null })],
   programs: { node: '/usr/bin/node', claude: '/usr/bin/claude', codex: '/usr/bin/codex' },
-  claude: { config: '/home/u/.claude', registry: '/home/u/.claude/sessions', other: [], settings: [], entries: [{ pid: 101, live: true, cwd: '/home/u/app', version: '2.1.358', socket: '/run/user/1000/cc-socks/101.sock' }] },
-  codex: { bin: '/usr/bin/codex', version: good, choice: { server: 'own', because: 'no entry' }, windows: [{ pid: 102, to: 'here' }] },
+  claude: { config: '/home/u/.claude', registry: '/home/u/.claude/sessions', other: [], unread: [], settings: [], entries: [{ pid: 101, harness: 'claude', session: 'n1', live: true, cwd: '/home/u/app', version: '2.1.358', socket: '/run/user/1000/cc-socks/101.sock' }] },
+  codex: { bin: '/usr/bin/codex', version: good, choice: { server: 'own', because: 'no entry' }, windows: [{ pid: 102, to: 'here' }] }, pi: [],
 });
 const user = '/home/u/.claude/settings.json', managed = { choice: { server: 'managed', because: 'entry' }, server: { version: good } };
 const entry = (over = {}) => ({ enabled: true, transport: { type: 'stdio', command: '/usr/bin/node', args: [resolve('dist/mcp.js')], env: { AGENT_LINK_STATE: '/home/u/s' } }, ...over });
@@ -79,12 +80,15 @@ const SYMPTOMS = [
   ['Claude may not send, and no daemon', f => { DOWN(f); f.claude.settings = [{ file: user, managed: false, project: false, denied: ['SendMessage'] }]; }, 'CLAUDE_TOOLS_DENIED', /permissions\.deny/],
   ['another config directory', f => { f.claude.config = '/home/u/work'; f.claude.other = [{ pid: 5, live: true }]; }, 'CLAUDE_OTHER_CONFIG', /CLAUDE_CONFIG_DIR/],
   ['another config directory that refuses', f => { DOWN(f); f.claude.config = '/home/u/work'; f.claude.other = [{ pid: 5, live: true, cwd: '/home/u/app' }]; f.claude.settings = [{ file: '/home/u/work/settings.json', managed: false, project: false, inbound: 'refuse', denied: [] }]; }, 'CLAUDE_REFUSES', /yourself/],
+  // Claude Code's entry may name no folder: the user's settings are known all the same.
+  ['another config directory that refuses, and no folder on record', f => { DOWN(f); f.claude.config = '/home/u/work'; f.claude.other = [{ pid: 5, harness: 'claude', live: true }]; f.claude.settings = [{ file: '/home/u/work/settings.json', managed: false, project: false, inbound: 'refuse', denied: ['SendMessage'] }]; }, ['CLAUDE_REFUSES', 'CLAUDE_TOOLS_DENIED', 'CLAUDE_OTHER_CONFIG', 'CLAUDE_FOLDER_UNKNOWN'], /./],
   ['another socket folder', f => { f.claude.entries[0].socket = '/tmp/cc-socks/101.sock'; }, 'CLAUDE_SOCKET_FOLDER', /XDG_RUNTIME_DIR/],
   ['an old Claude', f => { f.claude.entries[0].version = '2.1.100'; }, 'CLAUDE_TOO_OLD', /claude update/],
   ['a session of Claude that was not taken', f => { f.candidates = [{ harness: 'claude', pid: 101, cwd: '/x', code: 'SOCKET_UNREACHABLE', reason: 'r' }]; }, 'CLAUDE_REFUSED', /reopen/],
   ['Claude from Windows', f => { f.programs.claude = '/mnt/c/npm/claude'; }, 'PROGRAM_ON_WINDOWS', /Linux build of claude/],
   ['a project on the Windows side', f => { f.endpoints = [SERVICE, { ...CL, cwd: '/mnt/c/app' }, CX]; }, 'SESSION_ON_WINDOWS', /Linux home/],
   ['a project on the Windows side, and no daemon', f => { DOWN(f); f.claude.entries[0].cwd = '/mnt/c/app'; }, 'SESSION_ON_WINDOWS', /Linux home/],
+  ['a Pi project on the Windows side, and no daemon', f => { DOWN(f); f.pi = [{ pid: 6, harness: 'pi', live: true, cwd: '/mnt/c/abc' }]; }, 'SESSION_ON_WINDOWS', /Linux home/],
   ['a relative socket setting', f => { f.socketSetting = 'x.sock'; }, 'SOCKET_SETTING_RELATIVE', /full path/],
   // Codex opens but stays unlinked.
   ['a Codex around the proxy', f => { f.codex.windows = [{ pid: 55, to: 'nowhere' }]; }, 'CODEX_BYPASS', /agent-link codex resume/],
@@ -93,6 +97,7 @@ const SYMPTOMS = [
   ['tools of another install', f => { Object.assign(f.codex, managed, { entryScript: true, entry: entry({ transport: { ...entry().transport, args: ['/opt/other/dist/mcp.js'] } }) }); }, 'MCP_OTHER_INSTALL', /agent-link templates/],
   ['the command of another install', f => { Object.assign(f.codex, managed, { entryScript: true, entry: entry({ transport: { ...entry().transport, command: '/opt/older/bin/agent-link-mcp', args: [] } }) }); }, 'MCP_OTHER_INSTALL', /agent-link templates/],
   ['that command with a script it ignores', f => { Object.assign(f.codex, managed, { entryScript: true, entry: entry({ transport: { ...entry().transport, command: '/opt/older/bin/agent-link-mcp' } }) }); }, 'MCP_OTHER_INSTALL', /agent-link templates/],
+  ['tools of another install behind an option of Node', f => { Object.assign(f.codex, managed, { entryScript: true, entry: entry({ transport: { ...entry().transport, args: ['-r', 'node:fs', '/opt/older/dist/mcp.js'] } }) }); }, 'MCP_OTHER_INSTALL', /agent-link templates/],
   ['tools that are gone', f => { Object.assign(f.codex, managed, { entryScript: false, entry: entry() }); }, 'MCP_GONE', /agent-link templates/],
   ['tools with another mailbox', f => { Object.assign(f.codex, managed, { entry: entry({ transport: { ...entry().transport, env: null } }) }); }, 'MCP_OTHER_STATE', /agent-link templates/],
   ['an unverified Codex', f => { f.codex.version = '0.177.4'; }, 'CODEX_UNTESTED', new RegExp(`@openai/codex@${good.replaceAll('.', '\\.')}`)],
@@ -117,8 +122,8 @@ test('symptoms: each is reported by its code, with an action and a way to check 
   const well = await examine(healthy()); assert.deepEqual(well.filter(x => x.level === 'warn').map(x => x.code), []);
   assert.ok(codes(well).includes('MATCHED')); assert.match(human(healthy(), well), /Nothing needs attention, and a matched request and reply is on record\.$/);
   for (const [what, change, code, action, verify] of SYMPTOMS) {
-    const f = healthy(); change(f); const found = await examine(f), x = found.find(x => x.code === code);
-    assert.ok(x, `${what}: ${codes(found)}`); assert.equal(x.level, 'warn', what); assert.match(render(x.action), action, what); if (verify) assert.match(render(x.verify), verify, what);
+    const f = healthy(); change(f); const found = await examine(f), [first] = [code].flat(), x = found.find(x => x.code === first);
+    for (const c of [code].flat()) assert.ok(codes(found).includes(c), `${what}: ${c}: ${codes(found)}`); assert.equal(x.level, 'warn', what); assert.match(render(x.action), action, what); if (verify) assert.match(render(x.verify), verify, what);
     for (const w of found.filter(x => x.level === 'warn')) assert.ok(render(w.action).length > 5 && render(w.verify).length > 5, `${what}: ${w.code}`);
     assert.ok(!codes(found).includes('CHECK_FAILED'), what);
   }
@@ -127,6 +132,12 @@ test('symptoms: each is reported by its code, with an action and a way to check 
   const old = await examine(past); assert.deepEqual(['MAIL_EXPIRED', 'MAIL_NOT_REDIRECTED', 'MAIL_FAILED'].map(code => old.find(x => x.code === code)?.level), ['info', 'info', 'info']); assert.equal(report(past, old).messages.all.expired, 1);
   // A Codex that was not asked is neither verified nor refused.
   const windows = healthy(); windows.programs.codex = '/mnt/c/codex'; windows.codex = { windows: [] }; const unasked = codes(await examine(windows)); assert.ok(unasked.includes('PROGRAM_ON_WINDOWS') && !unasked.includes('CODEX_READY'), unasked);
+  // What could not be looked at is said, and never counts as fine.
+  for (const [what, change, code] of [
+    ['no daemon', DOWN, 'NOT_CHECKED'], ['no process list', f => { delete f.codex.windows; }, 'CODEX_WINDOWS_UNKNOWN'], ['an address, and no daemon', f => { DOWN(f); f.codex.windows = [{ pid: 9, to: 'unknown' }]; }, 'CODEX_WINDOWS_UNKNOWN'],
+    ['a program that is not known', f => { Object.assign(f.codex, managed, { entry: entry({ transport: { ...entry().transport, command: 'npx' } }) }); }, 'MCP_NOT_KNOWN'], ['settings', f => { f.claude.settings = [{ file: user, managed: false, project: false, denied: [], error: true }]; }, 'CLAUDE_SETTINGS_UNREADABLE'],
+    ['the list of sessions', f => { f.claude.unread = ['/home/u/.claude/sessions']; }, 'CLAUDE_UNREADABLE'], ['a joined session without a folder', f => { f.endpoints = [SERVICE, { ...CL, cwd: '?' }, CX]; }, 'CLAUDE_FOLDER_UNKNOWN'],
+  ]) { const f = healthy(); change(f); const found = await examine(f), text = human(f, found); assert.equal(found.find(x => x.code === code)?.level, 'unknown', what); assert.match(text, /could not be made \(marked \?\)/, what); assert.ok(!codes(found).includes(/CLAUDE|settings|list/.test(what + code) && !/CODEX|MCP|NOT/.test(code) ? 'CLAUDE_JOINED' : 'CODEX_READY') , `${what}: ${codes(found)}`); assert.ok(report(f, found).not_checked > 0); }
   // Only informed about: nothing to do, or nothing wrong.
   const f = healthy(); f.mail = [mail(3, CX, CL, { state: 'queued' }), mail(4, CL, CX)]; f.codex.windows.push({ pid: 9, to: 'elsewhere' });
   const found = await examine(f); assert.deepEqual(found.filter(x => x.level === 'warn'), []);
@@ -149,9 +160,10 @@ test('symptoms: the exact sessions, the states of a message, the inbound policy 
   assert.equal(policy(s(user, 'accept'), project('refuse')), 'refuse'); assert.equal(policy(s(user, 'refuse'), project('accept')), 'refuse');
   assert.equal(policy(s('/m', 'accept', { managed: true }), s(user, 'refuse')), 'accept'); assert.equal(policy(), undefined);
   assert.equal(inbound([project('refuse')], '/home/u/.claude', '/other'), undefined, 'another project');
-  const at = line => codexWindow(line.split(' '), '/s', '/s/upstream.sock');
-  assert.equal(codexWindow('codex --remote unix:///s/cx-0123456789ab -C /a'.split(' '), '/s', '/s/cx-0123456789ab'), 'nowhere', 'whatever the server behind the proxy is called');
-  assert.deepEqual(['codex --remote unix:///s/cx-0123456789ab -C /a hi', 'codex --remote unix:///s/upstream.sock -C /a', 'codex --remote=unix:///s/other.sock', '/opt/bin/codex resume --remote unix:///s/codex.sock', 'node /x/bin/codex', 'codex -m o3 fix it', 'codex --remote ws://h', 'codex --no-daemon', 'codex app-server --listen x', 'codex exec hi', 'codex --version', 'vim codex', 'node server.js'].map(at),
+  const PROXY = '/s/cx-0123456789ab', at = (line, proxies = ['/s/codex.sock', PROXY], backend = '/s/upstream.sock') => codexWindow(line.split(' '), proxies, backend);
+  // Its name says nothing about a socket: the daemon's record does, and without a daemon only the server behind it is known.
+  assert.deepEqual([at(`codex --remote unix://${PROXY}`, ['/s/codex.sock']), at(`codex --remote unix://${PROXY}`, undefined, PROXY), codexWindow(['codex', '--remote', `unix://${PROXY}`], undefined, '/other'), codexWindow(['codex', '--remote', `unix://${PROXY}`]), codexWindow(['codex', 'hello'])], ['elsewhere', 'nowhere', 'unknown', 'unknown', 'nowhere']);
+  assert.deepEqual(['codex --remote unix:///s/cx-0123456789ab -C /a hi', 'codex --remote unix:///s/upstream.sock -C /a', 'codex --remote=unix:///s/other.sock', '/opt/bin/codex resume --remote unix:///s/codex.sock', 'node /x/bin/codex', 'codex -m o3 fix it', 'codex --remote ws://h', 'codex --no-daemon', 'codex app-server --listen x', 'codex exec hi', 'codex --version', 'vim codex', 'node server.js'].map(line => at(line)),
     ['here', 'nowhere', 'elsewhere', 'here', 'nowhere', 'nowhere', 'elsewhere', 'nowhere', undefined, undefined, undefined, undefined, undefined]);
 });
 
@@ -159,7 +171,9 @@ test('symptoms: what is on disk and in the process list reaches doctor', async t
   const c = computer(t); mkdirSync(c.at('work/.claude'), { recursive: true }); mkdirSync(c.at('cc/sessions'), { recursive: true });
   await claude(c, 'reviewer', { cwd: c.at('work') }); const run = cli(c, { CLAUDE_CONFIG_DIR: c.at('cc') }), checks = async () => JSON.parse((await run('doctor', '--json')).out);
   writeFileSync(c.at('work/.claude/settings.local.json'), JSON.stringify({ crossSessionInbound: 'refuse', permissions: { deny: ['ListAgents', 'Bash(rm *)'] } }));
-  writeFileSync(c.at('cc/sessions', `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: 'x', entrypoint: 'cli' }));
+  writeFileSync(c.at('cc/sessions', `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: 'x', entrypoint: 'cli' })); // no folder
+  writeFileSync(c.at('cc/settings.json'), JSON.stringify({ crossSessionInbound: 'refuse', permissions: { deny: ['SendMessage'] } }));
+  const down = codes((await checks()).checks); for (const code of ['CLAUDE_OTHER_CONFIG', 'CLAUDE_REFUSES', 'CLAUDE_TOOLS_DENIED', 'CLAUDE_FOLDER_UNKNOWN', 'NOT_CHECKED']) assert.ok(down.includes(code), `without a daemon, ${code}: ${down}`);
   assert.equal((await c.ensure()).code, 0);
   // A Codex in a terminal of its own, opened without agent-link.
   mkdirSync(c.at('fake')); writeFileSync(c.at('fake/codex'), '#!/usr/bin/env node\nsetInterval(() => {}, 1e3);\n'); chmodSync(c.at('fake/codex'), 0o755);
@@ -169,6 +183,16 @@ test('symptoms: what is on disk and in the process list reaches doctor', async t
   const found = await until('the window is seen', async () => { const r = await checks(); return codes(r.checks).includes('CODEX_BYPASS') && r; });
   for (const code of ['CLAUDE_REFUSES', 'CLAUDE_TOOLS_DENIED', 'CLAUDE_OTHER_CONFIG']) assert.ok(codes(found.checks).includes(code), `${code}: ${codes(found.checks)}`);
   assert.equal(found.codex.server, 'managed'); assert.ok(codes(found.checks).includes('MCP_MISSING'), 'codex.backend is set, and that Codex has no entry');
+});
+
+test('symptoms: a window on the server behind the proxy is named without a daemon too, whatever that server is called', async t => {
+  const c = computer(t), sock = c.at('s/cx-0123456789ab'); writeFileSync(c.at('s/config.json'), JSON.stringify({ grok: false, codex: { backend: sock } }));
+  mkdirSync(c.at('fake')); writeFileSync(c.at('fake/codex'), '#!/usr/bin/env node\nsetInterval(() => {}, 1e3);\n'); chmodSync(c.at('fake/codex'), 0o755);
+  const seen = async (address, code) => {
+    const pty = spawn('python3', ['scripts/terminal.py', c.at('t/screen'), c.at('fake/codex'), '--remote', `unix://${address}`, '-C', c.root], { stdio: ['pipe', 'ignore', 'inherit'] }), gone = new Promise(r => pty.once('exit', r));
+    try { await until(code, async () => { const r = JSON.parse((await cli(c)('doctor', '--json')).out), x = r.checks.find(x => x.code === code); return x && /process \d/.test(x.title); }); } finally { pty.kill('SIGTERM'); await Promise.race([gone, sleep(3000)]); pty.kill('SIGKILL'); }
+  };
+  await seen(sock, 'CODEX_BYPASS'); await seen(c.at('s/cx-ba9876543210'), 'CODEX_WINDOWS_UNKNOWN');
 });
 
 test('symptoms: Claude Code\'s settings are not held against a Pi session', async t => {
@@ -256,19 +280,23 @@ test('restart: a socket setting that belongs to another daemon stops neither', a
   assert.equal((await cli(a, { AGENT_LINK_SOCKET: b.at('s/tools.sock') })('restart')).code, 1); assert.deepEqual(pids(), [undefined, before[1]]);
 });
 
-test('logs: the latest errors, without folders, names or what is quoted', async t => {
-  const c = computer(t), run = cli(c); await claude(c, 'zebra-review'); assert.equal((await c.ensure()).code, 0);
-  assert.match((await run('logs')).out, /^No errors/); await until('Claude joins', async () => (await c.owner('status')).agents.claude === 1);
-  const bad = text => { try { JSON.parse(text); } catch (error) { return String(error); } };
+test('logs: the latest errors of this version, redacted; what an earlier one wrote is counted and named, never shown', async t => {
+  const c = computer(t), run = cli(c), bad = text => { try { JSON.parse(text); } catch (error) { return String(error); } };
+  // As an earlier version left it: a quoted name with a line break, then something that looks like an entry of today.
+  const old = ['Error: ENOENT: no such file or directory, open \'/srv/a', "2026-12-26T10:00:00.000Z zebra'", 'Error: database is locked', 'agent-linkd listening on /x', ''].join('\n'); writeFileSync(c.at('s/daemon.log'), old);
+  const never = await run('logs'); assert.match(never.out, /has not run here yet/); assert.ok(never.err.includes(`3 earlier lines in ${c.at('s/daemon.log')} are from before this version and not shown here`), never.err);
+  await claude(c, 'zebra-review'); assert.equal((await c.ensure()).code, 0); assert.ok(readFileSync(c.at('s/daemon.log'), 'utf8').startsWith(old), 'left as it is');
+  const calm = await run('logs'); assert.match(calm.out, /^No errors since this version/); assert.match(calm.err, /3 earlier lines/); await until('Claude joins', async () => (await c.owner('status')).agents.claude === 1);
   const errors = ['Error: first', 'Error: ENOENT, open /srv/zebra project/a file', bad('bad\nzebra'), bad('bad"\nError: zebra'), bad('bad"name'), 'spawn zebra: Codex zebra-review left', `Error at ${c.at('s/tools.sock')} again`];
-  appendFileSync(c.at('s/daemon.log'), errors.map(e => logLine(e) + '\n').join('') + 'Error: zebra of an older daemon\n');
-  const { out } = await run('logs', '--lines', '6');
-  assert.doesNotMatch(out, /zebra|first/); assert.ok(!out.includes(c.root)); assert.equal(out.match(/Unexpected token/g).length, 3); assert.match(out, /^ {2}\d{4}-\d\d-\d\dT\S+Z SyntaxError: /m);
-  for (const part of ['Error: ENOENT, open /… <rest left out>', 'spawn <worker>: Codex claude-1 left', 'Error at <state>/tools.sock again', '1 line not shown']) assert.ok(out.includes(part), `${part}: ${out}`);
+  appendFileSync(c.at('s', ERRORS), errors.map(e => logLine(e) + '\n').join(''));
+  const { out, err } = await run('logs', '--lines', '6');
+  assert.doesNotMatch(out, /zebra|first|locked/); assert.ok(!out.includes(c.root)); assert.equal(out.match(/Unexpected token/g).length, 3); assert.match(out, /^ {2}\d{4}-\d\d-\d\dT\S+Z SyntaxError: /m); assert.match(err, /3 earlier lines/); assert.doesNotMatch(err, /zebra/);
+  for (const part of ['Error: ENOENT, open /… <rest left out>', 'spawn <worker>: Codex claude-1 left', 'Error at <state>/tools.sock again']) assert.ok(out.includes(part), `${part}: ${out}`);
   assert.equal((await run('logs', '--lines', 'x')).code, 1);
-  // What the daemon itself writes is such an entry, also when it cannot start; the one who starts it gets the reason without the time.
+  // What the daemon itself says is there, also when it cannot start, and standard error has it as before.
   await c.owner('daemon.stop', { force: true }); await until('it is gone', () => !c.record()); writeFileSync(c.at('s/config.json'), '{\nzebra');
-  const failed = await c.ensure(); assert.equal(failed.code, 1); assert.match(failed.stderr, /did not start: SyntaxError/); const last = await run('logs', '--lines', '1'); assert.match(last.out, /Z SyntaxError: /); assert.doesNotMatch(last.out, /zebra/);
+  const failed = await c.ensure(); assert.equal(failed.code, 1); assert.match(failed.stderr, /did not start/); const last = await run('logs', '--lines', '1'); assert.match(last.out, /Z SyntaxError: /); assert.doesNotMatch(last.out, /zebra/); assert.match(last.err, /3 earlier lines/);
+  assert.equal(lstatSync(c.at('s', ERRORS)).mode & 0o777, 0o600);
 });
 
 // ---- 5. The live test ------------------------------------------------------------------------------------------------------------
@@ -350,7 +378,7 @@ test('report: one function decides what is shown of a name, a folder, foreign te
     ['<state>/tools.sock', '<state>/…', '<claude config>/settings.json', '~/…', '/…', '/mnt/…', '/usr/bin/codex', '/…', '/tmp/cc-socks-501', '…']);
   assert.equal(s('log', 'Error: open ~/a b/c d'), 'Error: open ~/… <rest left out>'); assert.equal(s('log', 'the user u and reviewer'), 'the user <user> and claude-1');
   assert.equal(s('log', 'mail me@example.org or see https://x.example/y'), 'mail <address> or see <link>'); assert.equal(s('log', 'half a "quote'), 'half a "…');
-  const at = new Date(NOW), z = at.toISOString(); assert.deepEqual(redactLog([logLine('Error: a "b\nError: secret', at), logLine('Error: c\r\nsecret', at), 'Error: secret', logLine('Error: d', at)], k), { others: 1, entries: [`${z} Error: a "…`, `${z} Error: c <rest left out>`, `${z} Error: d`] });
+  const at = new Date(NOW), z = at.toISOString(); assert.deepEqual(redactLog([logLine('Error: a "b\nError: secret', at), logLine('Error: c\r\nsecret', at), logLine('Error: d', at), ''], k), [`${z} Error: a "…`, `${z} Error: c <rest left out>`, `${z} Error: d`]);
   assert.equal(render(['a', { kind: 'name', value: 'x\u001b[2Jy' }]), 'ax [2Jy', 'nothing drives the terminal');
 });
 

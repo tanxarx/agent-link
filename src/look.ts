@@ -30,6 +30,19 @@ export function text(file: string, max = LIMIT): string | undefined {
     return buffer.subarray(0, readSync(fd, buffer, 0, size, s.size - size)).toString('utf8');
   } finally { closeSync(fd); }
 }
+/** The first line of a file, when it is a JSON object. */
+export function first(file: string): any | undefined {
+  try { const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK); try { const b = Buffer.alloc(1024), v = JSON.parse(b.subarray(0, readSync(fd, b, 0, 1024, 0)).toString('utf8').split('\n')[0]); return v && typeof v === 'object' ? v : undefined; } finally { closeSync(fd); } } catch { return; }
+}
+export const size = (file: string): number => { try { return statSync(file).size; } catch { return 0; } };
+/** How many lines that matter are in the first `bytes` of a file (64 MiB at most). */
+export function count(file: string, bytes: number, matters: (line: string) => boolean): number {
+  let fd: number; try { fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK); } catch { return 0; }
+  try {
+    const s = fstatSync(fd); if (!s.isFile()) return 0;
+    const buffer = Buffer.alloc(Math.min(s.size, bytes, 64 << 20)); return buffer.subarray(0, readSync(fd, buffer, 0, buffer.length, 0)).toString('utf8').split('\n').filter(matters).length;
+  } finally { closeSync(fd); }
+}
 /** A JSON object; `error` when the file is there and is not one. */
 export function json(file: string): { value?: any; error?: true } {
   try {
@@ -42,7 +55,9 @@ export const readable = (file: string): boolean => { try { return text(file, 1) 
 export const admitted = (state: string) => readAdmitted(admittedFile(state));
 /** What this agent-link was built from. */
 export const build = ownBuild;
-export const names = (dir: string): string[] => { try { return readdirSync(dir); } catch { return []; } };
+/** Undefined when a folder is there and cannot be read. */
+export const list = (dir: string): string[] | undefined => { try { return readdirSync(dir); } catch (e) { return ['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '') ? [] : undefined; } };
+export const names = (dir: string): string[] => list(dir) ?? [];
 export function folder(dir: string): { directory: boolean; mine: boolean; private: boolean } | undefined {
   try { const s = lstatSync(dir); return { directory: s.isDirectory(), mine: s.uid === uid, private: !(s.mode & 0o077) }; } catch { return; }
 }
@@ -67,10 +82,10 @@ export async function entry(bin: string): Promise<any | undefined> {
   const r = await run(bin, ['mcp', 'get', 'agent-link', '--json'], 20_000, { ...process.env, [PROBE]: '1' });
   try { return r.code === 0 ? JSON.parse(r.stdout) : undefined; } catch { return; }
 }
-/** This user's processes that have a terminal, by command line (words split at spaces on macOS, where `ps` does not say more). */
-export function terminals(): { pid: number; parent: number; words: string[] }[] {
+/** This user's processes that have a terminal, by command line (words split at spaces on macOS, where `ps` does not say more). Undefined when the list cannot be had. */
+export function terminals(): { pid: number; parent: number; words: string[] }[] | undefined {
   try {
-    if (process.platform === 'linux') return names('/proc').filter(f => /^\d+$/.test(f)).flatMap(f => {
+    if (process.platform === 'linux') return list('/proc')?.filter(f => /^\d+$/.test(f)).flatMap(f => {
       try {
         if (lstatSync(`/proc/${f}`).uid !== uid || !Number(procFile(f, 'stat').replace(/^.*\) /s, '').split(' ')[4])) return [];
         return [{ pid: Number(f), parent: readStat(Number(f))?.parent ?? 0, words: procFile(f, 'cmdline').split('\0').slice(0, -1) }];
@@ -80,7 +95,7 @@ export function terminals(): { pid: number; parent: number; words: string[] }[] 
       const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
       return m && !m[3].startsWith('?') ? [{ pid: Number(m[1]), parent: Number(m[2]), words: m[4].split(/\s+/) }] : [];
     });
-  } catch { return []; }
+  } catch { return; }
 }
 /** /proc files say that they are empty. */
 function procFile(pid: string, file: string): string {
