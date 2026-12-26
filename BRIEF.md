@@ -59,6 +59,9 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
   more. The limit is 10 minutes. The "about a minute" is counted from the end of the old server: without a running turn a window is back in
   seconds, and behind a long turn it waits for that turn. Codex gives up reconnecting after about 100 s and then needs one Enter. A limit
   of one minute would avoid that and cut off every longer turn; the owner can choose it (`LINGER_MS` in `src/app-server.ts`).
+- #10 is about a Codex that can be linked. If Codex is replaced in place by an untested release while a window is open, and its server
+  has to start again, #3 and the constraint "never open an unlinked session" decide: nothing is started, and the reason is logged. With
+  Codex's own installer the old release stays on disk, and the window goes on with it.
 
 ## Decisions
 - D6 (2026-12-26, rev 6): orchestrating session's direction — the pull request goes to `main`, since #43 is merged. Nothing else changed.

@@ -263,21 +263,25 @@ export class Codex implements Adapter {
     const folder = await mkdtemp(`${dirname(path)}/.`), bound = join(folder, 's'), own = await lstat(folder); let made: Made | undefined;
     try {
       await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(bound, resolve); });
+      const { ino, birthtimeMs } = lstatSync(bound); made = { ino, birthtimeMs };
       await chmod(bound, 0o600);
-      const { ino, birthtimeMs } = await lstat(bound); made = { ino, birthtimeMs };
       await record?.(path, made); // first: a daemon that is killed in between would leave a socket that its successor cannot place
       await link(bound, path);
       return { server, bound, made };
-    } catch (error) { server.close(); throw error; }
+    } catch (error) { this.letGo(server, bound, made); throw error; }
     finally { await removeMade(bound, made); await removeMade(folder, own); }
   }
-  /** Node removes the name it bound when a server closes. That name is gone since `serve`, so a file there now is somebody
-   * else's: then the server is only let go, and false comes back. The path itself goes if it is still this socket. */
+  /** Closes a server. Node then removes the name it bound, whatever is there by now: if that is somebody else's file, the server is
+   * only let go, and false comes back. */
+  private letGo(server: Server, bound: string, made?: Made): boolean {
+    const now = lstatSync(bound, { throwIfNoEntry: false }), other = now && made && (now.ino !== made.ino || now.birthtimeMs !== made.birthtimeMs);
+    if (other) { server.unref(); this.diagnostic(`left ${bound} alone: it is not agent-link's`); } else server.close();
+    return !other;
+  }
   private async shut(path: string, { server, bound, made }: Open): Promise<boolean> {
-    const taken = lstatSync(bound, { throwIfNoEntry: false }) !== undefined;
-    if (taken) { server.unref(); this.diagnostic(`left ${bound} alone: it is not agent-link's`); } else server.close();
+    const closed = this.letGo(server, bound, made);
     await removeOwnedSocket(path, made.ino, made.birthtimeMs);
-    return !taken;
+    return closed;
   }
   private attach(tunnel: Tunnel, socket: Socket) {
     const { downstream, upstream } = tunnel; this.tunnels.add(tunnel);

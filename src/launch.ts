@@ -6,7 +6,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { admittedFile, admittedRange, codexAdmitted, readAdmitted } from './admitted.js';
 import { linkedArgs, planCodex } from './codex-args.js';
 import { codexDaemonEnv, ownServerEnv, PROBE } from './codex-env.js';
-import { serverVersion } from './codex-server.js';
+import { programVersion, serverVersion } from './app-server.js';
 import { configuration } from './config.js';
 import { call } from './ipc.js';
 import { stateDir, toolSocket } from './paths.js';
@@ -25,10 +25,9 @@ export async function findCodex(): Promise<{ bin: string; version: string }> {
   for (const dir of new Set((process.env.PATH ?? '').split(':').map(d => resolve(d || '.')))) {
     const bin = join(dir, 'codex');
     try { if (!statSync(bin).isFile()) continue; accessSync(bin, constants.X_OK); } catch { continue; }
-    const { out, err } = await run(bin, ['--version'], { ...process.env, [PROBE]: '1' });
-    const version = /^codex-cli (\d+\.\d+\.\d+\S*)$/m.exec(out)?.[1];
+    const { version, said } = await programVersion(bin, process.env);
     if (version) return { bin, version };
-    passed.push(`${bin}: ${err.trim().split('\n')[0] || 'did not answer --version as Codex does'}`);
+    passed.push(`${bin}: ${said.split('\n')[0] || 'did not answer --version as Codex does'}`);
   }
   throw new Refusal(`Codex was not found on PATH.${passed.length ? ` Passed over:\n  ${passed.join('\n  ')}` : ' Install it, then try again.'}`);
 }

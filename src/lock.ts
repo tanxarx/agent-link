@@ -1,5 +1,5 @@
 import { lstat, readFile, writeFile, unlink, rename } from 'node:fs/promises';
-import { isAbsolute, join, dirname } from 'node:path';
+import { isAbsolute, join, dirname, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { judge, observe, readStart, startSource, systemProbe, validStart, type Probe } from './identity.js';
 import { removeMade, removeOwnedSocket } from './ipc.js';
@@ -44,24 +44,24 @@ export async function acquireLock(dir: string, probe: Probe = systemProbe) {
   }
   const record = { pid: process.pid, start, owner: randomUUID(), sockets: [] as { path: string; inode: number; born: number }[] };
   await writeFile(path, JSON.stringify(record), { flag: 'wx', mode: 0o600 });
-  /** Whose record is at the path now. */
-  const owner = () => readFile(path, 'utf8').then(text => JSON.parse(text)?.owner).catch(() => undefined);
+  /** The record as this daemon wrote it last. Another file at that path, or a link, is not replaced or removed. */
+  let mine: Made = await lstat(path);
   // One at a time: two sockets recorded at once would share the temporary file.
   let last: Promise<void> = Promise.resolve();
   const add = async (socket: string, made?: Made) => {
     const { ino, birthtimeMs } = made ?? await lstat(socket);
-    record.sockets.push({ path: socket, inode: ino, born: birthtimeMs });
+    record.sockets.push({ path: resolve(socket), inode: ino, born: birthtimeMs });
     const temporary = `${path}.${record.owner}.tmp`;
     await writeFile(temporary, JSON.stringify(record), { flag: 'wx', mode: 0o600 });
-    const mine = await lstat(temporary), now = await owner();
-    if (now !== record.owner) { await removeMade(temporary, mine); throw new Error(`${path} is not this daemon's record any more, so it was left alone`); }
-    await rename(temporary, path);
+    const next = await lstat(temporary), now = await lstat(path).catch(() => undefined);
+    if (now?.ino !== mine.ino || now.birthtimeMs !== mine.birthtimeMs) { await removeMade(temporary, next); throw new Error(`${path} is not this daemon's record any more, so it was left alone`); }
+    await rename(temporary, path); mine = next;
   };
   return {
     /** `made`: the socket as whoever made it saw it, when that is known: by now the path could hold another one. */
     socket(socket: string, made?: Made) { return last = last.catch(() => {}).then(() => add(socket, made)); },
     async release() {
-      if (await owner() === record.owner) await unlink(path);
+      await removeMade(path, mine);
     },
   };
 }

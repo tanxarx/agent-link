@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Codex } from './codex.js';
 import { admittedRange, codexAdmitted } from './admitted.js';
-import { LINGER_MS, serverVersion, threads } from './app-server.js';
+import { LINGER_MS, programVersion, threads } from './app-server.js';
 import { ownServerEnv } from './codex-env.js';
 import { APIError } from './errors.js';
 import { observeAll, readStart, startSource, systemProbe } from './identity.js';
@@ -45,8 +45,8 @@ const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const still = (list: Window[]) => { const seen = list.length ? observeAll(list) : []; return list.filter((_, i) => !['absent', 'different'].includes(seen[i])); };
 
 /** Starts a keeper and with it a server. Rejects with the reason when the server does not come up. */
-async function startServer(dir: string, tools: string, { bin: named, real, version, name }: Entry, env: NodeJS.ProcessEnv, gone: (server: Server) => void): Promise<Server> {
-  const bin = real && existsSync(real) ? real : named, file = join(dir, 'codex-server.log'), log = await open(file, 'a', 0o600), from = (await stat(file)).size;
+async function startServer(dir: string, tools: string, { name }: Entry, { bin, version }: { bin: string; version: string }, env: NodeJS.ProcessEnv, gone: (server: Server) => void): Promise<Server> {
+  const file = join(dir, 'codex-server.log'), log = await open(file, 'a', 0o600), from = (await stat(file)).size;
   const set = (key: string, value: unknown) => ['-c', `mcp_servers.agent-link.${key}=${JSON.stringify(value)}`];
   // agent-link's tools come with the server, not from the user's config.toml. Nothing is pre-approved: Codex asks before it uses
   // one, as for any other server, and no approval, sandbox or hook setting is passed.
@@ -176,17 +176,17 @@ export class CodexServers {
     if (e.starting) return e.starting;
     if (this.stopped || this.closing.has(e.name) || this.entries.get(e.name) !== e) return Promise.reject(new Error('the Codex server is being ended'));
     if (e.failed && Date.now() - e.failed < 3000) return Promise.reject(undefined); // said already
-    return e.starting = startServer(this.dir, this.tools, e, e.env, server => { void this.lost(e, server); })
-      .then(async server => {
-        // The program may have been updated since the version in the entry was read. An untested one would let the window in unlinked.
-        const runs = await serverVersion(server.socket).catch(() => undefined);
-        if (!codexAdmitted(runs, this.codex.admitted)) {
-          await server.end();
-          throw new APIError('UNTESTED_VERSION', `${e.bin} is now Codex ${runs ?? 'of an unknown version'}, outside the tested ${admittedRange(this.codex.admitted)} range, so the windows of ${e.version} cannot come back to it`);
-        }
-        server.version = runs!; e.used = Date.now(); return e.server = server;
-      }).then(server => server, error => { e.failed = Date.now(); throw error; })
+    return e.starting = this.program(e).then(program => startServer(this.dir, this.tools, e, program, e.env, server => { void this.lost(e, server); }))
+      .then(server => { e.used = Date.now(); return e.server = server; }, error => { e.failed = Date.now(); throw error; })
       .finally(() => { e.starting = undefined; });
+  }
+  /** What to run for this entry, asked right before every start: the program may have been updated since the last one, and an untested
+   * release would let the window in unlinked. */
+  private async program(e: Entry): Promise<{ bin: string; version: string }> {
+    const bin = e.real && existsSync(e.real) ? e.real : e.bin, { version, said } = await programVersion(bin, e.env);
+    if (!version) throw new APIError('CODEX_SERVER_FAILED', `${bin} did not answer --version as Codex does${said ? `: ${said}` : ''}`);
+    if (codexAdmitted(version, this.codex.admitted)) return { bin, version };
+    throw new APIError('UNTESTED_VERSION', `${bin} is now Codex ${version}, outside the tested ${admittedRange(this.codex.admitted)} range, so the windows of ${e.version} cannot come back to it`);
   }
   /** A keeper ended. Its server ended too, unless the keeper was killed or the server is behind a script that ended alone: then it is used for as long as it answers, and
    * nobody ends it. */

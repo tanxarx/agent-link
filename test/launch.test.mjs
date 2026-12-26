@@ -301,6 +301,19 @@ test('only its own: closing a proxy leaves a socket that somebody put at its pat
   }
 });
 
+test('only its own: a proxy socket that cannot be put on record leaves a file that somebody put at its name', async t => {
+  const s = setup(t), m = await manager(s); let at;
+  await assert.rejects(m.codex.listen(join(s.state, 'cx-0'), async () => '', async () => {
+    at = join(s.state, readdirSync(s.state).find(f => f.startsWith('.')), 's'); rmSync(at); writeFileSync(at, 'mine'); throw new Error('no space');
+  }), /no space/);
+  assert.equal(readFileSync(at, 'utf8'), 'mine'); assert.ok(!existsSync(join(s.state, 'cx-0')));
+});
+
+test('agent-link codex: a server that starts and does not answer is said to be that', async t => {
+  const s = setup(t), mute = join(s.dir, 'mute'); writeFileSync(mute, ''); const r = await s.run('agent-link codex hi', { FAKE_MUTE: mute });
+  assert.equal(r.status, 1); assert.match(r.err, /app-server behind agent-link .* does not answer/); assert.deepEqual(s.calls('codex'), []);
+});
+
 test('owned Codex server: a proxy needs no more than a state directory it can write to', async t => {
   const s = setup(t), m = await manager(s); chmodSync(s.dir, 0o500);
   try { await m.codex.listen(join(s.state, 'cx-0'), async () => ''); } finally { chmodSync(s.dir, 0o700); }
@@ -440,19 +453,24 @@ test('owned Codex server: after an update of Codex a window keeps its release, a
   await until('linked', () => m.servers.list()[0].linked === 1); rmSync(link); symlinkSync(release('9.9.9'), link);
   await s.kill(pid); const next = await until('its own release again', () => { const [e] = m.servers.list(); return e.linked === 1 && e.pid && e.pid !== pid && e; }); assert.equal(next.version, '0.178.0');
   rmSync(join(s.dir, '0.178.0'), { recursive: true }); await s.kill(next.pid);
-  await until('the untested one was tried', () => s.calls('server').length > 2); await until('and ended', () => !keepers(s.state).length); assert.equal(m.servers.list()[0].linked, 0);
+  await sleep(4000); assert.equal(s.calls('server').length, 2, 'the untested one is not started'); assert.equal(m.servers.list()[0].linked, 0);
   await assert.rejects(m.open({}, { bin: link, version: '0.178.0' }), { code: 'UNTESTED_VERSION' }); p.kill('SIGKILL');
 });
 
 test('daemon restart: also with a socket setting outside the state directory', async t => {
-  const s = setup(t), at = { AGENT_LINK_SOCKET: join(s.dir, 't.sock') }; assert.equal((await s.run('agent-link codex hi', at)).status, 7);
-  await s.kill(s.daemon()); const r = await s.run('agent-link codex hi', at); assert.equal(r.status, 7, r.err);
+  for (const path of [undefined, './t.sock']) { // absolute, and relative to the folder it is started in
+    const s = setup(t), at = { AGENT_LINK_SOCKET: path ?? join(s.dir, 't.sock') }; assert.equal((await s.run('agent-link codex hi', at)).status, 7);
+    await s.kill(s.daemon()); const r = await s.run('agent-link codex hi', at); assert.equal(r.status, 7, r.err);
+  }
 });
 
 test('only its own: a daemon does not write over a record that somebody else put in place of its own', async t => {
   const s = setup(t), file = join(s.state, 'daemon.json'), lock = await acquireLock(s.state); rmSync(file); writeFileSync(file, 'mine');
   await assert.rejects(lock.socket(join(s.state, 'x'), { ino: 1, birthtimeMs: 1 }), /not this daemon's record any more/); await lock.release();
   assert.equal(readFileSync(file, 'utf8'), 'mine'); assert.deepEqual(readdirSync(s.state).filter(f => f.endsWith('.tmp')), []);
+  // A link to the record is not the record.
+  rmSync(file); s.first.push(() => rmSync(file, { force: true })); const next = await acquireLock(s.state); renameSync(file, file + '.moved'); symlinkSync(file + '.moved', file);
+  await assert.rejects(next.socket(join(s.state, 'x'), { ino: 1, birthtimeMs: 1 }), /not this daemon's record any more/); await next.release(); assert.equal(readlinkSync(file), file + '.moved'); rmSync(file); // it names this process
 });
 
 test('owned Codex server: its name follows account and version', async t => {

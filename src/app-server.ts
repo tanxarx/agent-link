@@ -1,5 +1,13 @@
+import { execFile } from 'node:child_process';
+import { PROBE } from './codex-env.js';
 import { RPC } from './rpc.js';
 import { version as own } from './version.js';
+
+/** The version of a Codex program, if that is what `bin` is: it answers `--version` as Codex does. `said`: what it said instead. A
+ * script that leads back to `agent-link codex` ends at once (PROBE). */
+export const programVersion = (bin: string, env: NodeJS.ProcessEnv): Promise<{ version?: string; said: string }> => new Promise(done =>
+  execFile(bin, ['--version'], { env: { ...env, [PROBE]: '1' }, encoding: 'utf8', timeout: 60_000 }, (error, out, err) =>
+    done({ version: /^codex-cli (\d+\.\d+\.\d+\S*)$/m.exec(out)?.[1], said: (err || (error && typeof error.code !== 'number' ? String(error) : '')).trim() })));
 
 /** What agent-link asks a Codex app-server, over its socket or through a proxy in front of it. Nothing here changes a session. */
 async function ask<T>(socket: string, question: (rpc: RPC, hello: any) => Promise<T>): Promise<T> {
