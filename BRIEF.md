@@ -2,7 +2,7 @@
 **Build**: b-20261226-reversible-setup-and-one-5352
 **Format**: 1
 **Started**: 2026-12-26 · **Owner's words**: "go ahead … let it implement all of the things" and "keep going, use more sub agents if needed"
-**Intent revision**: 1
+**Intent revision**: 2
 **Source**: ~/Projects/mac-setup/agent-link/agent-link-release-plan.md @ 6c20980e3e7678ae0441d212195e59cdacde7bfe
 
 ## Goal
@@ -27,6 +27,7 @@ without losing settings or messages, and each agent that receives a request is t
    the install it belongs to and what to do, and changes none of them. While a LaunchAgent, or on Linux a systemd user
    unit, is installed that starts the daemon on this state directory, uninstall names it, its file and the commands that remove it, exits with 1
    and changes nothing.
+   (superseded by #8, 2026-12-26: the owner accepted that a unit which only refers to agent-link's daemon stops uninstall too, "accept")
 5. Given `CODEX_HOME` or `CLAUDE_CONFIG_DIR`, when the daemon starts or setup runs, then the default Codex background socket, Claude's session
    list, Claude's instructions and the block of #7 are under those folders; paths set in agent-link's `config.json` still win. A relative
    `AGENT_LINK_SOCKET` means the folder of the command that reads it first: agent-link's tools reach the daemon from a program in another
@@ -39,6 +40,12 @@ without losing settings or messages, and each agent that receives a request is t
    for approval. With `--approve-tools` as well, the block approves agent-link's own tools in advance, and the plan says what that allows. If
    Codex has an entry already, none is added. If the user's own `config.json` does not say which Codex server to use, setup explains that,
    exits with 1 and changes nothing. Uninstall takes the block out if it is unchanged, and leaves the rest of the file as it is.
+8. Given an earlier install (a checkout whose LaunchAgent, zsh function, skill links and Codex entry use this state directory, or a running
+   daemon of another install or with another Codex server than this setup means), when setup runs from the new package, then it names each with
+   the install it belongs to and what to do, and changes none of them. While a LaunchAgent, or on Linux a systemd user unit, is installed that starts
+   the daemon on this state directory, or that names agent-link or its daemon and is not in the plain form that agent-link writes, uninstall names it, its
+   file and the commands that remove it, exits with 1 and changes nothing, also if it never starts the daemon, like a job that only copies
+   `daemon.js`. (replaces #4, 2026-12-26)
 
 ## Constraints
 - Setup and uninstall change or remove only what the manifest says agent-link wrote and what is still identical to that. Everything else is left
@@ -50,6 +57,8 @@ without losing settings or messages, and each agent that receives a request is t
   outside them. No live model turns.
 - Works on macOS and Ubuntu.
 - Authorized: push `build/rel-4-setup` and open its pull request (the owner's standing rule for build branches).
+- Authorized: push and open that pull request with narrow review findings open, each filed as a GitHub issue and listed there; real breaks are fixed
+  first, and this is the last round ("1, accept cap").
 
 ## Exclusions
 - `doctor`, `status` changes, `logs`, `restart`, `test` (step 5), the README rewrite, the Codex keeper, version compatibility, Linux workers.
@@ -60,7 +69,12 @@ without losing settings or messages, and each agent that receives a request is t
 - uninstall leaves the state directory with the messages, logs and whatever the user put there.
 
 ## Decisions
-- none
+- D1 (2026-12-26, rev 2): owner, "1, accept cap", passed on by the orchestrating session. "1", simplify: uninstall rules a service out only in the plain form
+  that agent-link writes (a direct command, one literal state directory, no HOME of its own); anything else that names the daemon stops it, and it
+  says which and why; the shell reader goes; only the copies that the plan listed are deleted, and an unreadable one counts as changed; the tests' guard
+  follows links. The cost he was told: a hand-edited LaunchAgent or unit has to be removed by its owner first. `--delete-mailbox` stays.
+- D2 (2026-12-26, rev 2): owner, "accept": a job that only refers to the daemon stops uninstall (F19). #8 replaces #4: all of #4, with this added.
+- D3 (2026-12-26, rev 2): owner, "cap": see the authorization under Constraints.
 
 ## Working notes
 - The previous brief (`b-20261226-one-launcher-for-linked-af17`, step 3) has the outcome `incomplete` and was closed by the owner's cap. It was
@@ -92,6 +106,8 @@ without losing settings or messages, and each agent that receives a request is t
   its own); anything else that names the daemon is "cannot tell", so the shell parser goes (F21, F22); the last systemd setting counts (F20);
   (3) the guard resolves links as `test/guard.mjs` does (F23). F19 is the direction for F15-F17 taken literally (a job that only copies the daemon's file refers to it):
   the owner accepts it, or example 4 has to say so.
+- Resumed on D1-D3, last round. Stages: services, copies, guard, checks, full review, sort its findings, Finish, push, pull request, CI, connector.
+  A systemd unit that sets the state directory twice is "not plain", as the orchestrating session listed it; so "the last setting counts" has no case left.
 
 ## Earlier finish: incomplete (2026-12-26)
 **Outcome**: incomplete
@@ -156,7 +172,7 @@ Review verify: BLOCK — 8 unresolved (5 not fixed, 3 new from the fixes; ids: F
 Review verify: BLOCK — 6 unresolved (2 not fixed, 4 new from the fixes; ids: F4, F10, F15, F16, F17, F18; latest fixes 6c6c6c8..4fd134d)
 Fixed: F1, F8, F9, F13 (a TOML reader decides), F2 (what is on disk counts), F3, F14 (services), F5, F6, F7 (refused before a change), F11 (test guard), F12 (exact undo).
 
-## Finish
+## Earlier finish: incomplete (2026-12-26, second stop)
 **Outcome**: incomplete
 **Candidate**: a3f841a4fda0
 **Intent**: 03783856f8f6 (revision 1)
