@@ -13,7 +13,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Codex } from '../dist/codex.js';
 import { CodexServers } from '../dist/codex-server.js';
 import { readStart } from '../dist/identity.js';
-import { call, createFile, listen, removeMade, socketFits } from '../dist/ipc.js';
+import { call, createFile, listen, openSocket, removeMade, socketFits } from '../dist/ipc.js';
 import { endOwn, signalOwn } from './own.mjs';
 import { linux, notOnLinux } from './platform.mjs';
 import { chooseServer } from '../dist/launch.js';
@@ -415,10 +415,32 @@ test('daemon restart: the daemon\'s own socket is on record before it appears', 
   assert.equal(lstatSync(path).ino, recorded.ino); assert.equal(await call(path, { method: 'x' }), 'ok'); await open.shut(); await open.over; assert.deepEqual(readdirSync(s.state).filter(f => f !== 'config.json'), []);
 });
 
+test('only its own: a socket that is replaced while it is made is not published, changed or removed', async t => {
+  const { createServer } = await import('node:net');
+  for (const when of ['listening', 'recording']) {
+    const s = setup(t), path = join(s.state, 'x.sock'), server = createServer(); let at;
+    const replace = () => { at = join(s.state, readdirSync(s.state).find(f => f.startsWith('.')), 's'); rmSync(at); writeFileSync(at, 'mine', { mode: 0o644 }); };
+    if (when === 'listening') server.prependOnceListener('listening', replace);
+    await assert.rejects(openSocket(server, path, async () => { if (when === 'recording') replace(); }), /is not agent-link's socket any more/, when);
+    assert.equal(readFileSync(at, 'utf8'), 'mine'); assert.equal(lstatSync(at).mode & 0o777, 0o644); assert.ok(!existsSync(path));
+  }
+});
+
+test('agent-link codex: a socket setting may be as long as the system allows, however short its name', async t => {
+  const s = setup(t), max = linux ? 107 : 103, deep = join(s.dir, 'd'.repeat(max - s.dir.length - 3)); mkdirSync(deep, { mode: 0o700 });
+  const r = await s.run('agent-link ensure', { AGENT_LINK_SOCKET: join(deep, 't') }); assert.equal(r.status, 0, r.err); assert.equal(lstatSync(join(deep, 't')).mode & 0o777, 0o600);
+  await call(join(deep, 't'), { method: 'status' }); assert.deepEqual(readdirSync(deep), ['t']); assert.equal((await s.run('agent-link stop')).status, 0); assert.deepEqual(readdirSync(deep), []);
+});
+
 test('agent-link stop: names a window that is not connected beside one that is', async t => {
   const s = setup(t), m = await manager(s, 60_000), hold = join(s.dir, 'hold'); writeFileSync(hold, '');
   const { proxy } = await m.open({}, { pid: terminal(s).pid }), p = tui(s, proxy, hold); s.first.push(() => p.kill('SIGKILL')); await m.open({}, { pid: p.pid });
   await until('linked', () => m.servers.list()[0].linked === 1); await until('named', async () => (await m.servers.using()).join() === '1 open Codex window');
+  // Codex as the launcher's child, as with an older Node: one window, not two.
+  const child = setup(t), held = join(child.dir, 'hold'); writeFileSync(held, '');
+  const q = spawn(join(child.bin, 'agent-link'), ['codex'], { cwd: child.work, env: { ...child.env, FAKE_TUI_HOLD: held, NODE_OPTIONS: '--import=data:text/javascript,process.execve=undefined' }, stdio: 'ignore' }); child.first.push(() => { rmSync(held, { force: true }); return new Promise(r => q.exitCode === null ? q.once('exit', r) : r()); });
+  await until('linked', async () => child.calls('codex').length && (await child.status()).codex_servers[0]?.linked === 1);
+  const using = async () => (await call(join(child.state, 'tools.sock'), { method: 'daemon.usage' })).using; await until('one', async () => (await using()).join() === '1 open Codex window without a session yet');
 });
 
 test('agent-link stop: refuses while a window is open, a turn runs or nobody can say; then ends the server too', async t => {

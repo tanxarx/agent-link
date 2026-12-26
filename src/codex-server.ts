@@ -14,6 +14,7 @@ import { APIError } from './errors.js';
 import { observeAll, readStart, startSource, systemProbe } from './identity.js';
 import { checkSocketPath, createFile, removeMade, type Made } from './ipc.js';
 import { socketAlive } from './peers.js';
+import { processes } from './procs.js';
 export { serverVersion } from './app-server.js';
 
 /** What makes a server the right one for a launch. */
@@ -264,8 +265,13 @@ export class CodexServers {
     const cut: string[] = []; this.windows = still(this.windows);
     for (const e of this.entries.values()) {
       // The daemon names the connected ones. Which these are is known by process on macOS; elsewhere only how many.
-      const all = this.of(e), pids = this.codex.pids(e.proxy);
-      const open = pids.includes(null) ? Math.max(0, all.length - pids.length) : all.filter(w => !pids.includes(w.pid)).length;
+      const all = this.of(e), pids = this.codex.pids(e.proxy); let away = all.filter(w => !pids.includes(w.pid));
+      if (pids.includes(null)) away = away.slice(0, Math.max(0, all.length - pids.length));
+      else if (away.length && pids.length) { // Codex may run as the launcher's child (src/launch.ts, become)
+        let parents = new Map<number, number>(); try { parents = processes(); } catch { /* then such a window is named twice, not left out */ }
+        const up = pids.map(pid => parents.get(pid!)); away = away.filter(w => !up.includes(w.pid));
+      }
+      const open = away.length;
       if (open) cut.push(count(open, 'open Codex window'));
       else if (e.starting || e.opening) cut.push('a Codex server that is starting');
       if (e.server) await threads(e.server.socket).then(({ working, waiting }) => {

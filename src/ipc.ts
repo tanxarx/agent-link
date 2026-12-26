@@ -1,8 +1,9 @@
 import { connect, createServer, type Server, type Socket } from 'node:net';
 import { APIError, wireError } from './errors.js';
-import { lstatSync } from 'node:fs';
-import { chmod, link, lstat, mkdir, mkdtemp, open, rmdir, unlink } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { chmodSync, linkSync, lstatSync } from 'node:fs';
+import { lstat, mkdir, mkdtemp, open, rmdir, unlink } from 'node:fs/promises';
+import { basename, dirname } from 'node:path';
 
 export async function privateDirectory(dir: string) {
   await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -27,28 +28,43 @@ export type Recorder = (path: string, made: Made) => Promise<void>;
 /** A server on a private socket. `bound`: the name it was bound to, gone since then. `shut` stops listening and removes the path, if it
  * is still this socket; `over`: when the server has closed. */
 export type Open<S extends Server = Server> = { server: S; bound: string; shut(): Promise<void>; over: Promise<void> };
-/** Has a server listen at `path`. It is bound in a folder of its own beside the path and then linked to it: a link never replaces what is
- * there, and the socket's identity is read before anybody else can reach it. `record` comes before the link: a daemon that is killed in
- * between would leave a socket that its successor cannot place. */
+/** A free name beside `path` to bind a socket to, never longer than what the system takes: in a new private folder, or for a path that
+ * leaves no room for one, a random name of the same length. */
+async function nameBeside(path: string): Promise<{ bound: string; folder?: string }> {
+  const dir = dirname(path);
+  if (Buffer.byteLength(`${dir}/.XXXXXX/s`) <= socketPathMax()) { const folder = await mkdtemp(`${dir}/.`); return { bound: `${folder}/s`, folder }; }
+  const room = Math.min(8, Buffer.byteLength(basename(path)));
+  for (let i = 0; i < 100; i++) {
+    const bound = `${dir}/${randomBytes(4).toString('hex').slice(0, room)}`;
+    if (bound !== path && !lstatSync(bound, { throwIfNoEntry: false })) return { bound };
+  }
+  throw new Error(`no free name beside ${path}; use a longer name for that socket, or an emptier folder`);
+}
+/** Has a server listen at `path`. It is bound to a name of its own beside the path and then linked to it: a link never replaces what is
+ * there. The socket's identity is read in the same step that binds it, and checked in the same step that links it, so that nothing
+ * else can be taken for it. `record` comes before the link: a daemon that is killed in between would leave a socket that its successor
+ * cannot place. */
 export async function openSocket<S extends Server>(server: S, path: string, record?: Recorder): Promise<Open<S>> {
-  const folder = await mkdtemp(`${dirname(path)}/.`), bound = `${folder}/s`, own = await lstat(folder); let made: Made | undefined;
+  const { bound, folder } = await nameBeside(path), own = folder ? await lstat(folder) : undefined; let made: Made | undefined;
   let done!: () => void; const over = new Promise<void>(resolve => { done = resolve; });
+  const here = () => lstatSync(bound, { throwIfNoEntry: false });
   /** Node removes the name it bound when a server closes, whatever is there by now. If that is somebody else's file, the server is only
    * let go. */
   const letGo = () => {
-    const now = lstatSync(bound, { throwIfNoEntry: false });
+    const now = here();
     if (now && made && differs(now, made)) { server.unref(); done(); console.error(`agent-link: left ${bound} alone: it is not agent-link's`); } else server.close(() => done());
   };
   try {
-    checkSocketPath(bound);
-    await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(bound, resolve); });
-    const { ino, birthtimeMs } = lstatSync(bound); made = { ino, birthtimeMs };
-    await chmod(bound, 0o600);
-    await record?.(path, made);
-    await link(bound, path);
-    return { server, bound, over, shut: async () => { letGo(); await removeOwnedSocket(path, ino, birthtimeMs); } };
+    const ready = new Promise<void>((resolve, reject) => { server.once('error', reject); server.once('listening', resolve); });
+    server.listen(bound); // binds at once; only the event comes later
+    if (server.listening) { const { ino, birthtimeMs } = lstatSync(bound); made = { ino, birthtimeMs }; chmodSync(bound, 0o600); }
+    await ready;
+    await record?.(path, made!);
+    const now = here(); if (!now || differs(now, made)) throw new Error(`${bound} is not agent-link's socket any more; nothing listens at ${path}`);
+    linkSync(bound, path);
+    return { server, bound, over, shut: async () => { letGo(); await removeOwnedSocket(path, made!.ino, made!.birthtimeMs); } };
   } catch (error) { letGo(); throw error; }
-  finally { await removeMade(bound, made); await removeMade(folder, own); }
+  finally { await removeMade(bound, made); if (folder) await removeMade(folder, own); }
 }
 export async function listen(socket: string, handler: (request: any) => Promise<unknown>,
   stream?: (request: any, conn: Socket) => boolean, record?: Recorder): Promise<Open> {
