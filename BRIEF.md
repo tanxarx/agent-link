@@ -43,3 +43,57 @@ attributed to its request, instead of being dropped.
 - Second full review (the intent changed): BLOCK, F1: only replaced records had that cutoff. Now every finished turn has it.
 - Issues filed: #44 (notice drained at startup), #45 (human input before the retry of an unreplaced Codex answer).
 - Verify: F1 fixed, new F2: the cutoff started before the delivery was acknowledged. It now counts only from after `deliver` has returned.
+
+## Finish
+**Outcome**: ready with limitations
+**Candidate**: 589b062756ea
+**Intent**: 5b9067a60e0a (revision 2)
+**Run**: `npm run build && node --test test/codex-answer.test.mjs test/grok-answer.test.mjs`
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | Codex: a forward that fails while the turn is replaced ends in exactly one reply; nothing runs twice; the next message is delivered | pass | `ex1` |
+| 2 | The same for Grok | pass | `ex2` |
+| 3 | Lasting failure: no flush throws, one log line per answer, each request gets its own answer | pass | `ex3` |
+| 4 | Answered, expired, left or unreadable: not forwarded, and dropped | pass | `ex4` |
+| 5 | Restart, with the notice reaching the sender | superseded → #6 | owner, 2026-12-26 |
+| 6 | Restart: not submitted again, nothing forwarded, closed as unanswered with a recorded notice | pass | `ex6` |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| ex1 | pass | 0 | 2026-12-26T03:09:55Z | 1 | 9 | current | `node --test --test-name-pattern=failed\ forward:\ a\ Codex test/codex-answer.test.mjs` |
+| ex2 | pass | 0 | 2026-12-26T03:10:04Z | 0 | 5 | current | `node --test --test-name-pattern=failed\ forward:\ a\ Grok test/grok-answer.test.mjs` |
+| ex3 | pass | 0 | 2026-12-26T03:10:04Z | 1 | 5 | current | `node --test --test-name-pattern=lasting\ failure test/codex-answer.test.mjs test/grok-answer.test.mjs` |
+| ex4 | pass | 0 | 2026-12-26T03:10:05Z | 0 | 7 | current | `node --test --test-name-pattern=kept\ answer\ dropped\\|whose\ deadline\ passes\ while test/codex-answer.test.mjs test/grok-answer.test.mjs test/router.test.mjs` |
+| ex5 | pass | 0 | 2026-12-26T02:53:41Z | 0 | 3 | STALE 0bac6cefbea1 | `node --test --test-name-pattern=restart: test/codex-answer.test.mjs test/grok-answer.test.mjs` |
+| tests | pass | 0 | 2026-12-26T03:10:06Z | 158 | 5 | current | `bash -c npm\ run\ build\ \&\&\ npm\ test` |
+| f1 | pass | 0 | 2026-12-26T02:53:22Z | 0 | 2 | STALE 0bac6cefbea1 | `node --test --test-name-pattern=whose\ deadline\ passes test/router.test.mjs` |
+| ex6 | pass | 0 | 2026-12-26T03:10:05Z | 0 | 3 | current | `node --test --test-name-pattern=restart: test/codex-answer.test.mjs test/grok-answer.test.mjs` |
+
+Source: .build/builds/b-20261226-retry-a-failed-forward-o-1e0f/checks.log — 8 check name(s) ran, 0 listed but not run, 2 stale. Current candidate: 589b062756ea.
+`ex5` and `f1` are earlier names, now covered by `ex6` and `ex4`. ex1 to ex5 each have a failing run on the code before the fix.
+
+### Tests
+- `test/codex-answer.test.mjs`, `test/grok-answer.test.mjs`: the failure test of #35 now expects the answer to arrive; added a refused store write, a lasting failure, the ends of a kept answer, an unreadable answer and a restart. Codex also has a failure before the delivery is acknowledged; a Grok turn cannot finish before that.
+- `test/router.test.mjs`: added an automatic answer whose deadline passes inside the reply's transaction.
+- `test/sqlite.mjs`: a helper that makes the real database refuse answers.
+
+### Intent changes since the brief
+- D1 (2026-12-26, rev 2): owner — "okay reword example 5": #5 superseded by #6.
+
+### Limitations
+- A Codex forward that fails before any new delivery replaced the turn is still dropped if the human types before the next flush (#45).
+- An expiry notice drained at startup may not reach its sender (#44, unchanged from `main`).
+- Kept answers live in memory only: a daemon restart drops them.
+- Only SQLite errors count as storage failures inside `Router.completed`; any other error there still ends in the "automatic answer not forwarded" notice.
+- Tested with stand-in sessions and a real SQLite file. No live Codex or Grok session was used.
+
+### Review
+**Open blockers**: none
+**Non-blocking limitations**: 1 (the review used in-memory SQLite and simulated sessions)
+- First full review: BLOCK, 3 findings: F1 fixed (an answer whose deadline passed while it was recorded), F2 settled by D1, F3 reverted (a change outside the forwarding path).
+- Second full review, needed because the intent changed: BLOCK, 1 finding: F1 fixed (an unreplaced answer had no cutoff).
+- Review verify: BLOCK, F1 fixed, 1 new: F2 fixed (the cutoff started before the delivery was acknowledged).
+- Review verify: PASS (2 of 2 finding(s) fixed; 0 broken-example, 0 regression, 0 boundary; ids: none; 1 limitation(s); codex, latest fixes 108fd14..bf628fd)
