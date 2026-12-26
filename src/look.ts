@@ -35,15 +35,6 @@ export function first(file: string): any | undefined {
   try { const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK); try { const b = Buffer.alloc(1024), v = JSON.parse(b.subarray(0, readSync(fd, b, 0, 1024, 0)).toString('utf8').split('\n')[0]); return v && typeof v === 'object' ? v : undefined; } finally { closeSync(fd); } } catch { return; }
 }
 export const size = (file: string): number => { try { return statSync(file).size; } catch { return 0; } };
-/** The lines in the first `bytes` of a file. `cut`: only the first 64 MiB were read. A line that goes on after them is marked, so it is not taken for a whole one. */
-export function head(file: string, bytes: number): { lines: string[]; cut: boolean } {
-  const none = { lines: [], cut: false }; let fd: number; try { fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK); } catch { return none; }
-  try {
-    const s = fstatSync(fd); if (!s.isFile()) return none;
-    const want = Math.min(s.size, bytes), buffer = Buffer.alloc(Math.min(want, 64 << 20)), text = buffer.subarray(0, readSync(fd, buffer, 0, buffer.length, 0)).toString('utf8');
-    return { lines: (text.endsWith('\n') || buffer.length === s.size ? text : `${text}…`).split('\n'), cut: buffer.length < want };
-  } finally { closeSync(fd); }
-}
 /** A JSON object; `error` when the file is there and is not one. */
 export function json(file: string): { value?: any; error?: true } {
   try {

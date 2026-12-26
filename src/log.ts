@@ -24,15 +24,3 @@ export function errorLog(dir: string) {
   };
   return { started: () => write(), error: (text: string) => write(logLine(text)) };
 }
-
-/** The fixed messages of agent-link and SQLite that an earlier version logged, each as the whole line. Its lines do not show where a quoted text
- * ends, so nothing is ever copied from one: a line that is exactly one of these is told in the words written here. */
-const FIXED = ['database is locked', 'database table is locked', 'database or disk is full', 'disk I/O error', 'attempt to write a readonly database', 'database disk image is malformed',
-  'unable to open database file', 'file is not a database', 'agent-linkd is already running', 'unsafe daemon ownership record', 'invalid daemon ownership record; inspect manually',
-  'daemon record changed concurrently', 'peer socket timeout; submission may be unknown'];
-const EARLIER = new Map(FIXED.map(message => [`Error: ${message}`, message]));
-/** Our words for a line of an earlier version, or undefined. The only variable part is a release: digits and dots. */
-export function recognise(line: string): string | undefined {
-  const release = /^(Codex|Grok) (\d{1,4})\.(\d{1,4})\.(\d{1,6}) not validated; native joining refused$/.exec(line);
-  return release ? `${release[1] === 'Codex' ? 'Codex' : 'Grok'} ${release.slice(2).map(Number).join('.')} not validated; native joining refused` : EARLIER.get(line);
-}
