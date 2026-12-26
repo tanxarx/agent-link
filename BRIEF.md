@@ -2,7 +2,7 @@
 **Build**: b-20261226-retry-a-failed-forward-o-1e0f
 **Format**: 1
 **Started**: 2026-12-26 · **Owner's words**: "go ahead … let it implement all of the things" and "keep going, use more sub agents if needed"
-**Intent revision**: 1
+**Intent revision**: 2
 
 ## Goal
 Fix GitHub issue #36. When the Codex or Grok adapter cannot forward a finished turn's automatic answer at the moment the
@@ -14,7 +14,8 @@ attributed to its request, instead of being dropped.
 2. The same for a Grok session.
 3. Given forwarding keeps failing, when the flush runs again and again and the session finishes its next request as well, then no flush throws, each failed answer is logged once and not on every flush, and after the failure ends each request has its own answer and no other.
 4. Given a kept answer whose request was answered explicitly, has expired, or whose session left or rejoined as a new generation, when the flush runs, then that answer is not forwarded, and a kept answer that can never be read is dropped once its request must have expired.
-5. Given the daemon restarts while an answer is still waiting to be forwarded, when it runs again, then the request is not submitted again, nothing is forwarded for it, and its sender gets the expiry notice.
+5. Given the daemon restarts while an answer is still waiting to be forwarded, when it runs again, then the request is not submitted again, nothing is forwarded for it, and its sender gets the expiry notice. (superseded by #6, 2026-12-26: the owner chose to reword it, "okay reword example 5": whether the notice reaches the sender follows the existing rules, and its loss at startup becomes its own issue)
+6. Given the daemon restarts while an answer is still waiting to be forwarded, when it runs again, then the request is not submitted again, nothing is forwarded for it, and it closes as unanswered with an expiry notice recorded; sending that notice follows the existing rules. (replaces #5, 2026-12-26)
 
 ## Constraints
 - Keep the change small and inside the forwarding path (`deliver` and `flush` in `src/codex.ts` and `src/grok.ts`, plus what they call to forward): another branch stack changes other parts of `src/codex.ts`.
@@ -30,7 +31,7 @@ attributed to its request, instead of being dropped.
 - A sender is better served by the answer a little late than by an immediate "automatic answer not forwarded" notice when the reason is a storage error. Refusals by the router's own rules (pair budget, sender gone) keep that notice and are not retried.
 
 ## Decisions
-- none
+- D1 (2026-12-26, rev 2): owner — "okay reword example 5": example 5 is superseded by #6, which promises a recorded expiry notice and not its delivery. The notice lost at startup is filed as its own issue; `src/daemon.ts` stays as it is.
 
 ## Working notes
 - Review base is the commit that adds this brief. The earlier brief (router clock, #34) had a Finish without an Outcome line.
@@ -38,7 +39,4 @@ attributed to its request, instead of being dropped.
 - `Router.completed` turned every error into an "automatic answer not forwarded" notice, storage errors included, so a failed write lost the answer without throwing. It now rethrows SQLite errors only. `flush` therefore has to catch: an error in the deferred flush was an uncaught exception, which ends the daemon.
 - Failing runs before the fix: the first run of ex1 to ex5 in the log.
 - Review: BLOCK, F1 F2 F3. F1 (deadline passing inside the reply's transaction) fixed in `Router.completed`/`send`. F3 (`contaminate` changed outside the forwarding path) reverted; so a human's next input while a failed, not yet replaced answer waits for the next flush still drops that answer.
-- **Paused on F2, decision needed.** Example 5 says that after a restart the sender "gets the expiry notice". The daemon starts with every endpoint left, and its first step expires and drains notices before discovery has rejoined anyone: a request that expires then has its notice marked sent with no message to the sender. Reproduced on this branch; `src/daemon.ts` and `drainNotices` are unchanged from `main`. Also, a Codex or Grok sender always rejoins as a new generation, and notices are never sent to a new generation, so example 5 as worded cannot hold for those senders under the existing rule.
-  - Option 1 (recommended): supersede example 5 with "the request is not submitted again, nothing is forwarded for it, and it closes as unanswered with an expiry notice recorded; sending that notice follows the existing rules", and file the startup drain as its own issue.
-  - Option 2: widen the constraint to `src/daemon.ts` and hold notices until the first discovery pass has ended. That fixes Claude and Pi senders only, so example 5 still needs new wording.
-  - Next step after the answer: record it under Decisions, bump the intent revision, rerun the checks, then a full `build-review` (a verify is refused once the intent changed), Finish, push, PR.
+- F2 (example 5 promised delivery of the expiry notice after a restart): settled by D1. A full review follows, because the intent changed.
