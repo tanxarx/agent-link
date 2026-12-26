@@ -84,10 +84,10 @@ test('README first setup: the pasted steps open a linked Codex on the default st
   assert.match(build, /^npm ci\nnpm pack\nnpm install -g \.\/tanxarx-agent-link-[\d.]+\.tgz\nagent-link --version$/m);
   const project = join(s.home, 'Projects', 'my-app'), kept = join(s.home, 'kept'); mkdirSync(kept);
   // Variables the shell may already hold, read-only: no step may depend on or act on one.
-  const run = s.paste(`readonly trial='${kept}' skills='${kept}' state='${kept}'\n` + settings + 'print "setup ended with $?"\n' + open);
+  const run = s.paste(`readonly trial='${kept}' skills='${kept}' state='${kept}'\n` + settings + 'print "setup ended with $?"\n' + claude + open);
   assert.match(run.out, /^setup ended with 0$/m);
   assert.ok(existsSync(kept));
-  const [server, tui, ...more] = s.calls().filter(c => c.kind !== 'mcp'), proxy = tui?.argv[1].slice('unix://'.length);
+  const [server, tui, ...more] = s.calls().filter(c => !['mcp', 'claude'].includes(c.kind)), proxy = tui?.argv[1].slice('unix://'.length);
   assert.deepEqual([server?.kind, tui?.kind, more], ['server', 'codex', []], run.err);
   assert.deepEqual([tui.cwd, tui.argv], [project, ['--remote', `unix://${proxy}`, '-C', project]]);
   assert.match(proxy.slice(s.state.length), /^\/cx-[0-9a-f]{12}$/);
@@ -239,7 +239,7 @@ test('guides: every link to a file or a heading of this repository resolves, and
     anchor && !readFileSync(file, 'utf8').replace(/^```[\s\S]*?^```$/gm, '').split('\n').some(l => /^#+ /.test(l) && slug(l) === anchor)).map(({ to }) => `${page}: ${to}`));
   assert.deepEqual(broken, []); assert.ok(links('README.md').length > 15);
   const listed = new Set(links('docs/README.md').map(l => l.file));
-  for (const file of [...readdirSync('docs').filter(f => f.endsWith('.md') && f !== 'README.md'), ...readdirSync('docs/diagrams').map(f => `diagrams/${f}`)]) assert.ok(listed.has(join('docs', file)), `docs/README.md does not list ${file}`);
+  for (const file of readdirSync('docs', { recursive: true }).filter(f => /\.(md|html)$/.test(f) && f !== 'README.md')) assert.ok(listed.has(join('docs', file)), `docs/README.md does not list ${file}`);
   // In an installed copy, a page can follow a relative link only to what is installed with it. The README is read on GitHub and npm, which know the repository.
   const shipped = JSON.parse(readFileSync('package.json', 'utf8')).files;
   for (const page of shipped.filter(f => f.startsWith('docs/'))) for (const { to, own, file } of links(page)) assert.ok(!own || file === 'README.md' || shipped.includes(file), `${page}: ${to} is not in the package`);

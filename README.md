@@ -95,7 +95,7 @@ PONG-42
 Use agent-link to send reviewer this request, then carry on without waiting for the answer: "In ~/Projects/my-app, src/queue.ts assumes that two workers never take the same job. Read that file and what calls it, and tell me whether that holds. Change nothing."
 ```
 
-If Codex is still working when the answer comes, the answer waits and arrives when that turn ends. Claude has 10 minutes
+If Codex is still working when the answer comes, the answer normally waits until that turn ends ([exceptions](docs/protocol.md#what-delivery-means)). Claude has 10 minutes
 to answer from the moment the request reaches it. After that, Codex gets a notice that no answer came.
 
 **The other direction, Claude asks Codex.** Run `/list-agents` in Claude Code to see the Codex session's name, such as `codex-1a2b3c4d`. Then type

@@ -11,7 +11,8 @@ too, and there is no setting for Pi alone. Pi was last checked with real session
 ## Grok: optional
 
 Only Grok **1.0.52** can join; other releases are refused. `agent-link setup` turns Grok off for a new install. To turn it on, remove `"grok": false` from
-`~/.local/state/agent-link/config.json` and run `agent-link restart`.
+`~/.local/state/agent-link/config.json`. The daemon reads that file when it starts. If one is running (`agent-link status` answers), run `agent-link restart`;
+otherwise start it with `agent-link ensure`.
 
 Grok needs its leader mode: `agent-link templates <folder>` writes `grok-config.toml`, which you review and merge into `~/.grok/config.toml` yourself. **Read
 the accepted risk below first.** Then launch a visible Grok TUI:

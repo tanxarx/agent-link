@@ -53,4 +53,5 @@ These pages are dated records. They say what was true and tested on their day, n
 | October to December 2026 | Codex releases: [0.163](findings-2026-10-16-codex-0163.md) · [0.164](findings-2026-10-24-codex-0164.md) · [0.167](findings-2026-11-06-codex-0167.md) · [0.169 to 0.173](findings-2026-12-03-codex-0169-0173.md) · [the live checks](findings-2026-12-03-codex-live-checks.md) · [0.178](findings-2026-12-16-codex-0178.md) · [0.180](findings-2026-12-24-codex-0180.md) |
 | December 2026 | [A Codex server owned by agent-link](findings-2026-12-26-owned-codex-server.md) |
 | Plans and design | [Hardening plan](plan-2026-12-09-hardening.md) · [Design overview](design-overview.md), a proposal from October 2026, with diagrams of the [architecture](diagrams/agent-link-architecture.html) and the [message flow](diagrams/agent-link-message-flow.html) |
+| Notes | Early comments on the design: [1](suggestions/file-1.md) · [2](suggestions/file-2.md) |
 | Experiments | [`research/`](../research/) and [`spikes/`](../spikes/): earlier reviews and throwaway experiments, not something to run |
