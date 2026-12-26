@@ -23,6 +23,8 @@ Not released yet.
 - The agent-link skill no longer assumes where agent-link is installed, which state directory it uses, or that another skill exists.
 - The README's settings example turned Claude off and pointed Codex at a placeholder socket.
 - An answer that finished just before the next message arrived could be lost ([#35](https://github.com/tanxarx/agent-link/pull/35)).
+- When forwarding that answer failed, it was dropped and the sender got an expiry notice instead. It is now tried again until it is
+  recorded once, and the request is never run a second time ([#46](https://github.com/tanxarx/agent-link/pull/46)).
 
 ### Changed
 
