@@ -2,7 +2,7 @@
 // Stands in for the Codex program in launcher tests. Records every call in $FAKE_LOG. No model, account or terminal.
 // FAKE_VERSION (0.180.0) · FAKE_ENTRY=1: config.toml has an agent-link entry; =broken: it cannot be read ·
 // FAKE_SERVER_EXIT: the app-server prints a reason and ends · FAKE_LOADED: a file; while it exists a thread is loaded ·
-// FAKE_TUI_HOLD: a file; the TUI connects and stays until it is gone.
+// FAKE_WORKING=1: that thread runs a turn · FAKE_TUI_HOLD: a file; the TUI connects and stays until it is gone.
 import { appendFileSync, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 const argv = process.argv.slice(2), { env } = process, version = env.FAKE_VERSION ?? '0.180.0';
@@ -23,7 +23,9 @@ if (kind === 'server') {
   const ws = await import('ws').catch(() => undefined);
   if (ws) new ws.WebSocketServer({ server }).on('connection', c => c.on('message', d => {
     const m = JSON.parse(d); if (m.id === undefined) return;
-    c.send(JSON.stringify({ id: m.id, result: m.method === 'thread/loaded/list' ? { data: env.FAKE_LOADED && existsSync(env.FAKE_LOADED) ? ['t'] : [] } : {} }));
+    const result = { initialize: { userAgent: `agent-link/${version} (fake)` }, 'thread/loaded/list': { data: env.FAKE_LOADED && existsSync(env.FAKE_LOADED) ? ['t'] : [] },
+      'thread/read': { thread: { status: { type: env.FAKE_WORKING ? 'active' : 'idle' } } } }[m.method] ?? {};
+    c.send(JSON.stringify({ id: m.id, result }));
   }));
   server.listen(socket);
   process.on('SIGTERM', () => process.exit(0));

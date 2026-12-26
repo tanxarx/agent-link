@@ -156,11 +156,16 @@ async function offline() {
   await until('the server taken over', async () => { const s = (await servers()).find(s => s.version === version); return s?.pid === two.pid && s.linked === 3; }, 60_000); await until('three joined', async () => (await joined()).length === 3, 60_000);
   pass('after a killed daemon, the next launch starts one that takes over the same server; open TUIs rejoin');
 
-  // Nothing is left once the windows close.
+  assert.throws(() => execFileSync(join(bin, 'agent-link'), ['stop'], { env, stdio: 'pipe' }), e => /nothing was stopped, because this is in use/.test(String(e.stderr)));
+  pass('agent-link stop refuses while linked sessions are open');
   const closed = Date.now(); for (const w of [again, b, c]) await w.close();
   await until('the unused server stopped', async () => !(await servers()).length, 150_000);
   assert.deepEqual(readdirSync(state).filter(f => /^(up|cx)-/.test(f)), []); assert.equal(ours().filter(l => /app-server|dist\/mcp\.js/.test(l)).length, 0);
   pass('the server stops by itself after its last window closed', `${Math.round((Date.now() - closed) / 1000)} s`);
+  const d = open('d', 'zsh', project('pa'), 'agent-link codex "session d"'); await until('its turn', () => asked(/session d/));
+  process.kill(daemonPid(), 'SIGKILL'); await d.close(); const alone = Date.now();
+  await until('nothing left without a daemon', () => !ours().length, 150_000);
+  pass('a killed daemon that nobody replaces: its server still ends after the windows close', `${Math.round((Date.now() - alone) / 1000)} s`);
 }
 
 async function account() {
@@ -169,13 +174,17 @@ async function account() {
   const b = open('b', 'zsh', folder, 'agent-link codex -c check_for_update_on_startup=false "Test session. Reply READY and use no tools. Then answer each agent-link request exactly as it asks."');
   const B = await until('the first session', async () => (await joined())[0], 60_000); await until('its first turn is over', async () => (await joined())[0].activity === 'idle' && /READY/.test(b.text()), 120_000);
   const a = open('a', 'bash', folder, `agent-link codex -c check_for_update_on_startup=false "Call the agent-link MCP tool send once, with to=${B.id}, kind=request, body='Reply with exactly ${tag}. Use no tools.' Then end your turn."`);
+  let asks = false;
   const answer = await until('the matched answer', async () => {
-    if (/Allow the agent-link MCP server to run tool "send"/.test(a.text()) && !a.allowed) { a.allowed = true; await a.enter('1'); }
+    // Only the owner answers Codex's questions in the owner's own Codex.
+    if (/Allow the agent-link MCP server to run tool/.test(a.text())) asks = true;
+    if (asks) return true;
     return (await owner('trace')).find(m => m.in_reply_to && m.body.includes(tag) && m.state === 'delivered');
   }, 240_000);
+  if (asks) throw new Error('your Codex asks before it uses agent-link\'s tools, and this check does not answer for you: run agent-link codex yourself, allow the tool, and compare');
   assert.equal((await owner('trace')).find(m => m.id === answer.in_reply_to).request_state, 'answered');
   assert.equal(readFileSync(join(codexHome, 'config.toml'), 'utf8'), before);
-  pass('the owner\'s sign-in works on the owned server: a request got its matched answer', `${version}; asked first: ${!!a.allowed}; config.toml unchanged`);
+  pass('the owner\'s sign-in works on the owned server: a request got its matched answer', `${version}; config.toml unchanged`);
 }
 
 try {
@@ -187,8 +196,9 @@ try {
   for (const f of ['daemon.log', 'codex-server.log']) if (existsSync(join(state, f))) console.log(`--- ${f}\n${readFileSync(join(state, f), 'utf8').slice(-1500)}`);
 } finally {
   for (const w of windows) await w.close();
-  try { console.log(execFileSync(join(bin, 'agent-link'), ['stop'], { env, encoding: 'utf8' }).trim()); } catch (e) { console.log(String(e.stderr ?? e)); process.exitCode = 1; }
-  model.close(); model.closeAllConnections?.(); await sleep(500);
+  try { console.log(execFileSync(join(bin, 'agent-link'), ['stop', '--force'], { env, encoding: 'utf8' }).trim()); } catch (e) { console.log(String(e.stderr ?? e)); process.exitCode = 1; }
+  model.close(); model.closeAllConnections?.();
+  for (let i = 0; i < 40 && ours().length; i++) await sleep(250);
   const left = ours(); if (left.length) { console.log(`left running:\n${left.join('\n')}`); process.exitCode = 1; }
   if (!process.exitCode) rmSync(root, { recursive: true, force: true });
   process.exit();

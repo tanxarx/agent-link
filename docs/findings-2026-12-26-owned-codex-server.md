@@ -34,7 +34,7 @@ answer with the real account and Codex home, on isolated agent-link state.
 | Server killed | The TUIs say "Reconnecting to server…"; agent-link starts another, and they rejoin with their sessions | live, stand-in model |
 | Daemon killed | The next launch starts a daemon that takes over the same server; open TUIs rejoin | live, stand-in model |
 | Codex updated | Another version gets its own server beside the running one. TUI and server of 0.179.0 and 0.180.0 also work mixed, both ways | live, stand-in model |
-| Clean-up | The server ended 61 s after its last window closed. No process, socket or updater was left | live, stand-in model |
+| Clean-up | The server ended about a minute after its last window closed, also when the daemon had been killed and not replaced. No process, socket or updater was left | live, stand-in model |
 
 `codex app-server daemon start` leaves an updater process that outlives `daemon stop`. A server started with `--listen` has none.
 
@@ -60,8 +60,11 @@ answer with the real account and Codex home, on isolated agent-link state.
 - **The daemon owns the server.** It already is the single process for a state directory, so two launches cannot start two servers.
   The launcher starts the daemon through a process that exits: it then becomes Codex itself, and as the daemon's parent Codex would
   never collect it, so a dead daemon looked alive. The live check found this.
-- **Ending.** A server ends when no terminal is connected and Codex has unloaded every session. A daemon that stops leaves a server in
-  use running for the next daemon; `agent-link stop` ends both.
+- **Ending.** A server ends when no terminal is connected and Codex has unloaded every session. A daemon that ends leaves a server in
+  use running for the next daemon; if none comes, a helper that waits on a pipe from the daemon ends it. `agent-link stop` refuses
+  while a linked session is open.
+- **Socket names** are made from the Codex program, version and `CODEX_HOME`. A TUI reconnects by path, so a free number could have
+  brought it to another account's server after a restart.
 - **Socket paths.** Everything stays in the state directory, with names no longer than the existing `codex.sock`. A path over the
   system's limit (103 bytes on macOS, 107 on Linux) is refused by name before anything starts.
 

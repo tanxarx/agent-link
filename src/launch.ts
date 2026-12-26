@@ -6,6 +6,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { admittedFile, admittedRange, codexAdmitted, readAdmitted } from './admitted.js';
 import { linkedArgs, planCodex } from './codex-args.js';
 import { codexDaemonEnv, ownServerEnv, PROBE } from './codex-env.js';
+import { serverVersion } from './codex-server.js';
 import { configuration } from './config.js';
 import { call } from './ipc.js';
 import { stateDir, toolSocket } from './paths.js';
@@ -71,15 +72,19 @@ async function managed(bin: string): Promise<boolean> {
 }
 
 async function link(bin: string, version: string): Promise<string> {
-  const refuse = (v: string) => new Refusal(`Codex ${v} is not one this agent-link was tested with (${admittedRange(readAdmitted(admittedFile(stateDir())))}), so it could not join. Update agent-link, or run codex to work without it`);
-  const own = !await managed(bin);
-  if (own && !codexAdmitted(version, readAdmitted(admittedFile(stateDir())))) throw refuse(version);
-  if (!own && !(await configuration(stateDir()).then(c => c.codex && c.codex.backend))) {
+  const admitted = readAdmitted(admittedFile(stateDir()));
+  /** A version that could not join would open an unlinked session, so it is refused first. */
+  const tested = (v: string | undefined) => { if (!codexAdmitted(v, admitted)) throw new Refusal(`Codex ${v ?? 'of an unknown version'} is not one this agent-link was tested with (${admittedRange(admitted)}), so it could not join. Update agent-link, or run codex to work without it`); };
+  const own = !await managed(bin), { codex } = await configuration(stateDir()), backend = codex ? codex.backend : undefined;
+  if (own) tested(version);
+  else if (backend) {
+    let server; try { server = await serverVersion(backend); } catch (error) { throw new Refusal(`the Codex app-server in config.json (codex.backend, ${backend}) does not answer: ${error instanceof Error ? error.message : String(error)}`); }
+    tested(server);
+  } else {
     const started = await run(bin, ['app-server', 'daemon', 'start'], codexDaemonEnv());
     if (started.code !== 0) throw new Refusal(`'codex app-server daemon start' failed:\n${(started.err || started.out).trim()}`);
     // The background server can be another version than this program; it is the one that has to be known.
-    const server = /"appServerVersion":"([^"]+)"/.exec(started.out)?.[1];
-    if (server && !codexAdmitted(server, readAdmitted(admittedFile(stateDir())))) throw refuse(server);
+    tested(/"appServerVersion":"([^"]+)"/.exec(started.out)?.[1] ?? await serverVersion(join(homedir(), '.codex', 'app-server-control', 'app-server-control.sock')).catch(() => undefined));
   }
   // A process of its own starts the daemon and ends. This one becomes Codex, which would be left as the daemon's parent and
   // never collect it: a daemon that had died would look alive for as long as that Codex ran.

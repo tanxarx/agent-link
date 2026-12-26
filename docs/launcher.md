@@ -11,11 +11,12 @@
    drops it silently in a linked session.
 2. **Codex.** The first `codex` on `PATH` that answers `--version` as Codex does. Shell functions are not seen, a wrapper that leads
    back to `agent-link codex` is passed over, and Superset's wrapper is used like any other.
-3. **Server.** With `codex.server` `"own"`, the daemon starts `codex app-server --listen unix://<state>/up-<n>.sock` in the
-   background, with agent-link's MCP server supplied by `-c` options, and puts a proxy socket `<state>/cx-<n>.sock` in front of it.
-   There is one per Codex program, version and `CODEX_HOME`. With `"managed"` it does what the zsh launcher does: `codex app-server
+3. **Server.** With `codex.server` `"own"`, the daemon starts `codex app-server --listen unix://<state>/up-<id>` in the
+   background, with agent-link's MCP server supplied by `-c` options, and puts a proxy socket `<state>/cx-<id>` in front of it.
+   There is one per Codex program, version and `CODEX_HOME`, and `<id>` is made from those three, so a terminal that reconnects
+   never reaches another account's server. With `"managed"` it does what the zsh launcher does: `codex app-server
    daemon start` and `<state>/codex.sock`. Without the setting: `managed` if `codex mcp get agent-link` finds an entry or
-   `codex.backend` is set, else `own`.
+   `codex.backend` is set, else `own`. A `codex.backend` has to answer, with a tested version.
 4. **Codex takes over the process** (same pid, terminal, job control and exit status). On Node before 22.15 it runs as a child instead.
 
 Any failure prints its reason and `Codex was not opened`, and returns 1. It never falls back to an unlinked session.
@@ -23,8 +24,9 @@ Any failure prints its reason and `Codex was not opened`, and returns 1. It neve
 The owned server gets the environment of the terminal that started it, without session and pane IDs. Its log is
 `<state>/codex-server.log`. Running ones are recorded in `<state>/codex-servers.json`, without their environment, and listed in
 `agent-link status` (`codex_servers`). One ends when no terminal is connected and Codex has unloaded its sessions, about a minute
-after the last window closes. If it dies, the next reconnecting terminal starts it again. A daemon that stops leaves a server in
-use running for the next daemon to take over; `agent-link stop` ends it too. No approval, sandbox or hook setting is passed, so
+after the last window closes. If it dies, the next reconnecting terminal starts it again. A daemon that ends leaves a server in
+use running for the next daemon to take over. If none comes, a small helper (`src/codex-reaper.ts`) ends the server once Codex has
+unloaded its sessions. `agent-link stop` refuses while a linked session is open; `--force` ends the servers too. No approval, sandbox or hook setting is passed, so
 Codex asks before it uses an agent-link tool. [Evidence and limits](findings-2026-12-26-owned-codex-server.md).
 
 The Paradev pane reporter below belongs to the zsh launcher only.
@@ -166,7 +168,8 @@ An installed package generates no `local.agent-link.codex-watch.plist`: the watc
   listening; print **only** the proxy's absolute socket path and a newline on stdout; on any failure
   print the reason on stderr and exit non-zero. The launcher passes the exit status through.
 - `agent-link stop`: stop the daemon recorded in the state directory's `daemon.json`, only if that pid is still the process
-  that wrote the record. Prints what it did; exits 0 when none is running, non-zero when it cannot tell. It ignores
+  that wrote the record. Prints what it did; exits 0 when none is running, non-zero when it cannot tell. Refuses while a linked Codex or Grok session is
+  open, or a Codex turn runs in a server of agent-link's own, unless `--force` is given. It ignores
   `AGENT_LINK_SOCKET`. A launchd service with `KeepAlive` starts again: use `launchctl` for that one.
 - The proxy socket path must not contain a newline. The TUI connects to `unix://<proxy>`, never to
   the backend daemon socket.

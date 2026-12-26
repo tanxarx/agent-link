@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { lstat, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -9,28 +10,36 @@ import type { Codex } from './codex.js';
 import { admittedRange, codexAdmitted } from './admitted.js';
 import { APIError } from './errors.js';
 import { observe, readStart } from './identity.js';
-import { socketFits } from './ipc.js';
+import { call, socketFits } from './ipc.js';
 import { socketAlive } from './peers.js';
 import { RPC } from './rpc.js';
 import { version as own } from './version.js';
 
-/** What is on disk about a running server, so that a later daemon or `agent-link stop` can find it. Never its environment. */
-type Record_ = { n: number; bin: string; version: string; home: string; pid: number; start: string };
-type Entry = { n: number; bin: string; version: string; home: string; up: string; proxy: string;
+/** What is on disk about a running server, so that a later daemon, `agent-link stop` or the reaper can find it. Never its
+ * environment. `n` names its sockets. */
+type Record_ = { n: string; bin: string; version: string; home: string; pid: number; start: string };
+type Entry = { n: string; bin: string; version: string; home: string; up: string; proxy: string;
   /** The environment for the next start: the latest launch's. A server taken over from an earlier daemon has none. */
   env?: NodeJS.ProcessEnv; pid?: number; start?: string; child?: ChildProcess;
   starting?: Promise<void>; failed?: number; used: number };
 
+/** From what makes a server the right one, never a free number: a TUI that reconnects by path after everything was restarted
+ * must not reach a server of another account or version. As long as `codex.sock`, so it fits where that fits. */
+const nameOf = (of: { bin: string; version: string; home: string }) => createHash('sha256').update(JSON.stringify([of.bin, of.version, of.home])).digest('hex').slice(0, 7);
 const recordFile = (dir: string) => join(dir, 'codex-servers.json');
-const upstream = (dir: string, n: number) => join(dir, `up-${n}.sock`);
+const upstream = (dir: string, n: string) => join(dir, `up-${n}`);
 /** After a launch or a closed TUI, how long an unused server is kept at least. */
 const KEEP_MS = 15_000, CHECK_MS = 5000, START_MS = 20_000;
 
 async function records(dir: string): Promise<Record_[]> {
   try {
     const list = JSON.parse(await readFile(recordFile(dir), 'utf8')).servers;
-    return Array.isArray(list) ? list.filter(r => Number.isSafeInteger(r?.n) && Number.isSafeInteger(r.pid) && typeof r.start === 'string') : [];
+    return Array.isArray(list) ? list.filter(r => /^[0-9a-f]{7}$/.test(r?.n) && Number.isSafeInteger(r.pid) && typeof r.start === 'string') : [];
   } catch { return []; }
+}
+async function writeRecords(dir: string, servers: Record_[]) {
+  const file = recordFile(dir), temporary = `${file}.${process.pid}.tmp`;
+  await writeFile(temporary, JSON.stringify({ servers }), { mode: 0o600 }); await rename(temporary, file);
 }
 const gone = (r: { pid: number; start: string }) => ['absent', 'different'].includes(observe(r));
 /** Ends one server and what it started in its process group (its own background jobs outlive it otherwise). Only while the
@@ -43,12 +52,74 @@ async function end(r: { pid: number; start: string }, child?: ChildProcess) {
   }
   if (child || gone(r) || observe(r) === 'same') try { process.kill(-r.pid, 'SIGKILL'); } catch { /* the group is empty */ }
 }
-/** `agent-link stop`: the servers a stopped daemon left running because a session was using them. */
+/** Removes the socket file of a server that has ended. Anything else at that path is not ours to remove. */
+async function clear(path: string) {
+  const file = await lstat(path).catch(() => undefined);
+  if (!file) return;
+  if (!file.isSocket() || file.uid !== process.getuid?.() || await socketAlive(path))
+    throw new APIError('SOCKET_IN_USE', `${path} exists and is not the socket of an ended Codex server; look at what it is before removing it`);
+  await unlink(path);
+}
+/** Asks a Codex app-server which threads it holds. Codex unloads one about a minute after its last TUI left, never while a
+ * turn runs. */
+async function threads(socket: string): Promise<{ loaded: number; working: number }> {
+  const rpc = await RPC.websocket(socket);
+  try {
+    await rpc.call('initialize', { clientInfo: { name: 'agent-link', title: null, version: own }, capabilities: { experimentalApi: true } }, 5000);
+    rpc.notify('initialized');
+    const { data } = await rpc.call('thread/loaded/list', {}, 5000);
+    let working = 0;
+    for (const threadId of data) if ((await rpc.call('thread/read', { threadId }, 5000)).thread?.status?.type === 'active') working++;
+    return { loaded: data.length, working };
+  } finally { rpc.close(); }
+}
+/** The version of the Codex app-server behind a socket. Throws when nothing answers there. */
+export async function serverVersion(socket: string): Promise<string | undefined> {
+  const rpc = await RPC.websocket(socket);
+  try {
+    const { userAgent } = await rpc.call('initialize', { clientInfo: { name: 'agent-link', title: null, version: own }, capabilities: { experimentalApi: true } }, 5000);
+    return /^[^/]+\/(\d+\.\d+\.\d+\S*)/.exec(userAgent ?? '')?.[1];
+  } finally { rpc.close(); }
+}
+
+async function daemonRecord(dir: string): Promise<any> {
+  try { return JSON.parse(await readFile(join(dir, 'daemon.json'), 'utf8')); } catch { return undefined; }
+}
+/** What `agent-link stop` would interrupt: linked sessions by name, and owned servers with a turn still running. */
+export async function inUse(dir: string): Promise<string[]> {
+  const daemon = await daemonRecord(dir), using: string[] = [];
+  // The daemon's own record says where it listens; a socket setting in this shell may be about another one.
+  const tools = daemon?.sockets?.[0]?.path;
+  if (tools) for (const e of await call(tools, { method: 'list' }).catch(() => [])) if (e.harness === 'codex' || e.harness === 'grok') using.push(`${e.name} in ${e.cwd}`);
+  if (!using.length) for (const r of await records(dir)) if (observe(r) === 'same') {
+    const { working } = await threads(upstream(dir, r.n)).catch(() => ({ working: 0 }));
+    if (working) using.push(`${working} running Codex turn${working > 1 ? 's' : ''} without a window`);
+  }
+  return using;
+}
+/** `agent-link stop`: the servers a stopped daemon left running. */
 export async function stopServers(dir: string): Promise<number> {
   const running = (await records(dir)).filter(r => observe(r) === 'same');
-  for (const r of running) { await end(r); await unlink(upstream(dir, r.n)).catch(() => {}); }
+  for (const r of running) { await end(r); await clear(upstream(dir, r.n)).catch(() => {}); }
   await unlink(recordFile(dir)).catch(() => {});
   return running.length;
+}
+/** After a daemon ended, however it ended: stops each server it left once Codex has unloaded its sessions, unless a new
+ * daemon has taken over. Without a daemon no TUI is connected, so nothing is taken from anybody. */
+export async function reap(dir: string, every = CHECK_MS) {
+  const daemonRuns = async () => { const d = await daemonRecord(dir); return !!d && !gone({ pid: d.pid, start: d.start }); };
+  for (;; await sleep(every)) {
+    const left = await records(dir);
+    if (!left.length || await daemonRuns()) return;
+    for (const r of left) {
+      const seen = observe(r);
+      if (seen === 'unknown' || (seen === 'same' && (await threads(upstream(dir, r.n)).catch(() => ({ loaded: 1 }))).loaded)) continue;
+      if (await daemonRuns()) return;
+      if (seen === 'same') await end(r);
+      await clear(upstream(dir, r.n)).catch(() => {});
+      await writeRecords(dir, (await records(dir)).filter(x => x.n !== r.n));
+    }
+  }
 }
 
 /** The Codex app-servers that agent-link owns, for `agent-link codex`. One per Codex program, version and CODEX_HOME, shared
@@ -56,7 +127,10 @@ export async function stopServers(dir: string): Promise<number> {
  * connected and Codex has unloaded every thread. Codex's own background server is never involved. */
 export class CodexServers {
   private entries: Entry[] = [];
-  private closing = new Set<number>();
+  /** Servers that are ending, and ones whose process could not be judged: a launch waits for the first, refuses the second. */
+  private closing = new Map<string, Promise<void>>();
+  private unclear = new Set<string>();
+  private reaper?: ChildProcess;
   private checked = 0; private checking = false; private stopped = false;
   constructor(readonly dir: string, readonly tools: string, readonly codex: Codex, readonly recordSocket: (path: string) => Promise<void>,
     readonly keep = KEEP_MS) {}
@@ -73,8 +147,10 @@ export class CodexServers {
     if (this.stopped) throw new APIError('STOPPING', 'the daemon is stopping');
     let entry = this.entries.find(e => e.bin === bin && e.version === version && e.home === home);
     if (!entry) {
-      let n = 1; while (this.closing.has(n) || this.entries.some(e => e.n === n)) n++;
-      entry = this.entry(n, { bin, version, home });
+      const n = nameOf({ bin, version, home });
+      if (this.unclear.has(n)) throw new APIError('CODEX_SERVER_UNCLEAR', `could not tell whether the Codex server recorded for ${version} still runs; try again, or run agent-link stop`);
+      if (this.closing.has(n)) { await this.closing.get(n); return this.open(request); }
+      entry = this.entry({ bin, version, home });
       this.entries.push(entry); // before the first await: a second launch at the same moment shares it
       entry.starting = this.expose(entry);
     }
@@ -84,8 +160,9 @@ export class CodexServers {
     entry.used = Date.now();
     return { proxy: entry.proxy, version, pid: entry.pid! };
   }
-  private entry(n: number, of: { bin: string; version: string; home: string }): Entry {
-    return { n, bin: of.bin, version: of.version, home: of.home, up: upstream(this.dir, n), proxy: join(this.dir, `cx-${n}.sock`), used: Date.now() };
+  private entry({ bin, version, home }: { bin: string; version: string; home: string }): Entry {
+    const n = nameOf({ bin, version, home });
+    return { n, bin, version, home, up: upstream(this.dir, n), proxy: join(this.dir, `cx-${n}`), used: Date.now() };
   }
   private async expose(entry: Entry) {
     try {
@@ -109,8 +186,7 @@ export class CodexServers {
     await e.starting;
   }
   private async start(e: Entry) {
-    // The daemon's lock makes this directory ours alone, and the process that bound this path is gone.
-    await unlink(e.up).catch(() => {});
+    await clear(e.up); this.guard();
     const file = join(this.dir, 'codex-server.log'), log = await open(file, 'a', 0o600), from = (await stat(file)).size;
     const set = (key: string, value: unknown) => ['-c', `mcp_servers.agent-link.${key}=${JSON.stringify(value)}`];
     // agent-link's tools come with the server, not from the user's config.toml. Nothing is pre-approved: Codex asks before
@@ -140,32 +216,30 @@ export class CodexServers {
   /** One write at a time: a server can end while another is being recorded. */
   private save(): Promise<void> { return this.saving = this.saving.catch(() => {}).then(() => this.write()); }
   private saving: Promise<void> = Promise.resolve();
-  private async write() {
-    const servers = this.entries.filter(e => e.pid !== undefined && e.start).map(({ n, bin, version, home, pid, start }) => ({ n, bin, version, home, pid, start }));
-    const file = recordFile(this.dir), temporary = `${file}.${process.pid}.tmp`;
-    await writeFile(temporary, JSON.stringify({ servers }), { mode: 0o600 }); await rename(temporary, file);
+  private write() {
+    return writeRecords(this.dir, this.entries.filter(e => e.pid !== undefined && e.start).map(({ n, bin, version, home, pid, start }) => ({ n, bin, version, home, pid: pid!, start: start! })));
+  }
+  /** A tiny process that only waits for this daemon to end, however it ends, and then runs the reaper. */
+  private guard() {
+    if (this.reaper) return;
+    this.reaper = spawn('/bin/sh', ['-c', 'cat >/dev/null; exec "$@"', 'sh', process.execPath, fileURLToPath(new URL('./codex-reaper.js', import.meta.url)), this.dir],
+      { cwd: '/', detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
+    this.reaper.on('error', error => console.error(String(error))); this.reaper.stdin!.on('error', () => {});
   }
   /** At start-up: takes over the servers that an earlier daemon left, so its TUIs reconnect to the same sessions. */
   async adopt() {
     for (const r of await records(this.dir)) {
       const seen = observe(r);
-      if (seen === 'unknown') { this.closing.add(r.n); continue; } // cannot tell: leave it, and its number, alone
-      const entry = this.entry(r.n, r); entry.pid = r.pid; entry.start = r.start;
-      if (seen === 'same' && await socketAlive(entry.up)) { this.entries.push(entry); await this.expose(entry); }
-      else { if (seen === 'same') await end(r); await unlink(entry.up).catch(() => {}); }
+      if (seen === 'unknown') { this.unclear.add(r.n); continue; } // cannot tell: leave it alone
+      const entry = this.entry(r); entry.pid = r.pid; entry.start = r.start;
+      if (seen === 'same' && await socketAlive(entry.up)) { this.entries.push(entry); this.guard(); await this.expose(entry); }
+      else { if (seen === 'same') await end(r); await clear(entry.up).catch(error => console.error(String(error))); }
     }
     await this.save();
   }
-  /** Whether Codex still has a thread in memory. It unloads one about a minute after its last TUI left, and never while a
-   * turn runs. No answer counts as yes. */
+  /** Whether Codex still has a thread in memory. No answer counts as yes. */
   private async loaded(e: Entry): Promise<boolean> {
-    let rpc: RPC | undefined;
-    try {
-      rpc = await RPC.websocket(e.up);
-      await rpc.call('initialize', { clientInfo: { name: 'agent-link', title: null, version: own }, capabilities: { experimentalApi: true } }, 5000);
-      rpc.notify('initialized');
-      return (await rpc.call('thread/loaded/list', {}, 5000)).data.length > 0;
-    } catch { return this.alive(e); } finally { rpc?.close(); }
+    try { return (await threads(e.up)).loaded > 0; } catch { return this.alive(e); }
   }
   /** From the daemon's step: stops each server that nobody uses. */
   step() {
@@ -179,12 +253,16 @@ export class CodexServers {
     })().catch(error => console.error(String(error))).finally(() => { this.checked = Date.now(); this.checking = false; });
   }
   private async drop(e: Entry) {
-    if (!this.entries.includes(e)) return;
-    this.entries = this.entries.filter(x => x !== e); this.closing.add(e.n);
-    await this.codex.unlisten(e.proxy);
-    if (e.pid !== undefined && this.alive(e)) await end({ pid: e.pid, start: e.start ?? '' }, e.child);
-    await unlink(e.up).catch(() => {});
-    this.closing.delete(e.n); await this.save();
+    if (!this.entries.includes(e)) return this.closing.get(e.n);
+    this.entries = this.entries.filter(x => x !== e);
+    const done = (async () => {
+      await this.codex.unlisten(e.proxy);
+      const ended = e.pid !== undefined; // a server of ours was here, so its socket file is ours too
+      if (ended && this.alive(e)) await end({ pid: e.pid!, start: e.start ?? '' }, e.child);
+      if (ended) await clear(e.up).catch(error => console.error(String(error)));
+      await this.save();
+    })().finally(() => { this.closing.delete(e.n); });
+    this.closing.set(e.n, done); await done;
   }
   /** The daemon stops. A server with a TUI or a loaded thread keeps running for the next daemon; the others end. */
   async close() {
@@ -196,5 +274,6 @@ export class CodexServers {
     }
     await this.save();
     if (!this.entries.length) await unlink(recordFile(this.dir)).catch(() => {});
+    this.reaper?.unref(); this.reaper?.stdin!.destroy(); // it looks after what is left, and ends
   }
 }
