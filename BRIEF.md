@@ -126,6 +126,9 @@ and how to check that it worked; `status` counts real agents; `restart`, `logs` 
 - PR #65. CI's first run passed, `linux` and `mini-tart` included. Connector, round 1: the socket symlink is #57; the approval signal was real and is
   fixed. #58 stays open for its other half, which of two requests a session waits for.
 
+- Connector, round 2: both comments were real and are fixed. That was the second round: anything it says after this becomes an issue. CI's second run
+  failed once in a launcher test that this build does not touch (#78, a flaky read).
+
 ## Earlier finish: incomplete (2026-12-26)
 **Outcome**: incomplete
 **Candidate**: 728db8dc81f1
@@ -252,7 +255,7 @@ Latest output per check: ~/Projects/agent-link/.git/worktrees/dr/build-lane/buil
 
 ## Finish
 **Outcome**: incomplete
-**Candidate**: f3acb0990743
+**Candidate**: e9007d97bd61
 **Intent**: 82d9889f3ecd (revision 2)
 **Run**: `node dist/cli.js doctor`
 
@@ -272,18 +275,18 @@ a GitHub issue. "R3-" marks the findings of the last review, which numbers from 
 ### Checks
 | Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
 |---|---|---|---|---|---|---|---|
-| build | pass | 0 | 2026-12-26T11:48:47Z | 2 | 10 | current | `npm run build` |
-| ex1 | pass | 0 | 2026-12-26T11:48:48Z | 1 | 10 | current | `node --test --test-name-pattern=\^nobody\ joined test/doctor.test.mjs` |
-| ex2 | pass | 0 | 2026-12-26T11:48:50Z | 5 | 10 | current | `node --test --test-name-pattern=\^symptoms test/doctor.test.mjs` |
-| ex3 | pass | 0 | 2026-12-26T11:48:55Z | 2 | 10 | current | `node --test --test-name-pattern=\^read-only test/doctor.test.mjs` |
-| ex4 | pass | 0 | 2026-12-26T11:48:57Z | 11 | 10 | current | `node --test --test-name-pattern=\^\(restart\\|logs\) test/doctor.test.mjs` |
-| ex5 | pass | 0 | 2026-12-26T11:49:08Z | 6 | 10 | current | `node --test --test-name-pattern=\^live\ test test/doctor.test.mjs` |
-| ex6 | pass | 0 | 2026-12-26T11:49:14Z | 1 | 10 | current | `node --test --test-name-pattern=\^report test/doctor.test.mjs` |
-| docs | pass | 0 | 2026-12-26T11:49:16Z | 3 | 10 | current | `node --test --test-name-pattern=\^docs\\|README\\|skill\\|package\\|version test/doctor.test.mjs test/readme.test.mjs test/skill.test.mjs test/package.test.mjs` |
-| tests | pass | 0 | 2026-12-26T11:49:34Z | 158 | 10 | current | `npm test` |
-| package | pass | 0 | 2026-12-26T11:49:19Z | 15 | 10 | current | `npm run test:package` |
+| build | pass | 0 | 2026-12-26T11:59:56Z | 5 | 11 | current | `npm run build` |
+| ex1 | pass | 0 | 2026-12-26T12:00:01Z | 6 | 11 | current | `node --test --test-name-pattern=\^nobody\ joined test/doctor.test.mjs` |
+| ex2 | pass | 0 | 2026-12-26T12:00:07Z | 17 | 11 | current | `node --test --test-name-pattern=\^symptoms test/doctor.test.mjs` |
+| ex3 | pass | 0 | 2026-12-26T12:00:25Z | 8 | 11 | current | `node --test --test-name-pattern=\^read-only test/doctor.test.mjs` |
+| ex4 | pass | 0 | 2026-12-26T12:00:32Z | 21 | 11 | current | `node --test --test-name-pattern=\^\(restart\\|logs\) test/doctor.test.mjs` |
+| ex5 | pass | 0 | 2026-12-26T12:00:53Z | 10 | 11 | current | `node --test --test-name-pattern=\^live\ test test/doctor.test.mjs` |
+| ex6 | pass | 0 | 2026-12-26T12:01:03Z | 5 | 11 | current | `node --test --test-name-pattern=\^report test/doctor.test.mjs` |
+| docs | pass | 0 | 2026-12-26T12:01:08Z | 11 | 11 | current | `node --test --test-name-pattern=\^docs\\|README\\|skill\\|package\\|version test/doctor.test.mjs test/readme.test.mjs test/skill.test.mjs test/package.test.mjs` |
+| tests | pass | 0 | 2026-12-26T12:01:34Z | 170 | 11 | current | `npm test` |
+| package | pass | 0 | 2026-12-26T12:01:20Z | 16 | 11 | current | `npm run test:package` |
 
-Source: .build/builds/b-20261226-make-failure-actionable-af45/checks.log — 10 check name(s) ran, 0 listed but not run, 0 stale. Current candidate: f3acb0990743.
+Source: .build/builds/b-20261226-make-failure-actionable-af45/checks.log — 10 check name(s) ran, 0 listed but not run, 0 stale. Current candidate: e9007d97bd61.
 Latest output per check: ~/Projects/agent-link/.git/worktrees/dr/build-lane/builds/b-20261226-make-failure-actionable-af45/output/<name>.log (outside the working tree, never committed).
 
 ### Tests
@@ -296,7 +299,8 @@ Latest output per check: ~/Projects/agent-link/.git/worktrees/dr/build-lane/buil
 
 ### Limitations
 - Open, each narrow and filed: R3-F2 #57, F5 #58, F6 #59 (boundary), F7 #60, F8 #61, F9 #62, F10 #63, F12 #64.
-- Two small fixes came after the last verify, so the lane's review has not seen them: R3-F11, and an open approval request now counts as waiting
+- Four small fixes came after the last verify, so the lane's review has not seen them: R3-F11; the last request is told by its age; an MCP entry
+  that names another socket is reported (both from the connector's second round on #65); and an open approval request now counts as waiting
   for a person without Codex's status flag (the connector's comment on #65; the half of R3-F5 that a user could meet every day).
 - `test` was not run with real sessions, and `restart` not with a real launchd job. On Linux, only the pull request's CI has run it.
 - A message that is sent in the moment of a restart is stored and can fail afterwards; the sender is told. Any start of a daemon does the same to a
