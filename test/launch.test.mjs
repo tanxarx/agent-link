@@ -13,7 +13,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Codex } from '../dist/codex.js';
 import { CodexServers } from '../dist/codex-server.js';
 import { readStart } from '../dist/identity.js';
-import { call, socketFits } from '../dist/ipc.js';
+import { call, createFile, removeMade, socketFits } from '../dist/ipc.js';
 import { endOwn, signalOwn } from './own.mjs';
 import { linux, notOnLinux } from './platform.mjs';
 import { chooseServer } from '../dist/launch.js';
@@ -311,7 +311,9 @@ test('only its own: a proxy socket that cannot be put on record leaves a file th
 
 test('agent-link codex: a server that starts and does not answer is said to be that', async t => {
   const s = setup(t), mute = join(s.dir, 'mute'); writeFileSync(mute, ''); const r = await s.run('agent-link codex hi', { FAKE_MUTE: mute });
-  assert.equal(r.status, 1); assert.match(r.err, /app-server behind agent-link .* does not answer/); assert.deepEqual(s.calls('codex'), []);
+  assert.equal(r.status, 1); assert.match(r.err, /app-server \(.*\) started and did not answer/); assert.deepEqual(s.calls('codex'), []);
+  await until('ended', () => !alive(s.calls('server')[0].pid) && !keepers(s.state).length);
+  const next = await s.run('agent-link codex hi'); assert.equal(next.status, 7, `the next launch is not stuck with it: ${next.err}`);
 });
 
 test('owned Codex server: a proxy needs no more than a state directory it can write to', async t => {
@@ -457,11 +459,30 @@ test('owned Codex server: after an update of Codex a window keeps its release, a
   await assert.rejects(m.open({}, { bin: link, version: '0.178.0' }), { code: 'UNTESTED_VERSION' }); p.kill('SIGKILL');
 });
 
+test('owned Codex server: a script that names a tested release and runs another one lets nobody in, and is not started over and over', async t => {
+  for (const [name, start, left] of [['ends', `FAKE_VERSION=9.9.9 exec '${fake}' "$@"`, 0], ['does not end', `FAKE_VERSION=9.9.9 '${fake}' "$@" & wait`, 1]]) {
+    const s = setup(t), script = join(s.dir, 'codex'), m = await manager(s, 60_000), hold = join(s.dir, 'hold'); writeFileSync(hold, '');
+    const says = run => { writeFileSync(script, `#!/bin/sh\n[ "$1" = --version ] && exec '${fake}' "$@"\n${run}\n`); chmodSync(script, 0o755); };
+    says(`exec '${fake}' "$@"`); const { proxy, pid } = await m.open({}, { bin: script, pid: terminal(s).pid }), p = tui(s, proxy, hold); s.first.push(() => p.kill('SIGKILL')); s.first.push(() => endOwn(s.calls('server')));
+    await until('linked', () => m.servers.list()[0].linked === 1); says(start); await s.kill(pid);
+    await until('tried', () => s.calls('server').length > 1); await until('refused', () => m.servers.left.length === left && !keepers(s.state).length); await sleep(left ? 4500 : 500);
+    assert.equal(m.servers.list()[0].linked, 0, name); if (left) assert.equal(s.calls('server').length, 2, 'one that stays is not joined by more');
+    await assert.rejects(m.open({}, { bin: script }), { code: 'UNTESTED_VERSION' });
+  }
+});
+
 test('daemon restart: also with a socket setting outside the state directory', async t => {
-  for (const path of [undefined, './t.sock']) { // absolute, and relative to the folder it is started in
-    const s = setup(t), at = { AGENT_LINK_SOCKET: path ?? join(s.dir, 't.sock') }; assert.equal((await s.run('agent-link codex hi', at)).status, 7);
+  // Absolute, relative to the folder it is started in, and up from behind a link, which is not the folder the link is in.
+  for (const path of [s => join(s.dir, 't.sock'), () => './t.sock', s => { mkdirSync(join(s.dir, 'far', 'in'), { recursive: true, mode: 0o700 }); chmodSync(join(s.dir, 'far'), 0o700); symlinkSync(join(s.dir, 'far', 'in'), join(s.dir, 'link')); return `${s.dir}/link/../t.sock`; }]) {
+    const s = setup(t), at = { AGENT_LINK_SOCKET: path(s) }; assert.equal((await s.run('agent-link codex hi', at)).status, 7);
     await s.kill(s.daemon()); const r = await s.run('agent-link codex hi', at); assert.equal(r.status, 7, r.err);
   }
+});
+
+test('only its own: a new file is known by itself, not by what is at its path a moment later', async t => {
+  const s = setup(t), file = join(s.dir, 'f'), making = createFile(file, 'x'.repeat(48 << 20)); // long enough to get in between
+  while (!existsSync(file)) await new Promise(r => setImmediate(r)); renameSync(file, file + '.moved'); writeFileSync(file, 'mine');
+  const made = await making; assert.equal(made.ino, lstatSync(file + '.moved').ino); assert.equal(await removeMade(file, made), false); assert.equal(readFileSync(file, 'utf8'), 'mine');
 });
 
 test('only its own: a daemon does not write over a record that somebody else put in place of its own', async t => {

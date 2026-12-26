@@ -1,6 +1,6 @@
 import { connect, createServer, type Server, type Socket } from 'node:net';
 import { APIError, wireError } from './errors.js';
-import { chmod, lstat, mkdir, rmdir, unlink } from 'node:fs/promises';
+import { chmod, lstat, mkdir, open, rmdir, unlink } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 export async function privateDirectory(dir: string) {
@@ -58,6 +58,15 @@ export async function listen(socket: string, handler: (request: any) => Promise<
 export async function removeOwnedSocket(socket: string, inode: number, born?: number) {
   const s = await lstat(socket).catch(() => undefined);
   if (s?.isSocket() && s.ino === inode && (born === undefined || s.birthtimeMs === born) && s.uid === process.getuid?.()) await unlink(socket);
+}
+/** Makes a new private file. Resolves to what tells it from another one, read from the open file: the path could name another by then. */
+export async function createFile(path: string, text: string): Promise<{ ino: number; birthtimeMs: number }> {
+  const file = await open(path, 'wx', 0o600);
+  try {
+    const { ino, birthtimeMs } = await file.stat();
+    try { await file.writeFile(text); } catch (error) { await removeMade(path, { ino, birthtimeMs }); throw error; }
+    return { ino, birthtimeMs };
+  } finally { await file.close(); }
 }
 /** Removes a file or an empty folder that is still the one its maker saw (`made`). Resolves to whether it did. */
 export async function removeMade(path: string, made?: { ino: number; birthtimeMs: number }): Promise<boolean> {

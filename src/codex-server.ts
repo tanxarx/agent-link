@@ -1,17 +1,17 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { lstat, open, readdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
+import { lstat, open, readdir, readFile, realpath, rename, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Codex } from './codex.js';
 import { admittedRange, codexAdmitted } from './admitted.js';
-import { LINGER_MS, programVersion, threads } from './app-server.js';
+import { LINGER_MS, programVersion, serverVersion, threads } from './app-server.js';
 import { ownServerEnv } from './codex-env.js';
 import { APIError } from './errors.js';
 import { observeAll, readStart, startSource, systemProbe } from './identity.js';
-import { checkSocketPath, removeMade } from './ipc.js';
+import { checkSocketPath, createFile, removeMade } from './ipc.js';
 import type { Made } from './lock.js';
 import { socketAlive } from './peers.js';
 export { serverVersion } from './app-server.js';
@@ -27,6 +27,9 @@ type Entry = Which & { name: string; proxy: string; env: NodeJS.ProcessEnv;
   /** The release behind `bin` when it is a link to one, as Codex's own installer makes it. An update moves the link; a window that is
    * open then still needs the release it runs. */
   real?: string; server?: Server; starting?: Promise<Server>; failed?: number; used: number;
+  /** A server that failed at the start and could not be ended either. Only a new launch tries again: a window that reconnects every
+   * second would leave one more each time. */
+  stuck?: boolean;
   /** Launches that are waiting for it. */
   opening: number;
   /** Until no server that an earlier daemon started for this can hold a session any more. */
@@ -119,7 +122,7 @@ export class CodexServers {
     let entry: Entry | undefined;
     try {
       entry = other ?? await this.offer(which, env); entry.opening++;
-      Object.assign(entry, { env, real: undefined, ...real, failed: undefined });
+      Object.assign(entry, { env, real: undefined, ...real, failed: undefined, stuck: false });
       // On record before it opens: a window that is not would find nothing to come back to after a restart.
       await this.save().catch(error => { throw new APIError('CODEX_WINDOW_UNSAVED', `could not write ${this.file}, which open windows need when the daemon restarts: ${error instanceof Error ? error.message : String(error)}`); });
       if (entry.earlier && !await Promise.race([entry.earlier.then(() => true), sleep(8000, false, { ref: false })]))
@@ -175,9 +178,13 @@ export class CodexServers {
     if (e.server) return Promise.resolve(e.server);
     if (e.starting) return e.starting;
     if (this.stopped || this.closing.has(e.name) || this.entries.get(e.name) !== e) return Promise.reject(new Error('the Codex server is being ended'));
-    if (e.failed && Date.now() - e.failed < 3000) return Promise.reject(undefined); // said already
+    if (e.stuck || (e.failed && Date.now() - e.failed < 3000)) return Promise.reject(undefined); // said already
     return e.starting = this.program(e).then(program => startServer(this.dir, this.tools, e, program, e.env, server => { void this.lost(e, server); }))
-      .then(server => { e.used = Date.now(); return e.server = server; }, error => { e.failed = Date.now(); throw error; })
+      .then(async server => {
+        const wrong = await this.unfit(e, server.socket);
+        if (wrong) { e.stuck = !await this.endServer(server); throw wrong; }
+        e.used = Date.now(); return e.server = server;
+      }).then(server => server, error => { e.failed = Date.now(); throw error; })
       .finally(() => { e.starting = undefined; });
   }
   /** What to run for this entry, asked right before every start: the program may have been updated since the last one, and an untested
@@ -187,6 +194,12 @@ export class CodexServers {
     if (!version) throw new APIError('CODEX_SERVER_FAILED', `${bin} did not answer --version as Codex does${said ? `: ${said}` : ''}`);
     if (codexAdmitted(version, this.codex.admitted)) return { bin, version };
     throw new APIError('UNTESTED_VERSION', `${bin} is now Codex ${version}, outside the tested ${admittedRange(this.codex.admitted)} range, so the windows of ${e.version} cannot come back to it`);
+  }
+  /** Why a server that has just started is not to be used. The program's word is not enough: a script can name one release and run another. */
+  private async unfit(e: Entry, socket: string): Promise<APIError | undefined> {
+    const version = await serverVersion(socket).catch(error => error as Error);
+    if (version instanceof Error) return new APIError('CODEX_SERVER_FAILED', `the Codex app-server (${e.bin}) started and did not answer: ${version.message}`);
+    if (!codexAdmitted(version, this.codex.admitted)) return new APIError('UNTESTED_VERSION', `the app-server that ${e.bin} starts is Codex ${version ?? 'of an unknown version'}, outside the tested ${admittedRange(this.codex.admitted)} range`);
   }
   /** A keeper ended. Its server ended too, unless the keeper was killed or the server is behind a script that ended alone: then it is used for as long as it answers, and
    * nobody ends it. */
@@ -213,7 +226,7 @@ export class CodexServers {
       const windows = JSON.stringify(this.windows); if (windows === this.saved) return;
       const temporary = `${this.file}.${randomBytes(6).toString('hex')}`; let made: Made | undefined;
       try {
-        await writeFile(temporary, `{"windows":${windows}}`, { mode: 0o600, flag: 'wx' }); made = await lstat(temporary);
+        made = await createFile(temporary, `{"windows":${windows}}`);
         const there = await lstat(this.file).catch(error => { if (error.code !== 'ENOENT') throw error; });
         if (there && (there.ino !== this.made?.ino || there.birthtimeMs !== this.made.birthtimeMs)) throw new Error('another file is there, and it was left alone');
         await rename(temporary, this.file); this.made = made; this.saved = windows;
@@ -254,13 +267,17 @@ export class CodexServers {
       await this.save().catch(this.unsaved);
     })().catch(report).finally(() => { this.checked = Date.now(); this.checking = false; });
   }
+  /** Has its keeper end it. What does not end is named, and left alone. */
+  private async endServer(server: Server): Promise<boolean> {
+    if (await server.end()) return true;
+    this.left.push(`the Codex server with process ${server.pid}, which still answers: its keeper is gone or could not end it`); report(`left alone: ${this.left.at(-1)}`);
+    return false;
+  }
   private drop(e: Entry): Promise<void> {
     const closing = this.closing.get(e.name); if (closing) return closing;
     const done = (async () => {
       await this.codex.unlisten(e.proxy).catch(report); await e.starting?.catch(() => {});
-      if (e.server && !await e.server.end()) {
-        this.left.push(`the Codex server with process ${e.server.pid}, which still answers: its keeper is gone or could not end it`); report(`left alone: ${this.left.at(-1)}`);
-      }
+      if (e.server) await this.endServer(e.server);
       this.entries.delete(e.name);
     })().finally(() => { this.closing.delete(e.name); });
     this.closing.set(e.name, done); return done;

@@ -1,8 +1,8 @@
-import { lstat, readFile, writeFile, unlink, rename } from 'node:fs/promises';
-import { isAbsolute, join, dirname, resolve } from 'node:path';
+import { lstat, readFile, unlink, rename } from 'node:fs/promises';
+import { isAbsolute, join, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { judge, observe, readStart, startSource, systemProbe, validStart, type Probe } from './identity.js';
-import { removeMade, removeOwnedSocket } from './ipc.js';
+import { createFile, removeMade, removeOwnedSocket } from './ipc.js';
 
 /** What tells a socket from another one made later at the same path. */
 export type Made = { ino: number; birthtimeMs: number };
@@ -43,17 +43,16 @@ export async function acquireLock(dir: string, probe: Probe = systemProbe) {
     await unlink(path);
   }
   const record = { pid: process.pid, start, owner: randomUUID(), sockets: [] as { path: string; inode: number; born: number }[] };
-  await writeFile(path, JSON.stringify(record), { flag: 'wx', mode: 0o600 });
   /** The record as this daemon wrote it last. Another file at that path, or a link, is not replaced or removed. */
-  let mine: Made = await lstat(path);
+  let mine: Made = await createFile(path, JSON.stringify(record));
   // One at a time: two sockets recorded at once would share the temporary file.
   let last: Promise<void> = Promise.resolve();
   const add = async (socket: string, made?: Made) => {
     const { ino, birthtimeMs } = made ?? await lstat(socket);
-    record.sockets.push({ path: resolve(socket), inode: ino, born: birthtimeMs });
+    // As it was given: to shorten `x/..` would name another place where x is a link.
+    record.sockets.push({ path: isAbsolute(socket) ? socket : `${process.cwd()}/${socket}`, inode: ino, born: birthtimeMs });
     const temporary = `${path}.${record.owner}.tmp`;
-    await writeFile(temporary, JSON.stringify(record), { flag: 'wx', mode: 0o600 });
-    const next = await lstat(temporary), now = await lstat(path).catch(() => undefined);
+    const next = await createFile(temporary, JSON.stringify(record)), now = await lstat(path).catch(() => undefined);
     if (now?.ino !== mine.ino || now.birthtimeMs !== mine.birthtimeMs) { await removeMade(temporary, next); throw new Error(`${path} is not this daemon's record any more, so it was left alone`); }
     await rename(temporary, path); mine = next;
   };
