@@ -34,9 +34,10 @@ Not released yet.
 - **Messaging on Linux.** agent-link finds Claude Code sessions on Linux, and its messaging tests run on Ubuntu for every change. Real
   sessions inside WSL2 have not been tried: WSL2 verification is pending. [Platforms](docs/platforms.md) says what works where, and
   [the WSL2 check](docs/wsl2-check.md) is the run that is missing.
-- **First setup on macOS** in the README works on any Mac: plain Terminal, any folder, no Superset. It separates what is required
-  from what is optional and shows a first request in both directions.
-
+- **A short first page.** The README goes from install to a first answered request in two ordinary terminals, shows what success looks like, and says what
+  leaves your computer. Everything else has a guide of its own, listed in [docs/README.md](https://github.com/tanxarx/agent-link/blob/main/docs/README.md).
+- **[Contributing](https://github.com/tanxarx/agent-link/blob/main/CONTRIBUTING.md)** and **[security](https://github.com/tanxarx/agent-link/blob/main/SECURITY.md)** pages: build and test with public tools only, and report a vulnerability privately.
+- **`agent-link doctor` looks at what `agent-link setup` made** and says what of it is gone or changed, or that setup has not run.
 - **[Compatibility](docs/compatibility.md)**: the Codex and Claude Code versions this release was checked with. A new install accepts
   exactly the listed Codex versions.
 - **A refused Codex version says what to do.** `candidates`, `spawn` and the launcher name the version that was seen, the supported

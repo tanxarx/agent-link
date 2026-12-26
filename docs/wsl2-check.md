@@ -206,5 +206,5 @@ Copy this table for each run and add it here with a pull request. A run counts a
 
 **Runs so far:** none.
 
-After a verified run, change the status in [platforms.md](platforms.md) and the [README](../README.md#supported-platforms) for the
+After a verified run, change the status in [platforms.md](platforms.md) and the [README](../README.md) for the
 versions in the record.

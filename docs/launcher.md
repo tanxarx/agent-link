@@ -1,6 +1,37 @@
 # Launcher and install templates
 
-## `agent-link codex`
+## Using it
+
+```sh
+agent-link codex
+agent-link codex "review the last commit"
+agent-link codex resume
+agent-link codex fork
+agent-link codex -C /absolute/path/to/project
+```
+
+It opens the Codex you know, with your sign-in, settings, hooks and sessions, linked to agent-link. Everything after `codex` goes to Codex. Plain `codex` is not
+changed. It works in bash and zsh and needs no service, launchd, Superset or tmux.
+
+- **Not linked on purpose:** other subcommands (`exec`, `login`, `mcp` and so on), `--remote`, `--no-daemon` and `--cloud` run as
+  typed. It says so.
+- **Profiles:** Codex ignores `-p <profile>` in a linked session, so agent-link stops and tells you. Give the settings as options
+  (`-m`, `-s`, `-a`, `-c`) instead.
+- **One session, one place:** after you close a session, Codex keeps it for about a minute. Until then, opening it with plain
+  `codex` (or the other way round) says that it is open in another app; press R to retry.
+- **To come back to a session** use `agent-link codex resume`. The `codex --remote …` line that Codex prints when you leave works
+  only while agent-link's server is running.
+- **When agent-link's daemon restarts:** your windows say "Reconnecting to server…" and come back by themselves, usually within seconds.
+  If Codex is working at that moment, that turn finishes first (10 minutes at most). After about 100 seconds Codex asks you to
+  press Enter to try again. If the daemon crashed and nothing restarts it, run `agent-link ensure`.
+  If Codex was replaced meanwhile by a version that agent-link has not verified, a window may not come back: `agent-link candidates`
+  says so, and you open the session again.
+- **Environment:** linked terminals share one Codex server, which has the environment of the terminal that started it. It ends
+  by itself about a minute after you close the last one.
+
+The rest of this page is how it works, the optional [zsh launcher](#the-codex-launcher) and the [files to install by hand](#templates).
+
+## How `agent-link codex` works
 
 `agent-link codex [any codex arguments]` opens Codex linked to agent-link, from any shell, with nothing sourced or configured
 (`src/launch.ts`):
@@ -26,11 +57,11 @@ The owned server gets the environment of the terminal that started it, without s
 reconnecting terminal starts it again. No approval, sandbox or hook setting is passed, so Codex asks before it uses an agent-link
 tool. Its log is `<state>/codex-server.log`, and `agent-link status` lists it (`codex_servers`). It ends when its windows are closed
 and Codex has unloaded its sessions, about a minute after the last window closes. `agent-link stop` refuses while a linked session is
-open; `--force` cuts it off. [Evidence and limits](findings-2026-12-26-owned-codex-server.md).
+open; `--force` cuts it off. [Evidence and limits](https://github.com/tanxarx/agent-link/blob/main/docs/findings-2026-12-26-owned-codex-server.md).
 
 ### The keeper
 
-Each owned server is the child of a small process of its own, [`src/codex-keeper.ts`](../src/codex-keeper.ts). Its rules:
+Each owned server is the child of a small process of its own, [`src/codex-keeper.ts`](https://github.com/tanxarx/agent-link/blob/main/src/codex-keeper.ts). Its rules:
 
 - **Who starts it.** The daemon, one per server. The keeper makes a folder `<state>/u<random>`, starts Codex in it and tells the
   daemon where it listens.
@@ -93,7 +124,9 @@ The Paradev pane reporter below belongs to the zsh launcher only.
 ## Templates
 
 `src/install.ts` renders the files a user installs to put Codex and Grok on the agent-link network.
-Rendering is pure: `templates()` reads no files and writes nothing. Installing any of them is an
+None of them is needed for `agent-link codex`. `agent-link templates <folder>` writes them for this install, Node binary and state directory. It never overwrites
+a file, so use a new folder to make them again, for example after the install or Node moved. Review each file before you install it, and merge TOML sections
+instead of duplicating them. Rendering is pure: `templates()` reads no files and writes nothing. Installing any of them is an
 owner action; agent-link never edits `~/.grok/config.toml`, `~/.zshrc`, LaunchAgents or Superset scripts itself, and
 `~/.codex/config.toml` only with [`agent-link setup --codex-config`](setup.md#the-entry-in-codexs-configuration-optional).
 
@@ -109,11 +142,12 @@ call (`process.execPath`); regenerate after moving the checkout or upgrading Nod
 
 | File | Install as | What it does |
 |---|---|---|
-| `codex-mcp.toml` | append to `~/.codex/config.toml` | `[mcp_servers.agent-link]`: absolute Node + `<root>/dist/mcp.js`, `AGENT_LINK_STATE` in `env`, `default_tools_approval_mode = "approve"` on this server only |
+| `codex-mcp.toml` | append to `~/.codex/config.toml` | `[mcp_servers.agent-link]`: absolute Node + `<root>/dist/mcp.js`, `AGENT_LINK_STATE` in `env`, `default_tools_approval_mode = "approve"` on this server only. Codex reads it when its app-server starts, so one that already runs may need a [restart](#restart-the-shared-codex-daemon) |
 | `grok-config.toml` | merge into `~/.grok/config.toml` | `[cli] use_leader = true`, with the accepted risk R-1 spelled out: no sandbox profile, Grok's own `permission_mode` (always-approve in the tested setup) |
-| `local.agent-link.daemon.plist` | `~/Library/LaunchAgents/`, then `launchctl bootstrap gui/$UID …` | runs `node <root>/dist/daemon.js` with `RunAtLoad`, `KeepAlive`, `ThrottleInterval 10`, `AGENT_LINK_STATE`, a `PATH` that finds `codex`/`grok`, and logs to `<state>/agentlinkd.log`. Create the state directory (mode 0700) first: launchd opens the log before starting the daemon |
+| `local.agent-link.daemon.plist` | `~/Library/LaunchAgents/`, then `launchctl bootstrap gui/$UID …` | runs `node <root>/dist/daemon.js` with `RunAtLoad`, `KeepAlive`, `ThrottleInterval 10`, `AGENT_LINK_STATE`, a `PATH` that finds `codex`/`grok`, and logs to `<state>/agentlinkd.log`. Create the state directory (mode 0700) first: launchd opens the log before starting the daemon. The commands are in [The daemon](daemon.md#start-it-at-login-macos-optional) |
 | `agent-link-codex.zsh` | `source` it from `~/.zshrc` | defines `agent_link_codex`, `codex` and `agent_link_codex_restart` |
 | `superset-preset.json` | `superset scripts add --name … --command agent_link_codex --execution-mode split-pane` | a Superset script that runs `agent_link_codex`; it fails visibly ("command not found") if the zsh file isn't sourced, instead of silently starting an off-network Codex |
+| `local.agent-link.codex-watch.plist` | `~/Library/LaunchAgents/`, from a checkout only | the [Codex watcher](https://github.com/tanxarx/agent-link/blob/main/docs/codex-watch.md): when Codex updates, and every 3 hours, it compares the new release with an admitted one, runs live checks in Superset, and admits the release if both pass |
 
 ## Restart the shared Codex daemon
 
@@ -258,7 +292,7 @@ Codex returns or the shell is killed, and a missing reporter is announced.
 resume preserved the original endpoint with a new generation, fork joined a distinct native
 thread, and both retained the exact caller folder. `check:ex1` covers the production proxy/MCP
 paths across all four real harnesses. Actual CLI template generation and no-overwrite behavior
-also passed. See [acceptance findings](findings-2026-10-15-acceptance.md).
+also passed. See [acceptance findings](https://github.com/tanxarx/agent-link/blob/main/docs/findings-2026-10-15-acceptance.md).
 
 Persistent launchd installation, user configuration merging and Grok ask-first approvals were
 not performed or claimed tested. They remain owner actions; a parsed plist is not an installed

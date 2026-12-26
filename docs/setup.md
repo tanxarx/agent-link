@@ -8,7 +8,7 @@ stays, and is named.
 
 ## What setup does
 
-1. **It checks** Node with SQLite, `codex` and `claude` on `PATH` (each has to answer `--version` as that program does, so another program or a
+1. **It checks** Node with SQLite (Node 22 may print a warning that SQLite is experimental), `codex` and `claude` on `PATH` (each has to answer `--version` as that program does, so another program or a
    wrapper that leads back here is passed over), the state directory, the length of socket paths, and the folders of both agents. If something
    would keep agent-link from working, setup says what to do, changes nothing and ends with 1. With only one of the two agents it goes on for that one.
 2. **It says what is there already:** [another install](#another-install-on-the-same-computer), settings that turn something off, an untested version.
@@ -64,6 +64,33 @@ agent-link uninstall
 
 The last step is npm's: `npm uninstall -g @tanxarx/agent-link`.
 
+## Updating
+
+Install the new package the way you installed the first one. Then close your linked Codex sessions and stop the daemon. It refuses while one is still
+open, unless you add `--force`:
+
+```sh
+agent-link stop
+```
+
+The next `agent-link codex` starts the new version. Your messages, settings and sessions are kept: `agent-link codex resume` opens a session again. Run
+`agent-link setup` once more, so that the links it made follow the new package. Installing changes no settings and starts nothing. A Node version
+manager keeps separate global packages for each Node version, so install agent-link again after a change of Node. If a [service](daemon.md#start-it-at-login-macos-optional) runs the
+daemon, use `agent-link restart` instead of `stop`.
+
+## The instructions for agents
+
+[`skills/agent-link/SKILL.md`](../skills/agent-link/SKILL.md) tells a session how to use agent-link: finding peers, requests and replies in each agent, what
+delivery states mean, how to treat a message from a peer, and how to report a session that has not joined. It is the one source of these rules for agents.
+Messages work without it, because each received message says how to answer. `agent-link setup` links them for Claude Code and Codex. To do it by hand from the installed package, run this. It leaves
+a skill alone that you already have under that name:
+
+```sh
+mkdir -p ~/.claude/skills ~/.agents/skills
+[ -e ~/.claude/skills/agent-link ] || [ -L ~/.claude/skills/agent-link ] || ln -s "$(npm root -g)/@tanxarx/agent-link/skills/agent-link" ~/.claude/skills/agent-link
+[ -e ~/.agents/skills/agent-link ] || [ -L ~/.agents/skills/agent-link ] || ln -s "$(npm root -g)/@tanxarx/agent-link/skills/agent-link" ~/.agents/skills/agent-link
+```
+
 ## Another install on the same computer
 
 Setup changes nothing of another install. It names each part it finds, with the install and the state directory it belongs to, and how to end it:
@@ -73,6 +100,8 @@ not see the ones here.
 
 To move from a checkout to the package: stop the daemon with the checkout's `agent-link stop`, remove what setup names, and run setup again. The state
 directory with the messages stays the same.
+
+`agent-link doctor` says which things on setup's list are gone or changed ([what that means](troubleshooting.md#what-setup-made)).
 
 ## For other parts of agent-link
 

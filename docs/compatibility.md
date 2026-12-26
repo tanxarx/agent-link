@@ -110,3 +110,26 @@ background server that has already updated itself goes back to the older version
 lists your version.
 
 Checking a new Codex release and publishing agent-link again takes a person, so there can be some days in between.
+
+## Historical evidence
+
+Records of earlier builds. They are not a claim that these checks ran for the current version. All twelve routes between Claude Code, Pi, Codex and Grok
+passed a live run in October 2026 ([evidence and limits](https://github.com/tanxarx/agent-link/blob/main/docs/findings-2026-10-15-acceptance.md)). [All dated records](https://github.com/tanxarx/agent-link/blob/main/docs/README.md#historical-evidence).
+
+| Evidence | Scope / limitation |
+|---|---|
+| [`live-codex`](https://github.com/tanxarx/agent-link/blob/main/docs/findings-2026-10-15-build-codex.md) | Two real visible same-folder Codex TUIs: production MCP request, exact receiver turn/correlated answer, membership removal on close. |
+| `node scripts/tui-steady.mjs` (`--plugin-list`) | A real Codex TUI through an isolated, freshly built proxy in front of the running app-server stays on one tunnel for 12 s with no reconnect screens; `--plugin-list` compares the >16 MiB `plugin/list` reply direct vs proxied. Read-only; leaves the launchd daemon alone. |
+| `live-peers` (October 2026) | Real Claude, Pi and Codex TUIs, six directed routes and correlated replies; earlier failed runs and parser repair are recorded, not hidden. This is a **three-harness** check. |
+| [`grok-live`](https://github.com/tanxarx/agent-link/blob/main/docs/findings-2026-10-15-grok.md) | Real Grok TUIs/leader and adapter, visible delivery, busy queue, ambiguity/close behavior and token identity via a **fixture MCP server**, not the production MCP. `ex1` and `ex5` below have the final production MCP and native lifecycle coverage. |
+
+`npm run check:ex1` through `npm run check:ex6` are the acceptance commands of the first messaging build, with
+recorded passes from then. `ex1` launches the real four-harness matrix, including **production Grok MCP**;
+`ex5` adds real Codex human-approval wait/queue/close and Grok busy/switch/close checks. `ex6` combines
+CLI/launcher/config tests with real native Codex resume/fork/cwd checks.
+
+The [acceptance findings](https://github.com/tanxarx/agent-link/blob/main/docs/findings-2026-10-15-acceptance.md) distinguish real TUI proof, native
+protocol fixtures, offline tests and earlier failures. No persistent launchd installation or Grok
+ask-first result is claimed. Unix socket paths must remain short, particularly on macOS.
+
+What is tested now, on every change, without a real agent: [Contributing](https://github.com/tanxarx/agent-link/blob/main/CONTRIBUTING.md#what-ci-runs).

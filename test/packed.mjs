@@ -67,7 +67,7 @@ after(async () => {
 });
 
 test('packed: the README\'s install commands work on an unbuilt copy, and leave the home folder empty', async () => {
-  const src = join(dir, 'src'), commands = blocks(section('README.md', '## First setup on macOS'))[0].trim().split('\n').slice(3);
+  const src = join(dir, 'src'), commands = blocks(section('README.md', '## Install'))[0].trim().split('\n').slice(3);
   assert.deepEqual(commands.map(c => c.replace(/\d+\.\d+\.\d+/, 'V')), ['npm pack', 'npm install -g ./tanxarx-agent-link-V.tgz', 'agent-link --version']);
   const file = commands[1].split('./')[1];
   if (process.env.AGENT_LINK_TARBALL) { copyFileSync(process.env.AGENT_LINK_TARBALL, join(src, file)); commands.shift(); }
@@ -195,8 +195,8 @@ test('packed: agent-link setup links the package\'s instructions, a second run c
   loaded();
 });
 
-test('packed: the skill, linked as the README says, finds the installed CLI', async () => {
-  const links = blocks(section('README.md', '### The `agent-link` skill for agents'))[0];
+test('packed: the skill, linked as docs/setup.md says, finds the installed CLI', async () => {
+  const links = blocks(section(join(installed, 'docs/setup.md'), '## The instructions for agents'))[0];
   for (let i = 0; i < 2; i++) await ok('/bin/bash', ['-e'], { input: links, env: { ...env, NODE_OPTIONS: '' } });
   const find = blocks(section(join(installed, 'skills/agent-link/SKILL.md'), '## The `agent-link` command'))[0];
   for (const agent of ['.claude', '.agents'])

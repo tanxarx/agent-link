@@ -59,4 +59,22 @@ that crowded that page has a guide of its own; the repository has the files that
 - The previous brief (setup build, outcome `incomplete`, closed by the owner's decision; PR #77 merged on his word) was archived unchanged with the step in
   CLAUDE.md, by direction of the orchestrating session: `build-lane start` refuses an unfinished brief, and `--archive-open` refuses because `.build/` is ignored here.
 - Private vulnerability reporting was off for the repository on 2026-12-26 (`gh api …/private-vulnerability-reporting`): turning it on is an owner step.
-- Next: doctor check, guides, first page, project files, tests, review.
+- **Map of the old README (0b4464a, 546 lines) to where its content is now:**
+  - Title, badge, "What it does" → README opening and "More"; docs/protocol.md opening. The CI badge is dropped (the plan's page has none).
+  - Prerequisites (and the "MVP" and identity note) → README "Prerequisites", opening; docs/protocol.md "Trust"; Grok and Pi versions in docs/optional-agents.md; `tmux` in docs/spawn.md.
+  - Supported platforms → README opening; the table was and is in docs/platforms.md.
+  - First setup on macOS → README "Install" and "First exchange"; docs/setup.md.
+  - First messages → README "First exchange" and "In daily work"; held messages in docs/protocol.md "Trust".
+  - When a session is missing → README "First exchange" (doctor); docs/troubleshooting.md; `list` and `candidates` in docs/daemon.md.
+  - Good to know about `agent-link codex` → docs/launcher.md "Using it".
+  - Later sessions, updates and undoing it → README "Later sessions, updates and uninstall"; docs/setup.md "Updating".
+  - Run from the checkout, with the zsh launcher → docs/checkout.md.
+  - Generate and explicitly install templates → docs/launcher.md "Templates"; the LaunchAgent commands in docs/daemon.md "Start it at login".
+  - Manual daemon and operator CLI → docs/daemon.md; the state files in docs/protocol.md "Files in the state directory".
+  - Join visible sessions: Codex → docs/launcher.md "Using it", docs/protocol.md; Grok → docs/optional-agents.md; Claude Code and Pi → docs/protocol.md;
+    Spawned Codex workers → docs/spawn.md; The `agent-link` skill → docs/setup.md "The instructions for agents", from a checkout docs/checkout.md.
+  - MCP tools, identity and delivery meaning → docs/protocol.md.
+  - Optional daemon configuration and environment → docs/configuration.md.
+  - Validation → docs/compatibility.md "Historical evidence"; local development in CONTRIBUTING.md; CI in CONTRIBUTING.md and WORKFLOW.md.
+  - Further reading → docs/README.md. License → README.
+- Next: checks ex1 to ex6, broad checks, review.

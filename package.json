@@ -16,6 +16,7 @@
     "dist/rpc.js", "dist/spawn.js", "dist/stop.js", "dist/store.js", "dist/stubs.js", "dist/version.js",
     "dist/workers.js",
     "dist/found.js", "dist/owned.js", "dist/services.js", "dist/setup.js", "dist/toml.js", "dist/uninstall.js", "docs/setup.md",
+    "docs/configuration.md", "docs/daemon.md", "docs/optional-agents.md", "docs/protocol.md",
     "commit.json", "skills/agent-link/SKILL.md", "docs/compatibility.md", "docs/launcher.md", "docs/owner-api.md", "docs/platforms.md", "docs/spawn.md", "docs/troubleshooting.md", "docs/wsl2-check.md", "CHANGELOG.md", "THIRD_PARTY.md"
   ],
   "scripts": {
