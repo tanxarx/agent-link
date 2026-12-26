@@ -503,6 +503,7 @@ These become requirements.
 | agent-linkd crashes around a native submission | the request is not run twice blindly |
 | agent-linkd is down when Codex calls `send` | the call completes once it is back, or fails visibly; never stored twice |
 | An explicit reply and turn completion happen close together | exactly one answer is recorded and forwarded |
+| The mailbox cannot be written when a finished turn's answer is forwarded | the answer is tried again until it is recorded once or its request expires; the request is not run again. After a restart meanwhile, the request expires |
 | A target closes and a new one takes its name | queued messages don't go to the newcomer |
 | A TUI exits or switches conversation | nothing reaches a stale binding; the sender is warned after a minute |
 | Two stubs outlive Claude's registry cleanup; one session closes | only that stub's entry is removed |
