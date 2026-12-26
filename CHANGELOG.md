@@ -19,6 +19,11 @@ Not released yet.
 - **First setup on macOS** in the README works on any Mac: plain Terminal, any folder, no Superset. It separates what is required
   from what is optional and shows a first request in both directions.
 
+- **[Compatibility](docs/compatibility.md)**: the Codex and Claude Code versions this release was checked with. A new install accepts
+  exactly the listed Codex versions.
+- **A refused Codex version says what to do.** `candidates`, `spawn` and the launcher name the version that was seen, the supported
+  ones, how to update agent-link and a verified Codex version to use instead.
+
 ### Fixed
 
 - The installed `agent-linkd` started nothing and reported success. It now starts, and says why when it cannot.

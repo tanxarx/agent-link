@@ -113,10 +113,10 @@ async function fakeBackend(t, root, release, agent = `codex-tui/${release} (Mac 
 }
 
 test('live-admit: a --remote TUI is checked against the backend\'s release, not the standalone CLI\'s', async t => {
-  // PR #12 review: an unadmitted standalone 0.174.0 in front of a watcher-admitted 0.175.0 backend is a valid run.
-  const f = await fixture(t, { codexVersion: '0.174.0' });
+  // PR #12 review: an unadmitted standalone 0.974.0 in front of a watcher-admitted 0.175.0 backend is a valid run.
+  const f = await fixture(t, { codexVersion: '0.974.0' });
   const versions = isolatedAdmissions({ AGENT_LINK_STATE: f.liveState });
-  assert.throws(() => requireAdmitted(versions, f.codex, {}), /Codex 0\.174\.0 is not admitted/, 'the standalone CLI alone would be refused');
+  assert.throws(() => requireAdmitted(versions, f.codex, {}), /Codex 0\.974\.0 is not admitted/, 'the standalone CLI alone would be refused');
   const socket = await fakeBackend(t, f.root, '0.175.0');
   assert.equal(await backendVersion(socket), '0.175.0');
   assert.equal(requireVersionAdmitted(versions, await backendVersion(socket), {}), '0.175.0');

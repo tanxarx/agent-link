@@ -179,7 +179,7 @@ Remove the two `agent-link` tables from `~/.codex/config.toml`. **Expect** ordin
 |---|---|
 | `START_TIME_MISMATCH` | This Claude Code version records a process's start in another way than the one agent-link knows |
 | `SOCKET_OUTSIDE_ALLOWED_DIR` | Claude's socket is in a folder agent-link does not look in: compare its `Peer address` with [the list](platforms.md#what-is-different-on-linux) |
-| `UNTESTED_VERSION` | The Codex background server is not one of the supported versions |
+| `UNTESTED_VERSION` | The Codex background server is not one of the supported versions ([what to do](compatibility.md#when-your-codex-is-refused)) |
 | `[]` | Codex was started without `--remote`, or Claude has no `Peer address` |
 
 Put the `code` and `reason` in the record. Leave out message texts and personal paths.

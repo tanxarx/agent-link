@@ -28,12 +28,14 @@ Grok is optional.
 - macOS (or Ubuntu, with the limits [below](#supported-platforms)), with Node **>=22.13** and npm. Node 22 may print an experimental SQLite warning.
 - **Claude Code 2.1.224 or later**, signed in. `/list-agents` must work in a session
   ([Claude's messaging requirements](https://code.claude.com/docs/en/cross-session-messaging#availability)).
-- **Codex**, signed in, at one of these versions (`codex --version`): **0.162.x–0.164.x**, **0.173.x**, **0.178.0** or
-  **0.180.0**. Any other release is refused, by the app-server's version (`thread.cliVersion`): its sessions work as usual
-  but do not join. Releases in between are not covered. Codex can update its background app-server by itself, so a setup that
-  worked can move to a release that is refused; [`candidates`](#when-a-session-is-missing) then names it. The evidence for these
-  releases is in [`docs/`](docs/) (`findings-*`). The optional [Codex watcher](docs/codex-watch.md) can admit more on your
-  machine (`<state>/codex-admitted.json`).
+- **Codex**, signed in, at one of these versions (`codex --version`):
+  <!-- compat:codex-list -->
+  **0.162.x–0.164.x**, **0.173.x**, **0.178.0**, **0.180.0**.
+  <!-- /compat:codex-list -->
+  Any other release is refused, by the version of Codex's background server: its sessions work as usual but do not join, also when
+  the number lies between two of these. Codex can update that server by itself, so a setup that worked can move to a release that
+  is refused. The launcher and [`candidates`](#when-a-session-is-missing) then say so, with what to do.
+  [Compatibility](docs/compatibility.md) has the evidence, the Claude Code versions and the steps.
 
 Only for the features that need them: macOS and `tmux` for [spawned workers](#spawned-codex-workers);
 **[pi-claude-link](https://github.com/alonw0/pi-claude-link)** for Pi; Grok **1.0.52** (other releases are refused).
@@ -510,6 +512,7 @@ do not run them as an ordinary unit-test step.
 
 - [`CHANGELOG.md`](CHANGELOG.md): what each version changes.
 - [`WORKFLOW.md`](WORKFLOW.md): how a change gets from a goal to the running daemon, and what CI covers.
+- [`docs/compatibility.md`](docs/compatibility.md): the verified Codex and Claude Code versions, and what to do when yours is refused.
 - [`docs/spawn.md`](docs/spawn.md): spawned Codex workers, their states, events and limits.
 - [`docs/owner-api.md`](docs/owner-api.md): versioned app socket contract, cursors/events, explicit owner resolution and audit.
 - [`docs/launcher.md`](docs/launcher.md): generated artifacts, exact argv rules and local test limits.

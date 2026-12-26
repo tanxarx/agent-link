@@ -53,6 +53,7 @@ if (hold) { // a TUI that runs until released; its grandchild stands in for the 
 } else process.exit(7);\n`);
   chmodSync(join(bin, 'codex'), 0o755);
   writeFileSync(join(root, 'dist', 'cli.js'), `${record('ensure').replace(/^#!.*\n/, '')}
+process.stderr.write(process.env.FAKE_ENSURE_ERR ?? '');
 process.stdout.write(process.env.FAKE_ENSURE_OUT ?? '/tmp/agent-link proxy.sock\\n');
 process.exit(+(process.env.FAKE_ENSURE_EXIT ?? 0));\n`);
   const files = templates(root, state);
@@ -224,6 +225,12 @@ test('launcher: a failed daemon start or ensure stops the launch with its exit s
     assert.match(bad.stderr, /one absolute socket path/);
     assert.deepEqual(bad.calls.map(c => c.kind), ['codex', 'ensure']);
   }
+});
+
+test('launcher: what a successful ensure says about the Codex version reaches the user, and Codex opens', t => {
+  const r = setup(t).run(['hi'], { FAKE_ENSURE_ERR: 'agent-link: Codex 0.999.0 is outside the tested range\n' });
+  assert.equal(r.stderr, 'agent-link: Codex 0.999.0 is outside the tested range\n');
+  assert.deepEqual(r.calls.map(c => c.kind), ['codex', 'ensure', 'codex']); assert.equal(r.status, 7);
 });
 
 // Hold the launching shell open until the test observes reporter cleanup and closes stdin.

@@ -9,8 +9,8 @@ change in agent-link waits for the owner, or, if the owner turned repairs on, is
 
 ## What one run does
 
-1. Reads which releases the two `current` links point at. Any release not already admitted (the built-in
-   0.162.x–0.164.x, 0.173.x, 0.178.0 and 0.180.0, or `<state>/codex-admitted.json`) is a candidate. After an update it waits until the link is
+1. Reads which releases the two `current` links point at. Any release not already admitted (built in, as listed in
+   [Compatibility](compatibility.md), or in `<state>/codex-admitted.json`) is a candidate. After an update it waits until the link is
    two minutes old, so the updater can finish.
 2. For each candidate, stops at the first failing step:
    - `compare`: `scripts/compare-codex.mjs <baseline> <candidate>`. The baseline is the newest admitted release
@@ -43,6 +43,9 @@ change in agent-link waits for the owner, or, if the owner turned repairs on, is
 | all steps pass, with a complete surface | The surface snapshot is saved to `<state>/codex-surface/<version>/` and the release is added to `<state>/codex-admitted.json`; without a complete surface it can save, nothing is admitted (`retrying`). The running daemon re-reads the file within about 2 s: new sessions join, and open sessions refused for that version join without reconnecting (activity shows "unknown" until Codex's next status event). `hello.tested.codex` reports the newest admitted release. Notification: "Codex X admitted". |
 | `compare` finds a difference | Nothing is admitted and no live check runs. With repairs on, the repair starts at once. Otherwise: status `needs-owner`, notification "Codex X needs your review", once; a person decides and then runs `node dist/codex-watch.js --reset X`. |
 | anything else fails (Superset closed, flake, timeout, missing binary) | Status `retrying`; tried again after 10 minutes. The 3rd failure in a row gives a notification; with repairs on, a 3rd one of the live checks starts the repair instead. Later scheduled runs keep trying. |
+
+An admission counts on this Mac only. Other people get it with the next release of agent-link
+([how](../WORKFLOW.md#a-compatibility-only-release)).
 
 Admission is per exact release (0.165.0 does not admit 0.165.1; that release is qualified on its own).
 Runs never overlap (claims in `<state>/codex-watch.claims/`; a run that sees another live run exits). The run log is `<state>/codex-watch.log`.

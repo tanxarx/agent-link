@@ -1,117 +1,182 @@
-# Brief: Messaging core on Linux
-**Build**: b-20261226-messaging-core-on-linux-4a54
+# Brief: Compatibility is part of each release
+**Build**: b-20261226-compatibility-is-part-of-7492
 **Format**: 1
 **Started**: 2026-12-26 · **Owner's words**: "go ahead … let it implement all of the things" and "keep going, use more sub agents if needed"
 **Intent revision**: 1
 **Source**: ~/Projects/mac-setup/agent-link/agent-link-release-plan.md @ 6c20980e3e7678ae0441d212195e59cdacde7bfe
 
 ## Goal
-The first half of step 7 of the public release plan: agent-link's messaging core is correct on Linux and tested on GitHub's Ubuntu
-runners, worker spawning is refused at once where it cannot work, and the support text says exactly what is and is not verified.
+Step 6 of 7 of the public release plan: a release of agent-link says exactly which Codex and Claude Code versions it was verified
+with, accepts exactly the listed Codex releases on a computer that has nothing else, tells a refused user how to recover, and
+takes in what the maintainer's watcher admitted through one reviewed step.
 
 ## Success examples
-1. Given a real agent-link daemon on GitHub's Ubuntu runner, with stand-ins that register and connect the way the Linux builds of
-   Claude Code and Codex do (no real agent, no model), when each side sends the other a request, then each gets one answer matched
-   to its own request. The same test passes on macOS.
-2. Given a machine where a worker's process cannot be proven (GitHub's Ubuntu runner, and a simulated Linux platform on macOS), when
-   `agent-link spawn codex` is run with a worktree and a name, then it exits non-zero within 5 seconds and says that worker spawning
-   is macOS-only for now and that messaging is unaffected, and no daemon was started, no name reserved, and no worktree or tmux
-   pane created. The existing spawn tests still pass on macOS.
-3. Given a `ps` that cannot be executed, when the daemon is started, then on GitHub's Ubuntu runner it starts and answers, and on
-   macOS it exits non-zero with a message that names `ps`, leaving no lock record and no socket behind.
-4. Given a pull request, when CI runs, then an Ubuntu job tests the same build archive as the Mac jobs, its log shows how many tests
-   ran, passed and were skipped, every test or file that did not run there has a named reason in that log, and CI uses no secrets.
-5. Given the README and the platform page it links to, when a reader looks up a platform, then they find macOS as the preview
-   platform, Ubuntu on WSL2 messaging as "WSL2 verification pending" with what has and has not been shown, worker spawning as
-   macOS-only, native Linux as best effort, native Windows, WSL1 and cross-side routing as not supported, and the WSL2 setup rules
-   marked as untested.   (verify: inspect)
-6. Given someone with a WSL2 machine, when they open the checklist, then it gives the exact steps and expected results for installing
-   the packed file, a request in each direction with a matched reply, `wsl --shutdown` and relaunch, and ordinary standalone Codex,
-   and a place to record OS, shell, versions, result and date.   (verify: inspect)
+1. Given a daemon with an empty home and a state directory that holds only its settings file, when Codex sessions of the releases
+   0.160.0 up to two minor releases past the newest listed one (patches 0 to 5 of each) open through it, then the ones that join are
+   exactly those that the table in `docs/compatibility.md` accepts, and every other one is refused as `UNTESTED_VERSION`.
+2. Given the lists of verified versions in the source, when `npm test` runs, then it fails if the tables in `docs/compatibility.md` or
+   the Codex versions in the README differ from them; one command rewrites both. The page and the list are in the npm package.
+3. Given a Codex release that is not listed, when a session of it is refused, then `agent-link candidates`, a failed
+   `agent-link spawn codex --json` and `agent-link ensure` (which the zsh launcher runs before it opens Codex) give the same text. It
+   names the observed version, the supported versions, this agent-link's version and where its update steps are, and a listed Codex
+   version with a command that installs it, and says that Codex itself keeps working. The code `UNTESTED_VERSION`, the state
+   `version_refused` and the existing fields stay; `ensure` still prints only the socket path on stdout and still succeeds.
+4. Given a state directory whose `codex-admitted.json` holds releases that the shipped list lacks, when the maintainer runs the
+   release step on it, then it proposes those whose watcher run is there and names the others with the reason. With `--write` it adds
+   the proposed ones to the source list, the page and the README, and a second run proposes none of them. It changes nothing in
+   the state directory and writes no path of the maintainer's home folder into the repository.
+5. Given `docs/compatibility.md` and `WORKFLOW.md`, when a user or the maintainer reads them, then the page has the tables, what
+   "verified" means, that nothing is inferred from a version number, how to recover, links to the evidence, "macOS preview" and "WSL2
+   verification pending"; and WORKFLOW.md has the steps of a compatibility-only patch release.   (verify: inspect)
+6. Given a test that never finishes, when CI's test command runs it, then the command's output names that test and its file while it
+   is still running, and the output so far is readable even if the command is then killed (issue #41).
 
 ## Constraints
-- No WSL2 result is claimed anywhere. The outcome is described as "WSL2 verification pending".
-- macOS worker spawning does not change. No native dependency or compiler is added. The owner API keeps its shape.
-- CI has no secrets. No VM, container or other emulation on this Mac, and no live Codex or Claude session.
-- Never write to the primary checkout, the live state directory, LaunchAgents, shell files or the real agent homes.
-- Authorized: push `build/rel-7-linux` and open its pull request against `main` (the owner's standing rule for build branches).
+- The gate stays strict: exact entries, and nothing is admitted because of a higher version number.
+- How the watcher, the comparator and the repair decide stays as it is, and they stay out of the package.
+- The owner API stays compatible: fields may be added, none renamed or removed.
+- The product fetches no compatibility list from the network.
+- Nothing invented: a version is listed only if the repository's findings or pull requests record its check.
+- Never write to the primary checkout, the live state directory, LaunchAgents, shell files or the real agent homes. No model turns.
+- Authorized: push `build/rel-6-compat` and open its pull request (the owner's standing rule for build branches).
 
 ## Exclusions
-- Linux worker spawning; `agent-link codex` (step 3); `setup` and `uninstall` (step 4); `doctor` (step 5); Codex version
-  compatibility (step 6). Grok and the zsh launcher on Linux.
+- `agent-link codex` (step 3), `setup` and `uninstall` (step 4), `doctor` (step 5), Linux and WSL behaviour (step 7), issue #31.
+- Adding the maintainer's present local admissions to the shipped list: that is the owner's review at a release.
+- Publishing, tagging, deploying.
 
 ## Open assumptions
-- Claude Code's Linux behaviour is read from its published Linux build, not observed in a running session.
+- "Listed" for an entry such as `0.162.x` means every patch of that minor, as the gate has always done; the page says so.
 
 ## Decisions
 - none
 
 ## Working notes
-- Directions for this step come from the orchestrating session, acting on the owner's words above.
-- Examples 1 to 4 need hosted Ubuntu runs, so the pull request opens as a draft before the Finish and is marked ready after it.
-- Read from `@anthropic-ai/claude-code-linux-x64` 2.1.224 (plain text): on Linux `procStart` is field 22 of `/proc/<pid>/stat`, not a
-  `ps` date; the socket is `$XDG_RUNTIME_DIR/cc-socks/<pid>.sock`, else `CLAUDE_CODE_TMPDIR` or the temp folder, else (over 103
-  bytes) `/tmp/cc-socks-<uid>`; registry files take the umask, inside a 0700 folder. 2.1.358 is compiled, with the same path strings.
-  So today every Linux Claude session is refused (START_TIME_MISMATCH, SOCKET_OUTSIDE_ALLOWED_DIR).
-- `ps` on Linux works a start date out from the wall clock, so a stepped clock changes it. The daemon's own records use the kernel's
-  tick count and boot id instead. That also needs no `ps`.
-- Linux file systems reuse inode numbers at once, so an inode alone does not identify a recorded socket.
-- Outside the plan: `test/compare-codex.test.mjs` gave a stand-in one second to start and failed twice on a slow hosted Mac. Only the case
-  about a hanging probe keeps that limit.
-- State: built, reviewed and finished. The PR is #47.
+- The list stays in `src/admitted.ts`: compiled into `dist/`, so a deploy or a rollback of `dist/` carries its own list, and the repair
+  worker (which may change only src, test, docs and README.md) can still add to it.
+- Step 3 (branch `build/rel-3-launcher`, unmerged) has its own wording in `src/launch.ts` and `src/codex-server.ts`; after both merge
+  they should use `codexRefusal` from this build.
+- State: built, reviewed and finished again after merging #47; pull request #48 is open.
 
-## Finish
+## Earlier finish: ready with limitations (2026-12-26)
 **Outcome**: ready with limitations
-**Candidate**: 647262482017
-**Intent**: f89d07d1e558 (revision 1)
-**Run**: `npm run build && node --test test/messaging.test.mjs test/linux.test.mjs`
-
-WSL2 verification pending: nothing here ran inside WSL2.
+**Candidate**: a028272cf097
+**Intent**: 6abacab04bfa (revision 1)
+**Run**: `node scripts/compat.mjs fold ~/.local/state/agent-link` (shows what a release would take in; changes nothing)
 
 ### Examples
 | # | Example (short) | Result | Evidence |
 |---|---|---|---|
-| 1 | One matched answer each way between stand-ins, on Ubuntu and macOS | pass | `ex1`: the hosted run of d9e580e, and the same test here |
-| 2 | Spawn refused at once, nothing left; macOS spawning unchanged | pass | `ex2`: hosted, simulated Linux on macOS, and all 56 spawn tests |
-| 3 | No usable `ps`: starts on Ubuntu, names `ps` and leaves nothing on macOS | pass | `ex3`: missing, not executable and failing, on both |
-| 4 | Ubuntu CI job, same archive, counts and reasons, no secrets | pass | `ex4`: 242 tests, 238 passed, 4 skipped and 9 files left out with a reason, 0 failed; one archive digest on Ubuntu and a Mac |
-| 5 | README and platform page | pass (inspected) | `ex5` printed both: the table has every platform named in the example, "WSL2 verification pending" stands beside what was and was not shown, and the five WSL2 rules are marked untested |
-| 6 | WSL2 checklist | pass (inspected) | `ex6` printed it: eight steps with expected results, from install to `wsl --shutdown` and ordinary Codex, and a record with OS, shell, versions, result and date |
+| 1 | An empty machine accepts exactly the published table | pass | `ex1`; also on the installed package, `packed` |
+| 2 | The tables cannot drift from the source, and ship | pass | `ex2` |
+| 3 | One refusal text in `candidates`, `spawn` and `ensure`, with how to recover | pass | `ex3` |
+| 4 | The release step takes in the watcher's admissions, reading only | pass | `ex4` |
+| 5 | The page and the workflow say it all | pass (inspected) | `ex5` printed both. The page has both tables, the meaning of "verified", the no-inference rule with the old `.x` rows as its stated exception, two recovery ways, evidence links and the two platform labels. The workflow has five steps, and the rehearsal ran them on a copy |
+| 6 | A hanging test is named while it hangs | pass | `ex6`, on the workflow's own step |
 
 ### Checks
 | Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
 |---|---|---|---|---|---|---|---|
-| tests | pass | 0 | 2026-12-26T06:19:05Z | 157 | 3 | current | `bash -c npm\ run\ build\ \&\&\ npm\ test` |
-| build | pass | 0 | 2026-12-26T06:23:54Z | 1 | 3 | current | `npm run build` |
-| ex5 | pass | 0 | 2026-12-26T06:23:55Z | 1 | 3 | current | `bash -euo pipefail -c out=\$\(node\ --test\ --test-reporter=tap\ --test-name-pattern=\"\^platform\ pages\"\ test/readme.test.mjs\)\;\ grep\ -x\ \"#\ pass\ 1\"\ \<\<\<\"\$out\"\;\ sed\ -n\ \"/\^###\ Supported\ platforms/\,/\^##\ First\ setup/p\"\ README.md\;\ cat\ docs/platforms.md\;\ for\ w\ in\ \"Preview\"\ \"WSL2\ verification\ pending\"\ \"Best\ effort\"\ \"Native\ Windows\,\ WSL1\"\ \"macOS\ only\ for\ now\"\ \"Untested\"\ \"One\ Ubuntu\ distribution\"\ \"Linux\ builds\ of\ Node\,\ Claude\ Code\ and\ Codex\"\ \"Linux\ file\ system\"\ \"Linux\ home\"\ \"/mnt/\"\;\ do\ grep\ -qF\ \"\$w\"\ docs/platforms.md\;\ done` |
-| ex6 | pass | 0 | 2026-12-26T06:23:56Z | 0 | 3 | current | `bash -euo pipefail -c out=\$\(node\ --test\ --test-reporter=tap\ --test-name-pattern=\"\^platform\ pages\"\ test/readme.test.mjs\)\;\ grep\ -x\ \"#\ pass\ 1\"\ \<\<\<\"\$out\"\;\ cat\ docs/wsl2-check.md\;\ for\ w\ in\ \"npm\ install\ -g\ ./tanxarx-agent-link\"\ PONG-42\ PONG-43\ in_reply_to\ \"wsl\ --shutdown\"\ \"Ordinary\ Codex\ still\ works\"\ PONG-44\ \"\*\*eight\*\*\ messages\"\ \"Ubuntu\ version\,\ shell\"\ \"Node\,\ Claude\ Code\,\ Codex\"\ \"Date\,\ and\ who\ ran\ it\"\ \"Result:\ verified\,\ or\ failed\"\;\ do\ grep\ -qF\ \"\$w\"\ docs/wsl2-check.md\;\ done` |
-| ex1 | pass | 0 | 2026-12-26T06:23:27Z | 9 | 2 | current | `bash -euo pipefail -c $'\nsha=$(git rev-parse HEAD); run=$(gh run list --branch build/rel-7-linux --workflow ci.yml --commit "$sha" --limit 1 --json databaseId --jq ".[0].databaseId" 2>/dev/null)\njob=$(gh run view "$run" --json jobs --jq ".jobs[]\|select(.name==\\"linux\\" and .conclusion==\\"success\\").databaseId" 2>/dev/null)\nlog=$(gh api --allow-escape-sequences "repos/tanxarx/agent-link/actions/jobs/$job/logs" 2>/dev/null \| cut -c30-)\necho "hosted run $run, job $job, commit $sha"; grep -m1 "Image: ubuntu-24.04" <<<"$log"\ngrep -E "^ok [0-9]+ - messaging: Claude and Codex each send a request and get the one answer that belongs to it$" <<<"$log"\ngrep -E "^ok [0-9]+ - messaging: after the computer stopped without warning" <<<"$log"\nout=$(node --test --test-reporter=tap test/messaging.test.mjs); grep -E "^(ok\|# (pass\|fail))" <<<"$out"; grep -qx "# pass 2" <<<"$out"'` |
-| ex2 | pass | 0 | 2026-12-26T06:23:56Z | 157 | 2 | current | `bash -euo pipefail -c $'\nsha=$(git rev-parse HEAD); run=$(gh run list --branch build/rel-7-linux --workflow ci.yml --commit "$sha" --limit 1 --json databaseId --jq ".[0].databaseId" 2>/dev/null)\njob=$(gh run view "$run" --json jobs --jq ".jobs[]\|select(.name==\\"linux\\" and .conclusion==\\"success\\").databaseId" 2>/dev/null)\ngh api --allow-escape-sequences "repos/tanxarx/agent-link/actions/jobs/$job/logs" 2>/dev/null \| cut -c30- \| grep -E "^ok [0-9]+ - spawn: refused at once where a worker.s process cannot be proven, before anything is started, reserved or created$"\nout=$(node --test --test-reporter=tap --test-name-pattern="^spawn: refused at once" test/linux.test.mjs); grep -qx "# pass 1" <<<"$out"; echo "simulated Linux on macOS: pass"\nout=$(node --test --test-reporter=tap test/spawn.test.mjs); grep -E "^# (tests\|pass\|fail\|skipped)" <<<"$out"; grep -qx "# fail 0" <<<"$out"; grep -qx "# skipped 0" <<<"$out"'` |
-| ex3 | pass | 0 | 2026-12-26T06:23:35Z | 6 | 2 | current | `bash -euo pipefail -c $'\nsha=$(git rev-parse HEAD); run=$(gh run list --branch build/rel-7-linux --workflow ci.yml --commit "$sha" --limit 1 --json databaseId --jq ".[0].databaseId" 2>/dev/null)\njob=$(gh run view "$run" --json jobs --jq ".jobs[]\|select(.name==\\"linux\\" and .conclusion==\\"success\\").databaseId" 2>/dev/null)\nlog=$(gh api --allow-escape-sequences "repos/tanxarx/agent-link/actions/jobs/$job/logs" 2>/dev/null \| cut -c30-)\nfor how in missing "not executable" failing; do grep -E "^ok [0-9]+ - start: with ps $how, the daemon starts" <<<"$log"; done\nout=$(node --test --test-reporter=tap test/lock-daemon.test.mjs); grep -E "^(ok\|# (pass\|fail))" <<<"$out"; grep -qx "# pass 4" <<<"$out"'` |
-| ex4 | pass | 0 | 2026-12-26T06:23:42Z | 13 | 2 | current | `bash -euo pipefail -c $'\nsha=$(git rev-parse HEAD); run=$(gh run list --branch build/rel-7-linux --workflow ci.yml --commit "$sha" --limit 1 --json databaseId --jq ".[0].databaseId" 2>/dev/null)\ngh run view "$run" --json event,conclusion,headSha --jq "\\"\\\\(.event) run \\\\(.conclusion) on \\\\(.headSha)\\"" 2>/dev/null; [ "$(gh run view "$run" --json conclusion --jq .conclusion 2>/dev/null)" = success ]\nlogof() { gh api --allow-escape-sequences "repos/tanxarx/agent-link/actions/jobs/$(gh run view "$run" --json jobs --jq ".jobs[]\|select(.name==\\"$1\\").databaseId" 2>/dev/null)/logs" 2>/dev/null \| cut -c30-; }\nlin=$(logof linux); mac=$(logof other); digest() { grep -oE "[0-9a-f]{64}" <<<"$1" \| sort \| uniq -c \| sort -rn \| head -1 \| tr -d " " \| sed -E "s/^[0-9]+([0-9a-f]{64})$/\\1/"; }\necho "archive on linux: $(digest "$lin")"; echo "archive on a Mac: $(digest "$mac")"; [ -n "$(digest "$lin")" ] && [ "$(digest "$lin")" = "$(digest "$mac")" ]\ngrep -E "^# (Linux\|not run)\|^ok .*# SKIP\|^Linux:" <<<"$lin"; line=$(grep "^Linux:" <<<"$lin")\nskips=$(grep -cE "^ok .*# SKIP [^ ]" <<<"$lin"); [[ "$line" == *", $skips skipped for a printed reason, 0 failed" ]]\n[ "$(grep -cE "^# not run: [^ ]+: .+" <<<"$lin")" = "$(node -e "import(\\"./.github/plan.mjs\\").then(p=>console.log(p.notOnLinux.size))")" ]\n[ "$(grep -c "secrets\\." .github/workflows/ci.yml \|\| true)" = 0 ]; echo "no secrets in the workflow"'` |
+| build | pass | 0 | 2026-12-26T06:11:01Z | 1 | 4 | current | `npm run build` |
+| tests | pass | 0 | 2026-12-26T06:11:19Z | 154 | 4 | current | `bash -c npm\ run\ build\ \&\&\ npm\ test` |
+| ex1 | pass | 0 | 2026-12-26T06:11:02Z | 0 | 3 | current | `bash -o pipefail -c node\ --input-type=module\ -e\ \"import\ assert\ from\ \\\"node:assert/strict\\\"\;\ import\ \{\ codexAdmitted\ \}\ from\ \\\"./dist/admitted.js\\\"\;\ const\ r\ =\ \[\\\"0.177.4\\\"\,\\\"0.178.0\\\"\,\\\"0.179.0\\\"\,\\\"0.180.0\\\"\].map\(v\ =\>\ \[v\,\ codexAdmitted\(v\,\ \[\]\)\]\)\;\ console.log\(r\)\;\ assert.deepEqual\(r.map\(x\ =\>\ x\[1\]\)\,\ \[false\,\ true\,\ false\,\ true\]\)\"\ \&\&\ node\ --test\ --test-name-pattern=\"an\ empty\ machine\ accepts\"\ test/compatibility.test.mjs` |
+| ex2 | pass | 0 | 2026-12-26T06:11:03Z | 0 | 3 | current | `node --test --test-name-pattern=published\ tables\ match\\|check\ fails\ when\\|package:\ ships test/compatibility.test.mjs test/package.test.mjs` |
+| ex3 | pass | 0 | 2026-12-26T06:11:03Z | 5 | 3 | current | `node --test --test-name-pattern=every\ place\ says\ the\ same\\|allowlist\ admission\\|version_refused\\|what\ a\ successful\ ensure\ says test/compatibility.test.mjs test/codex-proxy.test.mjs test/spawn.test.mjs test/install.test.mjs` |
+| ex4 | pass | 0 | 2026-12-26T06:11:08Z | 1 | 3 | current | `node --test --test-name-pattern=the\ release\ step test/compatibility.test.mjs` |
+| ex5 | pass | 0 | 2026-12-26T06:13:53Z | 157 | 3 | current | `bash -o pipefail -c cat\ docs/compatibility.md\ \&\&\ sed\ -n\ \"/\^###\ A\ compatibility-only\ release/\,\\\$p\"\ WORKFLOW.md\ \&\&\ for\ w\ in\ \"macOS\ preview\"\ \"WSL2\ verification\ pending\"\ \"Nothing\ is\ inferred\"\ \"What\ \\\"verified\\\"\ means\"\ \"When\ your\ Codex\ is\ refused\"\;\ do\ grep\ -q\ \"\$w\"\ docs/compatibility.md\ \\|\\|\ \{\ echo\ \"missing:\ \$w\"\;\ exit\ 1\;\ \}\;\ done\ \&\&\ node\ test/rehearse-release.mjs` |
+| ex6 | pass | 0 | 2026-12-26T06:11:09Z | 1 | 3 | current | `node --test --test-name-pattern=a\ test\ that\ hangs test/ci.test.mjs` |
+| packed | pass | 0 | 2026-12-26T06:11:10Z | 9 | 3 | current | `npm run test:package` |
 
-Source: .build/builds/b-20261226-messaging-core-on-linux-4a54/checks.log — 8 check name(s) ran, 0 listed but not run, 0 stale. Current candidate: 647262482017.
-Latest output per check: ~/Projects/agent-link/.git/worktrees/lx/build-lane/builds/b-20261226-messaging-core-on-linux-4a54/output/<name>.log (outside the working tree, never committed).
+Source: .build/builds/b-20261226-compatibility-is-part-of-7492/checks.log — 9 check name(s) ran, 0 listed but not run, 0 stale. Current candidate: a028272cf097.
+Latest output per check: /Users/tanujsharma/Projects/agent-link/.git/worktrees/cp/build-lane/builds/b-20261226-compatibility-is-part-of-7492/output/<name>.log (outside the working tree, never committed).
 
 ### Tests
-- Added `test/messaging.test.mjs`: the daemon, the proxy and the MCP server as one piece on default paths, and two launches after a sudden stop.
-- Added `test/linux.test.mjs`: the Linux rules on every system, from recorded `/proc` files, and the refused spawn.
-- Extended `test/lock-daemon.test.mjs` (no usable `ps`), `test/ci.test.mjs` (what the Linux job leaves out), `test/readme.test.mjs` (the platform pages).
-- Adapted `cli`, `identity`, `stubs`, `peer-deliver` and `skill` tests to run on both systems; `package` to the two new pages.
+- Added `test/compatibility.test.mjs` (with `test/app-server.mjs`): the published table against a real daemon on an empty home, the
+  refusal text, and the release step on made-up state directories. Nothing compared the documents with the gate before.
+- Added a case to `test/ci.test.mjs` (#41), `test/install.test.mjs` (the launcher passes the text on) and `test/packed.mjs`.
+- Extended `test/spawn.test.mjs` and `test/codex-proxy.test.mjs`. The latter, `codex-watch` and `live-admit` no longer use real release
+  numbers as examples of refused ones.
+- Added `test/rehearse-release.mjs`, run by hand: the documented release steps on a copy, with the whole suite.
+- Broken on purpose to see the tests fail: the gate, the exact entries shown as a range, the text of `ensure`, the flush in CI.
 
 ### Intent changes since the brief
 none
 
 ### Limitations
-- **WSL2 verification pending.** No real Claude Code or Codex session ran on Linux. `docs/wsl2-check.md` is the missing run.
-- Claude Code's Linux rules were read from 2.1.224. The newest release is compiled, so only its path strings could be compared.
-- There is no failing Ubuntu run of the old code; the refusals follow from its checks and Claude Code's code.
-- On Linux the Codex launcher (zsh) is untested, and `templates` still writes a launchd file there. Grok is not supported there.
-- An app that calls `worker.reserve` on the socket itself is not refused on Linux; only `agent-link spawn` is.
-- One hosted Mac job needed a rerun: a Grok test reads an event of its stand-in without waiting for it. This build does not touch it.
+- Going back to a verified Codex is only partly proven: Codex 0.180.0 is on npm, and a session of it joins. Whether Codex's own background
+  server, once it has updated itself, returns to an older version was not tried. The page says so.
+- The Claude Code row rests on what pull request #39 records (2.1.358 with Codex 0.180.0, a request from Claude and its answer). A request
+  that starts in Codex has no record with a named Claude Code version.
+- 13 releases that the watcher admitted on the owner's Mac are not in the shipped list. The step proposes them; the owner decides.
+- New users are refused from the day a newer Codex ships until agent-link is published again.
 
 ### Review
 **Open blockers**: none
-**Non-blocking limitations**: 1: Linux behaviour was simulated in the review; `ex1` to `ex4` have since read the hosted run
-- `Review: BLOCK — 2 blocking finding(s)`. F1: a daemon recorded by an earlier build on Linux is recognised by its date. F2: the checklist expects eight messages after the exchange is repeated.
-- `Review verify: PASS (2 of 2 finding(s) fixed; 0 broken-example, 0 regression, 0 boundary; ids: none; 1 limitation(s))`
+**Non-blocking limitations**: 1 (the rehearsal needs a free one-letter folder, r to z, in `.build`)
+Review: BLOCK — 2 blocking finding(s) (codex, base 3525ee0). F1: an already refused session kept the old list of supported versions;
+re-reading the admissions now words it again. F2: listing a new release failed tests that used its number; they no longer do.
+Review verify: BLOCK — 1 unresolved (0 not fixed, 1 new from the fixes; boundary; F3). F3: the rehearsal removed `.build/r` whoever made it; it
+now makes its own folder and removes only that.
+Review verify: PASS (3 of 3 finding(s) fixed; 0 broken-example, 0 regression, 0 boundary; ids: none; 1 limitation(s); codex, latest fixes 76368c1..b493904).
+
+## Finish
+**Outcome**: ready with limitations
+**Candidate**: a24c48cd56bd
+**Intent**: 6abacab04bfa (revision 1)
+**Run**: `node scripts/compat.mjs fold ~/.local/state/agent-link` (shows what a release would take in; changes nothing)
+
+Finished again because the code changed: the connector's finding on #48, and `main` with #47 (messaging on Linux) merged in.
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | An empty machine accepts exactly the published table | pass | `ex1`; also on the installed package, `packed` |
+| 2 | The tables cannot drift from the source, and ship | pass | `ex2` |
+| 3 | One refusal text in `candidates`, `spawn` and `ensure`, with how to recover | pass | `ex3` |
+| 4 | The release step takes in the watcher's admissions, reading only | pass | `ex4` |
+| 5 | The page and the workflow say it all | pass (inspected) | `ex5` printed both: the tables, "verified", the no-inference rule with the old `.x` rows as its stated exception, two recovery ways, evidence links, the two platform labels with a link to `docs/platforms.md`, and the five release steps, which the rehearsal ran on a copy |
+| 6 | A hanging test is named while it hangs | pass | `ex6`, on the workflow's own steps for `other`, `linux` and the package jobs |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| build | pass | 0 | 2026-12-26T06:52:19Z | 1 | 9 | current | `npm run build` |
+| tests | pass | 0 | 2026-12-26T06:52:39Z | 155 | 9 | current | `bash -c npm\ run\ build\ \&\&\ npm\ test` |
+| ex1 | pass | 0 | 2026-12-26T06:52:20Z | 1 | 8 | current | `bash -o pipefail -c node\ --input-type=module\ -e\ \"import\ assert\ from\ \\\"node:assert/strict\\\"\;\ import\ \{\ codexAdmitted\ \}\ from\ \\\"./dist/admitted.js\\\"\;\ const\ r\ =\ \[\\\"0.177.4\\\"\,\\\"0.178.0\\\"\,\\\"0.179.0\\\"\,\\\"0.180.0\\\"\].map\(v\ =\>\ \[v\,\ codexAdmitted\(v\,\ \[\]\)\]\)\;\ console.log\(r\)\;\ assert.deepEqual\(r.map\(x\ =\>\ x\[1\]\)\,\ \[false\,\ true\,\ false\,\ true\]\)\"\ \&\&\ node\ --test\ --test-name-pattern=\"an\ empty\ machine\ accepts\"\ test/compatibility.test.mjs` |
+| ex2 | pass | 0 | 2026-12-26T06:52:21Z | 0 | 8 | current | `node --test --test-name-pattern=published\ tables\ match\\|check\ fails\ when\\|package:\ ships test/compatibility.test.mjs test/package.test.mjs` |
+| ex3 | pass | 0 | 2026-12-26T06:52:22Z | 5 | 8 | current | `node --test --test-name-pattern=every\ place\ says\ the\ same\\|allowlist\ admission\\|version_refused\\|what\ a\ successful\ ensure\ says test/compatibility.test.mjs test/codex-proxy.test.mjs test/spawn.test.mjs test/install.test.mjs` |
+| ex4 | pass | 0 | 2026-12-26T06:52:26Z | 1 | 8 | current | `node --test --test-name-pattern=the\ release\ step test/compatibility.test.mjs` |
+| ex5 | pass | 0 | 2026-12-26T06:55:15Z | 155 | 8 | current | `bash -o pipefail -c cat\ docs/compatibility.md\ \&\&\ sed\ -n\ \"/\^###\ A\ compatibility-only\ release/\,\\\$p\"\ WORKFLOW.md\ \&\&\ for\ w\ in\ \"macOS\ preview\"\ \"WSL2\ verification\ pending\"\ \"Nothing\ is\ inferred\"\ \"What\ \\\"verified\\\"\ means\"\ \"When\ your\ Codex\ is\ refused\"\;\ do\ grep\ -q\ \"\$w\"\ docs/compatibility.md\ \\|\\|\ \{\ echo\ \"missing:\ \$w\"\;\ exit\ 1\;\ \}\;\ done\ \&\&\ node\ test/rehearse-release.mjs` |
+| ex6 | pass | 0 | 2026-12-26T06:52:27Z | 3 | 8 | current | `node --test --test-name-pattern=a\ test\ that\ hangs\\|names\ the\ test\ that\ hangs\\|a\ job\ passes\ only test/ci.test.mjs` |
+| packed | pass | 0 | 2026-12-26T06:52:30Z | 9 | 8 | current | `npm run test:package` |
+| probe | pass | 0 | 2026-12-26T06:24:33Z | 4 | 2 | STALE c2ebf81de4f7 | `node --test --test-name-pattern=never\ answers test/compatibility.test.mjs` |
+
+Source: .build/builds/b-20261226-compatibility-is-part-of-7492/checks.log — 10 check name(s) ran, 0 listed but not run, 1 stale. Current candidate: a24c48cd56bd.
+Latest output per check: /Users/tanujsharma/Projects/agent-link/.git/worktrees/cp/build-lane/builds/b-20261226-compatibility-is-part-of-7492/output/<name>.log (outside the working tree, never committed).
+
+### Tests
+As in the earlier finish, and since then: a Codex server that never answers (failed at 5,044 ms before the fix), the CI step for `linux` and
+the package jobs, and the rules by which a job passes.
+
+### Intent changes since the brief
+none
+
+### Limitations
+- Going back to a verified Codex is only partly proven: Codex 0.180.0 is on npm, and a session of it joins. Whether Codex's own background
+  server, once it has updated itself, returns to an older version was not tried. The page says so.
+- `ensure` gives the Codex server three seconds. If it answers later, the launcher opens Codex without the text; `candidates` still has it.
+- The Claude Code row rests on what pull request #39 records (2.1.358 with Codex 0.180.0, a request from Claude and its answer). A request
+  that starts in Codex has no record with a named Claude Code version. Nothing was run with real sessions on Linux.
+- 13 releases that the watcher admitted on the owner's Mac are not in the shipped list. The step proposes them; the owner decides.
+- New users are refused from the day a newer Codex ships until agent-link is published again.
+- The rehearsal leaves out `linux.test.mjs` and `messaging.test.mjs`, whose socket paths do not fit in its copy. `tests` ran both.
+
+### Review
+**Open blockers**: none
+**Non-blocking limitations**: 1 (the hosted CI had not run on the merged code when this was written)
+After the earlier finish, `build-review --verify` on the connector's fix: BLOCK, F4 (regression): the limit of `ensure` had gone from three
+seconds to two. It is three again.
+Then `main` was merged, which rules out `--verify`, so a second full review ran:
+Review: BLOCK — 1 blocking finding(s) (codex, base 3525ee0). F1 of that review (broken-example #6): the package jobs ran `node --test`
+directly and could not name a hanging test; they now use the same runner and filter.
+Review verify: PASS (1 of 1 finding(s) fixed; 0 broken-example, 0 regression, 0 boundary; ids: none; 1 limitation(s); codex, latest fixes 7130d87..ffc1222)

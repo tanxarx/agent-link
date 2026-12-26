@@ -52,7 +52,8 @@ For a TUI launch (bare `codex`, a prompt, `resume`, `fork`):
 1. `command codex app-server daemon start`. On failure it prints Codex's output and returns that
    exit status; nothing else runs.
 2. `AGENT_LINK_STATE=<state> <node> <root>/dist/cli.js ensure`. On failure, or if it doesn't print
-   exactly one absolute path, it returns non-zero; Codex is not started.
+   exactly one absolute path, it returns non-zero; Codex is not started. If the Codex server behind it has a version that is
+   [not verified](compatibility.md), `ensure` says so on stderr, with what to do, and still succeeds: Codex opens and works, but the session does not join.
 3. `command codex … --remote unix://<proxy> [-C "$PWD"] …`, returning Codex's exit status.
    `command codex` still resolves to Superset's wrapper inside Superset.
 

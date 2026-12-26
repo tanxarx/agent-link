@@ -13,6 +13,7 @@ import { resolve, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { startDaemon } from '../dist/daemon.js';
 import { call } from '../dist/ipc.js';
+import { codexRefusal } from '../dist/compatibility.js';
 import { trustPath } from '../dist/spawn.js';
 import { systemProbe } from '../dist/identity.js';
 import { write } from './sqlite.mjs';
@@ -231,6 +232,9 @@ test('spawn fail: version_refused when the app-server refuses the TUI version', 
   const h = await harness(t);
   const r = await h.cli(['spawn', 'codex', '--name', 'old', '--cwd', h.work, '--timeout', '8s', '--env', 'FAKE_CODEX_VERSION=0.159.2', '--json']);
   assert.equal(r.code, 1); assert.equal(r.json.state, 'version_refused', r.stdout); assert.match(r.json.reason, /0\.159\.2/);
+  // The text and the fields of the `candidates` row, whole (test/compatibility.test.mjs checks what it says).
+  const { reason, ...fields } = codexRefusal('0.159.2', []); assert.equal(r.json.reason, reason);
+  assert.equal(r.json.code, 'UNTESTED_VERSION'); for (const [key, value] of Object.entries(fields)) assert.deepEqual(r.json[key], value, key);
   assert.deepEqual(sessions(h), []);
   for (const pid of await codexProcesses(h)) assert.equal(alive(pid), false);
 });

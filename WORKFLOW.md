@@ -46,7 +46,7 @@ it to its own branch if it has to move.
 
 | If you are changing… | Start here |
 | --- | --- |
-| Which Codex releases may join | [`src/admitted.ts`](src/admitted.ts), [watcher](docs/codex-watch.md), the latest `docs/findings-*-codex-*.md` |
+| Which Codex releases may join | `VERIFIED_CODEX` in [`src/admitted.ts`](src/admitted.ts), then `node scripts/compat.mjs write`; [watcher](docs/codex-watch.md), the latest `docs/findings-*-codex-*.md` |
 | What a new Codex release may change | [`src/codex-compare.ts`](src/codex-compare.ts) (the comparison rules stay strict; a person admits a release that differs, or a [repair](docs/codex-watch.md#repair) does if the owner turned them on) |
 | The Codex proxy, joining, delivery, activity | [`src/codex.ts`](src/codex.ts) |
 | Mailbox, routing, MCP tools, owner API | [`src/store.ts`](src/store.ts), [`src/router.ts`](src/router.ts), [`src/mcp.ts`](src/mcp.ts), [owner API](docs/owner-api.md) |
@@ -94,6 +94,7 @@ The second repair machine also runs the CLI tests. The two large socket suites s
 with a four-process limit. Each Mac uses its preinstalled Node 22 if
 there is a single complete installation meeting the engine requirement, with `setup-node` as a fallback.
 `other` picks up every test file without an explicit assignment in [the plan](.github/plan.mjs).
+A test that has been running for two minutes is named in every job's log ("Still running after"), so a job that hangs says where.
 
 The `linux` job runs every test file on Ubuntu except those that the plan names with a reason (`notOnLinux`). A single test that needs a
 Mac is skipped with a reason of its own (`test/platform.mjs`). The job prints both and the counts, and fails on a skip without a reason. When a
@@ -191,11 +192,14 @@ repairs on, it stops there only when the [repair](docs/codex-watch.md#repair) ca
    changed (precedents: [0.173](docs/findings-2026-12-03-codex-0169-0173.md),
    [0.178.0](docs/findings-2026-12-16-codex-0178.md),
    [0.180.0](docs/findings-2026-12-24-codex-0180.md)).
-2. Build (sections 2–5): an exact entry in `BUILTIN_CODEX`, a findings doc, the live checks passing with
-   no qualifying override.
+2. Build (sections 2–5): an exact entry in `VERIFIED_CODEX` with a findings doc as its evidence, `node scripts/compat.mjs write` for
+   the published tables, the live checks passing with no qualifying override.
 3. With the owner's word, make it live before the deploy: save the comparator's surface to
    `<state>/codex-surface/<version>/` (the next baseline) and add the release to `codex-admitted.json`
    with the findings doc as evidence.
+
+Either way the release is admitted on this Mac only. Everyone else is refused until agent-link is published again:
+[a compatibility-only release](#a-compatibility-only-release).
 
 ## 8. Tidy up
 
@@ -232,3 +236,31 @@ The version lives in `package.json` only (and its lockfile). A build that is not
 3. Test that file: `AGENT_LINK_RELEASE=1 AGENT_LINK_TARBALL="$PWD/<file>.tgz" npm run test:package`.
 4. Publish that same file, `npm publish ./<file>.tgz`, and attach it to the GitHub release. Then the README can show the registry
    command as the install.
+
+### A compatibility-only release
+
+The fast path for the day a new Codex ships: from then on every new user is refused until agent-link lists it. Nothing changes but the
+list, the version and the notes. In a new worktree from `origin/main` ([section 2](#2-start-a-build)):
+
+1. **Take in what the watcher admitted.** This reads the state directory and never writes to it. Name the releases, or it proposes every one
+   that is not listed yet:
+
+   ```sh
+   node scripts/compat.mjs fold ~/.local/state/agent-link 0.181.0            # shows the entry, changes nothing
+   node scripts/compat.mjs fold ~/.local/state/agent-link 0.181.0 --write    # src/admitted.ts, docs/compatibility.md, README.md
+   ```
+
+   It takes a release only with its watcher run there. Read that run before you trust it: `compare.log`, `lifecycle.log` and
+   `resume-fork.log` in `~/.local/state/agent-link/codex-watch/runs/<run>/`. A release that a person admitted goes in as in
+   [section 7](#7-when-a-new-codex-release-is-refused).
+2. **Claude Code**, if you checked a new version: `node scripts/live-anchor.mjs`, then a row in `VERIFIED_CLAUDE` with the pull request or
+   findings doc that records it, and `node scripts/compat.mjs write`.
+3. **Version:** the next patch number in `package.json`, `package-lock.json` (twice) and the README's file name, and a changelog entry
+   that names the Codex release.
+4. **Check** ([section 4](#4-verify)): `npm run build && npm test` and `npm run test:package`. They open a session of every listed version, and of those
+   around them, on an empty state directory and compare the result with the published table.
+   No test names the listed releases, so none has to be edited. If one fails, that is a finding.
+5. **Pull request, merge and release** as above. `git diff` should show only the files named here.
+
+`node test/rehearse-release.mjs` rehearses steps 1 and 3 and the `npm test` of step 4 on a copy, with made-up admissions (a few
+minutes). It leaves out two test files whose socket paths do not fit in the copy, and says so.
