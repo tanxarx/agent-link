@@ -110,6 +110,15 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
   handover, the lock around it, the reaper, matching by `ps`, and with them F2, F9, F11, F14, F15 and F16.
 - Found live, and the reason for `earlierEnded` in `src/codex-server.ts`: a window that reconnects to a second server while the first one
   still holds its session is told "This conversation is unavailable" for good. So a new daemon lets nobody in before the old server is over.
+- Stopped 2026-12-26 with the repair budget spent. Next, on the owner's word: (1) his answer on F6; (2) the four small repairs below;
+  (3) merge `origin/main` with #48 (`3e1d4bb`), using its `codexRefusal()` for the refusal text in `src/launch.ts` and `program()`, one
+  implementation and time limit for the version question to a server, `docs/compatibility.md` on the owned server, and its CI filter kept;
+  (4) all checks, the full review that the merge requires, `sign-in` once, Finish, push, pull request.
+  F3: record the socket setting as it was given if absolute, else joined to the working folder without normalising (`src/lock.ts`, `add`);
+  `resolve` drops `x/..`, which is another place when `x` is a link. F7: take the record's identity from the open file handle that wrote it
+  (`open` with `wx`, `write`, `stat`), not from the path afterwards; the same in `add` and in `save()` of `src/codex-server.ts`.
+  F13: besides asking the program, ask the started server (`serverVersion`); refuse an untested answer, end it, and put it in `left` if it does not
+  end. F14: a server that does not answer that question is ended too, and said to be that (not "untested").
 - Issue #36 was fixed elsewhere (#46). Steps 4 to 6 build on this one side by side:
   what they need from the launcher is an exported function or an owner-API call, listed in `docs/launcher.md`.
 - Found live: a launcher that becomes Codex must not be the daemon's parent, or a dead daemon stays a zombie and looks alive.
@@ -243,3 +252,77 @@ Latest output per check: ~/Projects/agent-link/.git/worktrees/rel/build-lane/bui
 - `Review: BLOCK — 8 blocking finding(s)`
 - `Review verify: BLOCK — 7 unresolved (3 not fixed, 4 new from the fixes; 3 broken-example, 1 regression, 3 boundary; ids: F1, F2, F4, F9, F10, F11, F12; 2 limitation(s))`
 - `Review verify: BLOCK — 9 unresolved (4 not fixed, 5 new from the fixes; 3 broken-example, 3 regression, 3 boundary; ids: F1, F2, F9, F11, F13, F14, F15, F16, F17; 3 limitation(s))`
+
+## Finish
+**Outcome**: incomplete
+**Candidate**: df30c08bf2be
+**Intent**: ef5721e7c548 (revision 6)
+**Run**: `node scripts/live-launcher.mjs`
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | Linked Codex, no file in the home changes | superseded → #9 | owner, 2026-12-26 |
+| 2 | Same rules for the command and the zsh launcher | pass | `ex2` |
+| 3 | What cannot be linked is an error, and Codex is not opened | pass, with F14 open | `ex3`; F14: after a server that does not answer, the next launch fails too |
+| 4 | One server, handed from daemon to daemon | superseded → #10 | owner, 2026-12-26 |
+| 5 | Parity with evidence and a verdict | pass (inspected) | `ex5`: 15 live checks with the real Codex 0.180.0 and a stand-in model; the findings document names each item, its result and how it was checked |
+| 6 | An install that is set up stays on Codex's own server | pass | `ex6`, with a stand-in Codex |
+| 7 | README: `agent-link codex` first, zsh setup optional | pass | `ex7` |
+| 8 | Own settings unchanged, new files only where stated | pass | `ex8` |
+| 9 | Linked Codex from bash and zsh; only agent-link's own files are new | pass | `ex9` |
+| 10 | One server while used; a daemon restart lets work finish, and windows come back | FAIL | `ex10` and the live restart checks pass, but F3 and F6 are cases in which a window does not come back |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| build | pass | 0 | 2026-12-26T07:43:38Z | 2 | 17 | current | `npm run build` |
+| ex2 | pass | 0 | 2026-12-26T07:43:40Z | 2 | 17 | current | `bash -c node\ --test\ test/codex-args.test.mjs\ \&\&\ node\ --test\ --test-name-pattern=\'not\ a\ linked\ session\'\ test/launch.test.mjs` |
+| ex3 | pass | 0 | 2026-12-26T07:43:42Z | 3 | 17 | current | `node --test --test-name-pattern=cannot\ be\ linked\\|too\ long\ for\ a\ socket\\|changed\ under\ a\ running test/launch.test.mjs` |
+| ex6 | pass | 0 | 2026-12-26T07:43:45Z | 30 | 17 | current | `bash -c node\ --test\ --test-name-pattern=\'stays\ on\ it\\|chooseServer\'\ test/launch.test.mjs\ \&\&\ node\ --test\ test/install.test.mjs` |
+| ex7 | pass | 0 | 2026-12-26T07:44:16Z | 4 | 17 | current | `node --test test/readme.test.mjs test/skill.test.mjs` |
+| package | pass | 0 | 2026-12-26T07:45:51Z | 8 | 17 | current | `npm run test:package` |
+| ex5 | pass | 0 | 2026-12-26T07:48:32Z | 105 | 21 | current | `bash -c node\ scripts/live-launcher.mjs\ \&\&\ grep\ -c\ \"\^\\|\ \"\ docs/findings-2026-12-26-owned-codex-server.md` |
+| tests | pass | 0 | 2026-12-26T07:45:59Z | 153 | 18 | current | `npm test` |
+| ex8 | pass | 0 | 2026-12-26T07:44:19Z | 0 | 16 | current | `node --test --test-name-pattern=settings\ of\ its\ own\\|no\ more\ than\ a\ state\ directory test/launch.test.mjs` |
+| sign-in | pass | 0 | 2026-12-26T03:31:51Z | 21 | 2 | STALE 91ce80c56250 | `node scripts/live-launcher.mjs --sign-in` |
+| stop | pass | 0 | 2026-12-26T07:45:49Z | 1 | 12 | current | `node --test test/cli.test.mjs test/daemon-settings.test.mjs` |
+| ex9 | pass | 0 | 2026-12-26T07:44:20Z | 5 | 7 | current | `node --test --test-name-pattern=from\ bash\ and\ zsh\ it\ opens\\|a\ lone\ SIGTERM\\|finds\ Codex\ past\\|settings\ of\ its\ own test/launch.test.mjs` |
+| answers | pass | 0 | 2026-12-26T07:45:50Z | 1 | 7 | current | `node --test test/codex-answer.test.mjs test/grok-answer.test.mjs test/router.test.mjs` |
+| ex10 | pass | 0 | 2026-12-26T07:44:24Z | 85 | 3 | current | `node --test --test-name-pattern=owned\ Codex\ server\\|daemon\ restart\\|only\ its\ own\\|share\ one\ server\\|agent-link\ stop\\|agent-link\ ensure\\|codex.serve test/launch.test.mjs` |
+
+Source: .build/builds/b-20261226-one-launcher-for-linked-af17/checks.log — 18 check name(s) ran, 0 listed but not run, 5 stale. Current candidate: df30c08bf2be.
+Latest output per check: ~/Projects/agent-link/.git/worktrees/rel/build-lane/builds/b-20261226-one-launcher-for-linked-af17/output/<name>.log (outside the working tree, never committed).
+
+### Tests
+- Rewritten: the server tests in `test/launch.test.mjs`, for the keeper: a restart during a turn, without one, while starting, at the time
+  limit; a killed keeper; wrappers; three windows that reconnect at once. The tests of the record, handover and matching went with them.
+- Added there: one or more for each of F1 to F13 except F9 and F13. The launcher tests also ran on Linux in a container (Node 24), by hand and
+  on an earlier candidate of this build: 35 passed, 2 were skipped with a reason.
+- `scripts/live-launcher.mjs`: a killed daemon, a daemon restarted during a turn, and one that nobody replaces.
+
+### Intent changes since the brief
+- D1 to D6. New since the last finish: D5 (the owner chose the keeper; #10 replaces #4) and D6 (the pull request goes to `main`).
+
+### Limitations
+- **F6 needs the owner.** #10 promises that a window comes back after a restart. If Codex was overwritten in place meanwhile by a release that
+  agent-link was not tested with, no tested server can be started for it, and #3 and "never open an unlinked session" forbid the rest. Codex's own
+  installer keeps the old release, and there the window does come back. Recommended: accept this as a limit, with a replacement for #10 that says so.
+- **F3**: a crashed daemon does not start again if `AGENT_LINK_SOCKET` goes through `..` behind a link. Usual absolute and relative paths work.
+- **F7**: `daemon.json` replaced by another program between two file operations of the daemon can be written over.
+- **F13**: a script named `codex` that reports a tested version and runs an untested one lets a reconnecting window in without joining it.
+- **F14**: a server that starts and never answers stays, and later launches for the same Codex fail until `agent-link stop --force`.
+- `main` has moved to `3e1d4bb` (#48) and is not merged here. Nothing is pushed, and there is no pull request.
+- `sign-in` is stale: it is meant to run once, on the final code. Real Codex on Linux or WSL2, from npm or Homebrew, and `agent-link codex` on
+  Codex's own server with a real Codex are not verified.
+- A turn longer than about 100 s after a restart: Codex stops reconnecting, and the window needs one Enter on "Try again" (seen live once, 137 s).
+
+### Review
+**Open blockers**: 2 broken-example (F3, F6), 1 regression (F14), 2 boundary (F7, F13)
+**Non-blocking limitations**: 1 (no live Codex session in the review)
+- A full review was due, not `--verify`: the intent changed (D5, D6), the design was replaced, and `main` (#47) was merged.
+- `Review: BLOCK — 9 blocking finding(s) (codex, base 8f5d08d)`. Fixed: F1, F2, F4, F5, F8, F9.
+- `Review verify: BLOCK — 6 unresolved (3 not fixed, 3 new from the fixes; 4 broken-example, 0 regression, 2 boundary; ids: F3, F6, F7, F10, F11, F12; 1 limitation(s); codex, latest fixes 25421d4..9a2ed3d)`. Fixed: F10, F11, F12.
+- `Review verify: BLOCK — 5 unresolved (3 not fixed, 2 new from the fixes; 2 broken-example, 1 regression, 2 boundary; ids: F3, F6, F7, F13, F14; 1 limitation(s); codex, latest fixes 9a2ed3d..4d64b12)`. The budget is spent.
+- The ids are this review's own. The F1, F13 and F17 of the finish before are fixed (proxy close, folder inside the state directory, one start at
+  a time); its F2, F9, F11, F14, F15 and F16 went with the design.
