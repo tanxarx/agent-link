@@ -23,7 +23,8 @@ export function choose(value: string, endpoints: Endpoint[]): Endpoint {
 const asks = (code: string) => `agent-link test ${code}`, answers = (code: string) => `pong ${code}`;
 /** What the user types in `from`. */
 export const prompt = (from: Endpoint, to: Endpoint, code: string) => { const body = `${asks(code)}. Reply with exactly: ${answers(code)}`; return native(from)
-  ? `Use SendMessage once, to "${plain(to.name)}", with exactly this message: [agent-link request] ${body}`
+  // Between these two agent-link is not on the way, so its marker would only be noise.
+  ? `Use ${from.harness === 'pi' ? 'claude-link send' : 'SendMessage'} once, to "${plain(to.name)}", with exactly this message: ${native(to) ? '' : '[agent-link request] '}${body}`
   : `Use agent-link's send tool once, with to "${to.id}", kind "request" and body "${body}". Then end your turn without waiting.`; };
 
 export type Verdict = { done: boolean; ok: boolean; says: string };
@@ -57,9 +58,13 @@ export async function testCommand(args: string[]): Promise<number> {
   const ask = async (method: Parameters<typeof look.ask>[1], more?: Parameters<typeof look.ask>[2]) => { const a = await look.ask(toolSocket(), method, more); if (a.error) throw Object.assign(new Error(`the agent-link daemon does not answer (${a.error.message}); run agent-link doctor`), { code: a.error.code }); return a.value; };
   const { seq } = await ask('hello'), endpoints = await ask('endpoints'), [a, b] = [choose(args[0], endpoints), choose(args[1], endpoints)];
   if (a.id === b.id) throw new Error('choose two different sessions');
-  if (native(a) && native(b)) throw new Error('Claude Code and Pi reach each other without agent-link: choose at least one Codex session');
   if ((await ask('status')).paused) throw new Error('delivery is paused; run agent-link resume first');
   console.log(`This uses your models: about two turns in each session, on the accounts they are signed in with.\nThis command sends nothing itself. Do not type anything if you do not want that; Ctrl-C ends the test.\n\nTesting ${label(a)} (${a.id}) and ${label(b)} (${b.id}).`);
+  if (native(a) && native(b)) {
+    for (const [n, from, to] of [[1, a, b], [2, b, a]] as const) console.log(`\n${n} of 2, for the window of ${label(from)}:\n\n  ${prompt(from, to, randomBytes(4).toString('hex'))}`);
+    console.log('\nNot verified: 0 of 2 requests seen. Claude Code and Pi reach each other without agent-link, so it cannot see these messages or match their\nanswers. Look yourself whether each answer comes back, or name a Codex session as one of the two.');
+    return 1;
+  }
   const seen = new Map<string, Message>(); let after: number = seq;
   for (const [n, from, to] of [[1, a, b], [2, b, a]] as const) {
     const code = randomBytes(4).toString('hex'), end = Date.now() + minutes * 60_000; let last = '';
