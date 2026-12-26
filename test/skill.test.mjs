@@ -54,7 +54,7 @@ test('agent-link skill: every agent-link command and option it names is one the 
   const help = execFileSync(process.execPath, ['dist/cli.js', 'help'], { encoding: 'utf8' });
   const words = new Set(help.match(/(?:--)?[a-z][a-z-]*/g));
   const used = [...blocks(skill).join('').matchAll(/^agent-link (.+)$/gm), ...skill.matchAll(/`agent-link ([a-z][^`\n]*)`/g)].map(m => m[1]);
-  assert.deepEqual([...new Set(used.map(u => u.split(' ')[0]))].sort(), ['candidates', 'escalations', 'kill', 'spawn', 'status', 'trace', 'workers']);
+  assert.deepEqual([...new Set(used.map(u => u.split(' ')[0]))].sort(), ['candidates', 'escalations', 'kill', 'spawn', 'trace', 'workers']);
   for (const use of used) for (const word of [use.split(' ')[0], ...(use.match(/--[a-z-]+/g) ?? [])]) assert.ok(words.has(word), `${word} in: agent-link ${use}`);
   // The worker fallback covers a worker's whole life.
   const [workers] = blocks(section(file, '## Spawning Codex workers'));

@@ -8,12 +8,19 @@ import { join, resolve } from 'node:path';
 import { templates, watchLabel } from './install.js';
 import { fileURLToPath } from 'node:url';
 import { ensureDaemon } from './ensure.js';
+import { backendRefusal } from './compatibility.js';
 import { stopDaemon } from './stop.js';
 import { describeVersion } from './version.js';
 import { existsSync } from 'node:fs';
 import { workerCommand } from './spawn.js';
 const [command = 'help', id, action, ...flags] = process.argv.slice(2);
-async function ensure() { console.log(await ensureDaemon()); }
+async function ensure() {
+  const proxy = await ensureDaemon();
+  // The launcher reads stdout and leaves stderr to the user: say now what `candidates` would say once the session is refused.
+  const refused = await backendRefusal();
+  if (refused) console.error(`agent-link: ${refused}`);
+  console.log(proxy);
+}
 try {
   if (command === 'help' || command === '--help') console.log(`agent-link ${describeVersion()}\n  --version | status | list | pause | resume | trace [message_id] | ensure | stop | templates [output-dir]\n  hello | candidates | endpoints [--include-left] | messages ['{"after_seq":0,"limit":100}']\n  subscribe [after_seq] | resolve <message_id> <done|drop|resend> [--confirm-duplicate]\n  spawn codex --name <name> --cwd <dir> [--scope <owner scope>] [--worktree <path>] [--env K=V]... [--model M] [--effort E]\n    [--request-id <id>] [--timeout 90s] [--orchestrator <endpoint>] [--hang-minutes 20] [--codex-bin <path>] --json\n  kill <worker> [--remove-worktree] --json | workers [--all] [--name <worker>] --json | escalations --json\nState directory: AGENT_LINK_STATE (default ~/.local/state/agent-link).\nDaemon in the foreground: agent-linkd (in a checkout: node dist/daemon.js)\nCodex TUIs must use the native proxy printed by ensure, not the upstream daemon.\nConfiguration: <state>/config.json; set codex, peers or grok to false to disable discovery.`);
   else if (command === '--version' || command === '-V') console.log(describeVersion());

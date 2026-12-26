@@ -9,7 +9,8 @@ import { Router, type Adapter, type Delivery } from './router.js';
 import { privateDirectory, removeOwnedSocket } from './ipc.js';
 import { RPC, NativeError } from './rpc.js';
 import { peerPid } from './peer-pid.js';
-import { readAdmitted, codexAdmitted, admittedRange, type Admission } from './admitted.js';
+import { readAdmitted, codexAdmitted, type Admission } from './admitted.js';
+import { codexRefusal } from './compatibility.js';
 import { needsHuman } from './attention.js';
 import { version } from './version.js';
 
@@ -242,8 +243,8 @@ export class Codex implements Adapter {
     await chmod(this.socket, 0o600); this.inode = (await lstat(this.socket)).ino; this.server = server;
   }
   bind(t: Tunnel, thread: any) {
-    const refuse = (code: string, reason: string) => this.store.candidatesFrom(t.diagnosticKey, [{ harness: 'codex', pid: t.pid,
-      cwd: thread.cwd ?? '?', ...(typeof thread.id === 'string' ? { native: thread.id } : {}), code, reason }]);
+    const refuse = (code: string, reason: string, more = {}) => this.store.candidatesFrom(t.diagnosticKey, [{ harness: 'codex', pid: t.pid,
+      cwd: thread.cwd ?? '?', ...(typeof thread.id === 'string' ? { native: thread.id } : {}), code, reason, ...more }]);
     // Codex loads an ephemeral title-helper thread beside the visible one. It is not a peer, and it must not
     // replace the tunnel's real refusal reason or unbind the visible thread it serves.
     if (thread.ephemeral || thread.threadSource === 'thread_title') return;
@@ -254,7 +255,8 @@ export class Codex implements Adapter {
     if (!codexAdmitted(thread.cliVersion, this.admitted)) {
       this.unbind(t); t.untested = thread;
       this.versions.add(thread.cliVersion); this.diagnostic(`Codex ${thread.cliVersion} not validated; native joining refused`);
-      refuse('UNTESTED_VERSION', `Codex ${thread.cliVersion ?? 'unknown'} is outside the tested ${admittedRange(this.admitted)} range`); return;
+      const { reason, ...more } = codexRefusal(thread.cliVersion, this.admitted);
+      refuse('UNTESTED_VERSION', reason, more); return;
     }
     if (t.current !== thread.id) this.unbind(t);
     t.current = thread.id;

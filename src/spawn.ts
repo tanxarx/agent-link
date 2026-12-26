@@ -234,7 +234,7 @@ async function spawnCodex(argv: string[]) {
         const tree = new Set([pane.pid, ...descendants(pane.pid)]);
         try {
           const refused = (await owner('candidates')).find((c: any) => c.harness === 'codex' && tree.has(c.pid) && c.code === 'UNTESTED_VERSION');
-          if (refused) throw new Failure('version_refused', refused.reason, { code: refused.code });
+          if (refused) throw new Failure('version_refused', refused.reason, { code: refused.code, observed: refused.observed, supported: refused.supported, suggested: refused.suggested });
           const joined = (await owner('endpoints')).find((e: any) => e.harness === 'codex' && e.joined && tree.has(e.pid));
           if (joined) { w = await owner('worker.bind', { id: w.id, endpoint_id: joined.id }); bound = true; }
         } catch (error) {
