@@ -41,14 +41,15 @@ export async function acquireLock(dir: string, probe: Probe = systemProbe) {
   await writeFile(path, JSON.stringify(record), { flag: 'wx', mode: 0o600 });
   // One at a time: two sockets recorded at once would share the temporary file.
   let last: Promise<void> = Promise.resolve();
-  const add = async (socket: string) => {
-    record.sockets.push({ path: socket, inode: (await lstat(socket)).ino });
+  const add = async (socket: string, inode?: number) => {
+    record.sockets.push({ path: socket, inode: inode ?? (await lstat(socket)).ino });
     const temporary = `${path}.${record.owner}.tmp`;
     await writeFile(temporary, JSON.stringify(record), { flag: 'wx', mode: 0o600 });
     await rename(temporary, path);
   };
   return {
-    socket(socket: string) { return last = last.catch(() => {}).then(() => add(socket)); },
+    /** `inode`: from whoever made the socket, when it is known. */
+    socket(socket: string, inode?: number) { return last = last.catch(() => {}).then(() => add(socket, inode)); },
     async release() {
       const current = JSON.parse(await readFile(path, 'utf8').catch(() => '{}'));
       if (current.owner === record.owner) await unlink(path);

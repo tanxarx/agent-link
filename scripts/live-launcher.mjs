@@ -151,7 +151,7 @@ async function offline() {
   pass('resume brings back the same session with its history; fork makes a new one');
 
   // The server dies under two TUIs, then the daemon does.
-  crash(one.pid);
+  await crash(one.pid);
   const two = await until('a new server with both TUIs', async () => { const s = (await servers()).find(s => s.version === version); return s?.pid && s.pid !== one.pid && s.linked === 2 && s; }, 60_000);
   await until('both rejoined', async () => (await joined()).length === 2, 60_000);
   await b.enter('after the crash'); await until('a turn after the crash', () => asked(/after the crash/));
@@ -207,7 +207,7 @@ try {
   else { // only what this run's own records name
     process.exitCode = 1;
     const d = read('daemon.json'); if (d.pid && observe(d) === 'same') signalOwn(d, 'SIGTERM');
-    for (const r of read('codex-servers.json').servers ?? []) for (const pid of (r.server && serverProcesses(r.server.up)) ?? []) process.kill(pid, 'SIGTERM');
+    for (const r of read('codex-servers.json').servers ?? []) for (const pid of (r.server && await serverProcesses(r.server)) ?? []) process.kill(pid, 'SIGTERM');
   }
   model.close(); model.closeAllConnections?.();
   for (let i = 0; i < 40 && ours().length; i++) await sleep(250);

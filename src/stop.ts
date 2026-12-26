@@ -41,7 +41,7 @@ export async function stopDaemon(dir: string, force = false, wait = 30_000): Pro
     if (!over()) throw new Error(`the daemon (process ${pid}) was asked to stop and is still running after ${wait / 1000} s`);
   }
   let left; try { left = await stopLeft(dir, force); }
-  catch (error) { if (!runs) throw error; left = { using: [], ended: 0, kept: [error instanceof Error ? error.message : String(error)] }; }
+  catch (error) { left = { using: [], ended: 0, kept: [error instanceof Error ? error.message : String(error)] }; }
   if (left.using.length && !force) throw runs ? new Error(`the daemon stopped, but a Codex server did not:${list(left.using)}`) : refusal(left.using);
   return { ...(runs ? { pid } : {}), servers: servers + left.ended, cut: [...cut, ...left.using], kept: left.kept };
 }

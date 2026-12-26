@@ -99,7 +99,7 @@ export async function startDaemon(settings: DaemonSettings = {}) {
       await codex.start(); await lock.socket(join(dir, 'codex.sock')); router.adapters.set('codex', codex);
     }
     // Also with Codex off: then it only ends the servers that an earlier daemon left.
-    servers = new CodexServers(dir, socket, codex, path => lock.socket(path)); await servers.adopt();
+    servers = new CodexServers(dir, socket, codex, (path, inode) => lock.socket(path, inode)); await servers.adopt();
     if (config.grok !== false) {
       grok = new Grok(store, router, { ...config.grok, mcpScript: fileURLToPath(new URL('./mcp.js', import.meta.url)), toolSocket: socket });
       router.adapters.set('grok', grok);

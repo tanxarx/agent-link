@@ -10,8 +10,8 @@ export function signalOwn({ pid, start }, signal) {
   process.kill(pid, signal);
 }
 /** A Codex server's process, by the servers in codex-servers.json. */
-export function signalServer(record, pid, signal) {
-  if (!record?.servers?.some(r => r.server && serverProcesses(r.server.up)?.includes(pid))) throw new Error(`process ${pid} is no recorded Codex server; nothing was signalled`);
+export async function signalServer(record, pid, signal) {
+  if (!(await Promise.all((record?.servers ?? []).filter(r => r.server).map(r => serverProcesses(r.server)))).flat().includes(pid)) throw new Error(`process ${pid} is no recorded Codex server; nothing was signalled`);
   process.kill(pid, signal);
 }
 /** For cleaning up: the ones that still run. */

@@ -31,7 +31,7 @@ if (kind === 'daemon') { // Codex's own background server: a link at its usual p
 }
 if (kind === 'server' || kind === 'background') {
   if (env.FAKE_SERVER_EXIT) { console.error('fake: no such model provider'); process.exit(Number(env.FAKE_SERVER_EXIT)); }
-  const socket = argv[argv.indexOf('--listen') + 1].slice('unix://'.length);
+  const socket = (env.FAKE_LISTEN ?? argv.find(a => a.startsWith('--listen='))?.slice('--listen='.length) ?? argv[argv.indexOf('--listen') + 1]).slice('unix://'.length);
   const answer = m => ({ initialize: { userAgent: `agent-link/${version} (fake)` }, 'thread/loaded/list': { data: env.FAKE_LOADED && existsSync(env.FAKE_LOADED) ? ['t'] : [] },
     'thread/read': { thread: { status: { type: env.FAKE_WORKING ? 'active' : 'idle' } } } }[m.method] ?? {});
   // Just enough WebSocket for short messages, without a package: an installed copy under test has none to lend.

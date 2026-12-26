@@ -18,7 +18,11 @@ export async function ensureDaemon(): Promise<string> {
     if (code !== 'STARTING') await start();
     for (let i = 0; i < 100; i++) {
       try { status = await call(toolSocket(), { method: 'status' }, 500); break; }
-      catch { await sleep(100); }
+      catch (error) {
+        // The one just started may have found the lock taken for a moment (`agent-link stop` ends leftovers under it).
+        if (i % 20 === 19 && ['ENOENT', 'ECONNREFUSED'].includes((error as NodeJS.ErrnoException).code ?? '')) await start();
+        await sleep(100);
+      }
     }
   }
   if (!status?.proxy) throw new Error(`Codex proxy unavailable; inspect ${join(stateDir(), 'daemon.log')}`);

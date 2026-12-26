@@ -1,5 +1,5 @@
 import { createServer, type Server } from 'node:http';
-import { lstat, chmod, link, unlink } from 'node:fs/promises';
+import { lstat, chmod, link, mkdtemp, rmdir, unlink } from 'node:fs/promises';
 import { watchFile, unwatchFile } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Socket } from 'node:net';
@@ -216,8 +216,10 @@ export class Codex implements Adapter {
     ({ server: this.server, inode: this.inode } = await this.serve(this.socket, this.backend));
   }
   /** One more proxy socket, in front of another app-server. `backend` may start that server first; when it cannot, the TUI
-   * is disconnected and tries again. */
-  async listen(socket: string, backend: () => Promise<string>) { this.extra.set(socket, await this.serve(socket, backend)); }
+   * is disconnected and tries again. Resolves to the socket's inode. */
+  async listen(socket: string, backend: () => Promise<string>): Promise<number> {
+    const open = await this.serve(socket, backend); this.extra.set(socket, open); return open.inode;
+  }
   async unlisten(socket: string) {
     const open = this.extra.get(socket); this.extra.delete(socket);
     for (const t of this.tunnels) if (t.listener === socket) t.close();
@@ -251,13 +253,18 @@ export class Codex implements Adapter {
         if (this.stopping || this.held || socket.destroyed) socket.destroy(); else connect(target);
       }, error => { this.diagnostic(String(error)); socket.destroy(); });
     });
-    // Bound under a name of its own and then linked to the path. A link never replaces what is there, and Node, which removes
-    // the name it bound when the server closes, cannot remove what somebody put at the path since: `removeOwnedSocket` looks.
-    const bound = join(dirname(path), `.${randomUUID().slice(0, 8)}`);
-    await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(bound, resolve); });
-    try { await chmod(bound, 0o600); await link(bound, path); } catch (error) { server.close(); throw error; }
-    await unlink(bound);
-    return { server, inode: (await lstat(path)).ino };
+    // Bound in a folder of its own and then linked to the path. A link never replaces what is there. Node removes the name it
+    // bound when the server closes: that one is gone by then, with its folder, so nobody else's socket at the path is hit. The
+    // inode is read before anybody else can reach the socket.
+    const folder = await mkdtemp(join(dirname(path), '.')), bound = join(folder, 's');
+    try {
+      await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(bound, resolve); });
+      await chmod(bound, 0o600);
+      const { ino } = await lstat(bound);
+      await link(bound, path);
+      return { server, inode: ino };
+    } catch (error) { server.close(); throw error; }
+    finally { await unlink(bound).catch(() => {}); await rmdir(folder).catch(() => {}); }
   }
   private attach(tunnel: Tunnel, socket: Socket) {
     const { downstream, upstream } = tunnel; this.tunnels.add(tunnel);
