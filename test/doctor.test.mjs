@@ -423,6 +423,9 @@ test('setup: doctor says when it has not run, what of it is gone or changed, and
   const copy = JSON.parse(readFileSync(record, 'utf8')).entries.find(e => e.kind === 'block').backups[0].path;
   appendFileSync(copy, '# mine\n'); now = await of(); assert.deepEqual(now.checks.map(x => [x.code, x.level]).sort(), [['SETUP_CHANGED', 'info'], ['SETUP_COPY', 'info']]); assert.match(now.out, /was changed since/);
   rmSync(copy); now = await of(); assert.ok(now.out.includes(`${copy}, which agent-link setup made before it changed that file, is gone`), now.out);
+  // One thing that cannot be looked at (here a name longer than a system allows) hides none of the others.
+  const m = JSON.parse(readFileSync(record, 'utf8')), long = join(h.state, 'x'.repeat(300)); m.entries.find(e => e.kind === 'block').backups[0].path = long; writeFileSync(record, JSON.stringify(m)); rmSync(skill);
+  now = await of(); assert.deepEqual(now.checks.map(x => [x.code, x.level]).sort(), [['SETUP_CHANGED', 'info'], ['SETUP_GONE', 'warn'], ['SETUP_NOT_COMPARED', 'unknown']]);
   // A record that cannot be used is a check that could not be made, with the reason, on screen and in the report.
   for (const [text, why] of [['{', /is not the record that agent-link setup writes/], ['{"format":2}', /was written by a newer agent-link/]]) {
     writeFileSync(record, text); now = await of();

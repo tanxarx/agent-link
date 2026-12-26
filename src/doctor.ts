@@ -88,12 +88,12 @@ export async function gather(): Promise<Facts> {
 }
 const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
 export function madeBySetup(state: string): Setup {
+  // Each thing is looked at by itself, so one that cannot be looked at hides none of the others.
+  const thing = (path: string, kind: Thing['kind'], now: () => Look): Thing => { try { return { path, kind, now: now() }; } catch (error) { return { path, kind, error: reason(error) }; } };
   try {
     const manifest = readManifest(state); if (!manifest) return null;
-    return { made: manifest.entries.flatMap((e): Thing[] => {
-      const copies = copiesOf(e), was: Thing[] = e.kind !== 'block' ? [] : e.backups.map(b => { const c = copies.find(c => c.path === b.path); return { path: b.path, kind: 'copy', now: !c ? 'gone' : c.changed ? 'changed' : 'ours' }; });
-      try { return [{ path: e.path, kind: e.kind, now: compare(e) }, ...was]; } catch (error) { return [{ path: e.path, kind: e.kind, error: reason(error) }, ...was]; }
-    }) };
+    return { made: manifest.entries.flatMap(e => [thing(e.path, e.kind, () => compare(e)), ...(e.kind !== 'block' ? [] : e.backups.map(b =>
+      thing(b.path, 'copy', () => { const [copy] = copiesOf({ ...e, backups: [b] }); return !copy ? 'gone' : copy.changed ? 'changed' : 'ours'; })))]) };
   } catch (error) { return { error: reason(error) }; }
 }
 /** Node's options that take the next word as their value when they have no `=` (from `node --help`, Node 22). Every other one is a switch. */
