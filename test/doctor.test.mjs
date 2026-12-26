@@ -12,7 +12,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { codexWindow, doctorCommand, examine, human, inbound, known, mailState, NOT_VISIBLE, report } from '../dist/doctor.js';
 import { choose, judge, prompt } from '../dist/exchange.js';
 import * as look from '../dist/look.js';
-import { redact, redactLog, render } from '../dist/redact.js';
+import { logLine, redact, redactLog, render } from '../dist/redact.js';
 import { buildOf, version } from '../dist/version.js';
 import { VERIFIED_CODEX } from '../dist/admitted.js';
 import { section } from './docs.mjs';
@@ -78,6 +78,7 @@ const SYMPTOMS = [
   ['Claude refuses, and no daemon', f => { DOWN(f); f.claude.settings = [{ file: '/home/u/app/.claude/settings.json', managed: false, project: true, inbound: 'refuse', denied: [] }]; }, 'CLAUDE_REFUSES', /yourself/],
   ['Claude may not send, and no daemon', f => { DOWN(f); f.claude.settings = [{ file: user, managed: false, project: false, denied: ['SendMessage'] }]; }, 'CLAUDE_TOOLS_DENIED', /permissions\.deny/],
   ['another config directory', f => { f.claude.config = '/home/u/work'; f.claude.other = [{ pid: 5, live: true }]; }, 'CLAUDE_OTHER_CONFIG', /CLAUDE_CONFIG_DIR/],
+  ['another config directory that refuses', f => { DOWN(f); f.claude.config = '/home/u/work'; f.claude.other = [{ pid: 5, live: true, cwd: '/home/u/app' }]; f.claude.settings = [{ file: '/home/u/work/settings.json', managed: false, project: false, inbound: 'refuse', denied: [] }]; }, 'CLAUDE_REFUSES', /yourself/],
   ['another socket folder', f => { f.claude.entries[0].socket = '/tmp/cc-socks/101.sock'; }, 'CLAUDE_SOCKET_FOLDER', /XDG_RUNTIME_DIR/],
   ['an old Claude', f => { f.claude.entries[0].version = '2.1.100'; }, 'CLAUDE_TOO_OLD', /claude update/],
   ['a session of Claude that was not taken', f => { f.candidates = [{ harness: 'claude', pid: 101, cwd: '/x', code: 'SOCKET_UNREACHABLE', reason: 'r' }]; }, 'CLAUDE_REFUSED', /reopen/],
@@ -91,6 +92,7 @@ const SYMPTOMS = [
   ['tools turned off', f => { Object.assign(f.codex, managed, { entry: entry({ enabled: false }) }); }, 'MCP_DISABLED', /mcp_servers\.agent-link/],
   ['tools of another install', f => { Object.assign(f.codex, managed, { entryScript: true, entry: entry({ transport: { ...entry().transport, args: ['/opt/other/dist/mcp.js'] } }) }); }, 'MCP_OTHER_INSTALL', /agent-link templates/],
   ['the command of another install', f => { Object.assign(f.codex, managed, { entryScript: true, entry: entry({ transport: { ...entry().transport, command: '/opt/older/bin/agent-link-mcp', args: [] } }) }); }, 'MCP_OTHER_INSTALL', /agent-link templates/],
+  ['that command with a script it ignores', f => { Object.assign(f.codex, managed, { entryScript: true, entry: entry({ transport: { ...entry().transport, command: '/opt/older/bin/agent-link-mcp' } }) }); }, 'MCP_OTHER_INSTALL', /agent-link templates/],
   ['tools that are gone', f => { Object.assign(f.codex, managed, { entryScript: false, entry: entry() }); }, 'MCP_GONE', /agent-link templates/],
   ['tools with another mailbox', f => { Object.assign(f.codex, managed, { entry: entry({ transport: { ...entry().transport, env: null } }) }); }, 'MCP_OTHER_STATE', /agent-link templates/],
   ['an unverified Codex', f => { f.codex.version = '0.177.4'; }, 'CODEX_UNTESTED', new RegExp(`@openai/codex@${good.replaceAll('.', '\\.')}`)],
@@ -148,6 +150,7 @@ test('symptoms: the exact sessions, the states of a message, the inbound policy 
   assert.equal(policy(s('/m', 'accept', { managed: true }), s(user, 'refuse')), 'accept'); assert.equal(policy(), undefined);
   assert.equal(inbound([project('refuse')], '/home/u/.claude', '/other'), undefined, 'another project');
   const at = line => codexWindow(line.split(' '), '/s', '/s/upstream.sock');
+  assert.equal(codexWindow('codex --remote unix:///s/cx-0123456789ab -C /a'.split(' '), '/s', '/s/cx-0123456789ab'), 'nowhere', 'whatever the server behind the proxy is called');
   assert.deepEqual(['codex --remote unix:///s/cx-0123456789ab -C /a hi', 'codex --remote unix:///s/upstream.sock -C /a', 'codex --remote=unix:///s/other.sock', '/opt/bin/codex resume --remote unix:///s/codex.sock', 'node /x/bin/codex', 'codex -m o3 fix it', 'codex --remote ws://h', 'codex --no-daemon', 'codex app-server --listen x', 'codex exec hi', 'codex --version', 'vim codex', 'node server.js'].map(at),
     ['here', 'nowhere', 'elsewhere', 'here', 'nowhere', 'nowhere', 'elsewhere', 'nowhere', undefined, undefined, undefined, undefined, undefined]);
 });
@@ -166,6 +169,12 @@ test('symptoms: what is on disk and in the process list reaches doctor', async t
   const found = await until('the window is seen', async () => { const r = await checks(); return codes(r.checks).includes('CODEX_BYPASS') && r; });
   for (const code of ['CLAUDE_REFUSES', 'CLAUDE_TOOLS_DENIED', 'CLAUDE_OTHER_CONFIG']) assert.ok(codes(found.checks).includes(code), `${code}: ${codes(found.checks)}`);
   assert.equal(found.codex.server, 'managed'); assert.ok(codes(found.checks).includes('MCP_MISSING'), 'codex.backend is set, and that Codex has no entry');
+});
+
+test('symptoms: Claude Code\'s settings are not held against a Pi session', async t => {
+  const c = computer(t); mkdirSync(c.at('work/.claude'), { recursive: true }); writeFileSync(c.at('work/.claude/settings.json'), JSON.stringify({ crossSessionInbound: 'refuse', permissions: { deny: ['SendMessage'] } }));
+  await claude(c, 'pi', { cwd: c.at('work'), entry: { entrypoint: 'pi' } }); assert.equal((await c.ensure()).code, 0); await until('Pi joins', async () => (await c.owner('status')).agents.pi === 1);
+  assert.deepEqual(codes(JSON.parse((await cli(c)('doctor', '--json')).out).checks).filter(x => x.startsWith('CLAUDE')), ['CLAUDE_ABSENT']);
 });
 
 test('symptoms: a daemon that answers only in part is not taken for one that nobody joined', async t => {
@@ -241,6 +250,8 @@ test('restart: only when nothing uses the daemon and nothing is queued; an uncer
 test('restart: a socket setting that belongs to another daemon stops neither', async t => {
   const a = computer(t), b = computer(t); for (const c of [a, b]) assert.equal((await c.ensure()).code, 0); const pids = () => [a.record()?.pid, b.record()?.pid], before = pids();
   const mixed = await cli(a, { AGENT_LINK_SOCKET: b.at('s/tools.sock') })('restart'); assert.equal(mixed.code, 1); assert.match(mixed.err, /nothing was restarted: AGENT_LINK_SOCKET .* two different daemons/); assert.deepEqual(pids(), before);
+  // `ln/..` is the folder that the link leads to, for the system; written down it looks like a's own.
+  mkdirSync(b.at('s/x')); symlinkSync(b.at('s/x'), a.at('s/ln')); assert.equal((await cli(a, { AGENT_LINK_SOCKET: `${a.at('s')}/ln/../tools.sock` })('restart')).code, 1); assert.deepEqual(pids(), before);
   await a.owner('daemon.stop', { force: true }); await until('a is gone', () => !a.record()); // now only the other one answers
   assert.equal((await cli(a, { AGENT_LINK_SOCKET: b.at('s/tools.sock') })('restart')).code, 1); assert.deepEqual(pids(), [undefined, before[1]]);
 });
@@ -248,10 +259,16 @@ test('restart: a socket setting that belongs to another daemon stops neither', a
 test('logs: the latest errors, without folders, names or what is quoted', async t => {
   const c = computer(t), run = cli(c); await claude(c, 'zebra-review'); assert.equal((await c.ensure()).code, 0);
   assert.match((await run('logs')).out, /^No errors/); await until('Claude joins', async () => (await c.owner('status')).agents.claude === 1);
-  appendFileSync(c.at('s/daemon.log'), ['old line', 'Error: ENOENT, open /srv/zebra project/a file', 'SyntaxError: Unexpected token \'z\', "zebra "text" more" is not valid JSON', 'spawn zebra: Codex zebra-review left', 'SyntaxError: Unexpected token \'b\', "bad', 'Error: zebra', 'zebra" is not valid JSON', `Error at ${c.at('s/tools.sock')} again`, ''].join('\n'));
-  const { out } = await run('logs', '--lines', '7');
-  assert.doesNotMatch(out, /zebra|old line/); assert.ok(!out.includes(c.root)); for (const part of ['Error: ENOENT, open /… <rest left out>', 'Unexpected token', 'spawn <worker>: Codex claude-1 left', 'more lines left out', 'Error at <state>/tools.sock again']) assert.ok(out.includes(part), out);
+  const bad = text => { try { JSON.parse(text); } catch (error) { return String(error); } };
+  const errors = ['Error: first', 'Error: ENOENT, open /srv/zebra project/a file', bad('bad\nzebra'), bad('bad"\nError: zebra'), bad('bad"name'), 'spawn zebra: Codex zebra-review left', `Error at ${c.at('s/tools.sock')} again`];
+  appendFileSync(c.at('s/daemon.log'), errors.map(e => logLine(e) + '\n').join('') + 'Error: zebra of an older daemon\n');
+  const { out } = await run('logs', '--lines', '6');
+  assert.doesNotMatch(out, /zebra|first/); assert.ok(!out.includes(c.root)); assert.equal(out.match(/Unexpected token/g).length, 3); assert.match(out, /^ {2}\d{4}-\d\d-\d\dT\S+Z SyntaxError: /m);
+  for (const part of ['Error: ENOENT, open /… <rest left out>', 'spawn <worker>: Codex claude-1 left', 'Error at <state>/tools.sock again', '1 line not shown']) assert.ok(out.includes(part), `${part}: ${out}`);
   assert.equal((await run('logs', '--lines', 'x')).code, 1);
+  // What the daemon itself writes is such an entry, also when it cannot start; the one who starts it gets the reason without the time.
+  await c.owner('daemon.stop', { force: true }); await until('it is gone', () => !c.record()); writeFileSync(c.at('s/config.json'), '{\nzebra');
+  const failed = await c.ensure(); assert.equal(failed.code, 1); assert.match(failed.stderr, /did not start: SyntaxError/); const last = await run('logs', '--lines', '1'); assert.match(last.out, /Z SyntaxError: /); assert.doesNotMatch(last.out, /zebra/);
 });
 
 // ---- 5. The live test ------------------------------------------------------------------------------------------------------------
@@ -333,7 +350,7 @@ test('report: one function decides what is shown of a name, a folder, foreign te
     ['<state>/tools.sock', '<state>/…', '<claude config>/settings.json', '~/…', '/…', '/mnt/…', '/usr/bin/codex', '/…', '/tmp/cc-socks-501', '…']);
   assert.equal(s('log', 'Error: open ~/a b/c d'), 'Error: open ~/… <rest left out>'); assert.equal(s('log', 'the user u and reviewer'), 'the user <user> and claude-1');
   assert.equal(s('log', 'mail me@example.org or see https://x.example/y'), 'mail <address> or see <link>'); assert.equal(s('log', 'half a "quote'), 'half a "…');
-  assert.deepEqual(redactLog(['Error: a "b', 'secret', 'Error: secret" x', 'Error: c', 'secret'], k), ['Error: a "…', '  … 2 more lines left out', 'Error: c', '  … 1 more line left out']);
+  const at = new Date(NOW), z = at.toISOString(); assert.deepEqual(redactLog([logLine('Error: a "b\nError: secret', at), logLine('Error: c\r\nsecret', at), 'Error: secret', logLine('Error: d', at)], k), { others: 1, entries: [`${z} Error: a "…`, `${z} Error: c <rest left out>`, `${z} Error: d`] });
   assert.equal(render(['a', { kind: 'name', value: 'x\u001b[2Jy' }]), 'ax [2Jy', 'nothing drives the terminal');
 });
 

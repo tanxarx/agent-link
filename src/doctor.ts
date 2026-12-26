@@ -50,14 +50,14 @@ export async function gather(): Promise<Facts> {
   const record = look.json(at(state, 'daemon.json')).value, config = look.json(at(state, 'config.json')), admitted = look.admitted(state);
   const claudeHome = claudeConfigDir(), registry = status?.value?.claude?.registry ?? config.value?.peers?.registry ?? at(system.home, '.claude', 'sessions');
   const joined: Endpoint[] = (endpoints?.value ?? []).filter((e: Endpoint) => e.joined);
-  const entries = claudeEntries(registry), codexPath = look.programs('codex')[0], facts: Facts = {
+  const entries = claudeEntries(registry), other = resolve(registry) === at(claudeHome, 'sessions') ? [] : claudeEntries(at(claudeHome, 'sessions')), codexPath = look.programs('codex')[0], facts: Facts = {
     now: Date.now(), system, state, socket, socketSetting: process.env.AGENT_LINK_SOCKET, stateFolder: look.folder(state), config, admitted, build: { version, ...look.build(), install: installRoot },
     ...(record && Number.isSafeInteger(record.pid) ? { record: { pid: record.pid, socket: record.sockets?.[0]?.path, seen: look.observe({ pid: record.pid, start: record.start }) } } : {}),
     hello: hello.value, status: status?.value, endpoints: endpoints?.value ?? [], candidates: candidates?.value ?? [], mail, mailCut, using: usage?.value?.using, failed: hello.error,
     service: launchdJob(),
     programs: { node: process.execPath, claude: look.programs('claude')[0], codex: codexPath },
-    claude: { config: claudeHome, registry, entries, other: resolve(registry) === at(claudeHome, 'sessions') ? [] : claudeEntries(at(claudeHome, 'sessions')),
-      settings: claudeSettings(system.platform, [...new Set([claudeHome, dirname(registry)])], [...new Set([...joined.filter(e => e.harness === 'claude').map(e => e.cwd), ...entries.filter(e => e.live && e.cwd).map(e => e.cwd!)])]) },
+    claude: { config: claudeHome, registry, entries, other,
+      settings: claudeSettings(system.platform, [...new Set([claudeHome, dirname(registry)])], [...new Set([...joined.filter(e => e.harness === 'claude').map(e => e.cwd), ...[...entries, ...other].filter(e => e.live && e.cwd).map(e => e.cwd!)])]) },
     codex: { windows: look.terminals().flatMap(p => { const to = codexWindow(p.words, state, status?.value?.codex_backend); return to ? [{ ...p, to }] : []; }).filter((p, _, all) => !all.some(o => o.pid === p.parent)).map(({ pid, to }) => ({ pid, to })) },
   };
   // A program on the Windows side is reported, not run.
@@ -74,16 +74,19 @@ export async function gather(): Promise<Facts> {
   }
   return facts;
 }
-/** The MCP server that an entry runs, when it is one of agent-link's: `node …/mcp.js`, or the command `agent-link-mcp`. */
+/** The MCP server that an entry runs, when it is one of agent-link's: `node …/mcp.js`, or the command `agent-link-mcp`. The program decides:
+ * what is not Node ignores a script among its arguments. */
 export function entryFile(entry: any): string | undefined {
-  const { command, args } = entry?.transport ?? {}, script = Array.isArray(args) ? args.find(a => typeof a === 'string' && /\/mcp\.js$/.test(a)) : undefined;
-  if (script) return isAbsolute(script) ? script : undefined;
-  if (typeof command === 'string' && /(^|\/)agent-link-mcp$/.test(command)) return isAbsolute(command) ? command : look.programs('agent-link-mcp')[0];
+  const { command, args } = entry?.transport ?? {}; if (typeof command !== 'string') return;
+  const base = command.split('/').at(-1)!, script = Array.isArray(args) ? args.find(a => typeof a === 'string' && !a.startsWith('-')) : undefined;
+  if (['node', 'nodejs', 'bun'].includes(base)) return script && isAbsolute(script) && /\/mcp\.js$/.test(script) ? script : undefined;
+  if (['agent-link-mcp', 'mcp.js'].includes(base)) return isAbsolute(command) ? command : look.programs(base)[0];
 }
+/** Claude Code's own sessions: Pi and agent-link's stand-ins are in the same folder and have other settings. */
 function claudeEntries(registry: string): Entry[] {
   return look.names(registry).filter(f => /^\d+\.json$/.test(f)).flatMap(f => {
     const e = look.json(at(registry, f)).value, s = (v: unknown) => typeof v === 'string' ? v : undefined;
-    return !e || e.entrypoint === 'agent-link' ? [] : [{ pid: Number(f.slice(0, -5)), live: look.live(Number(f.slice(0, -5))), cwd: s(e.cwd), version: s(e.version), socket: s(e.messagingSocketPath) }];
+    return !e || ['agent-link', 'pi'].includes(e.entrypoint) ? [] : [{ pid: Number(f.slice(0, -5)), live: look.live(Number(f.slice(0, -5))), cwd: s(e.cwd), version: s(e.version), socket: s(e.messagingSocketPath) }];
   });
 }
 /** The two things in Claude Code's settings files that decide about peer messages. Nothing else is kept. */
@@ -118,7 +121,8 @@ export function codexWindow(words: string[], state: string, backend?: string): '
   const i = args.findIndex(a => a === '--remote' || a.startsWith('--remote=')), to = args[i] === '--remote' ? args.slice(i + 1).join(' ') : args.slice(i).join(' ').slice('--remote='.length);
   // What follows the address in the same text are the next arguments.
   const is = (socket: string) => to === `unix://${socket}` || to.startsWith(`unix://${socket} `);
-  return is(at(state, 'codex.sock')) || (to.startsWith(`unix://${state}/cx-`) && /^[0-9a-f]{12}( |$)/.test(to.slice(`unix://${state}/cx-`.length))) ? 'here' : backend && is(backend) ? 'nowhere' : 'elsewhere';
+  if (backend && is(backend)) return 'nowhere';
+  return is(at(state, 'codex.sock')) || (to.startsWith(`unix://${state}/cx-`) && /^[0-9a-f]{12}( |$)/.test(to.slice(`unix://${state}/cx-`.length))) ? 'here' : 'elsewhere';
 }
 
 const AGAIN = say`run agent-link doctor again`, plural = (n: number, one: string, many = one + 's') => own(`${n} ${n === 1 ? one : many}`);
@@ -199,17 +203,19 @@ function claude(f: Facts): Finding[] {
     action: say`close and reopen that session; in it, /status has to show a "Peer address"`, verify: AGAIN });
   const tooOld = f.claude.entries.filter(e => e.live && e.version && /^\d+\.\d+\.\d+$/.test(e.version) && compareVersions(e.version, '2.1.224') < 0);
   if (tooOld.length) out.push({ code: 'CLAUDE_TOO_OLD', level: 'warn', title: say`Claude Code ${release(tooOld[0].version)} has no messages between sessions (2.1.224 is the first)`, action: say`run claude update and reopen the session`, verify: say`in Claude Code, /list-agents is a known command` });
-  const { settings } = f.claude, home = dirname(f.claude.registry), effective = new Map<string, Text[]>();
-  // Without a daemon nobody has joined: then it is about the sessions that Claude Code lists itself.
-  const open: { cwd: string; label: Text }[] = here.length ? here.map(e => ({ cwd: e.cwd, label: who(e) })) : f.claude.entries.filter(e => e.live && e.cwd).map(e => ({ cwd: e.cwd!, label: say`the session in ${path(e.cwd!)}` }));
-  for (const { cwd, label } of open.length ? open : [{ cwd: undefined, label: say`every session` }]) { const s = inbound(settings, home, cwd); if (s && s.inbound !== 'accept') effective.set(s.file, [...effective.get(s.file) ?? [], label]); }
+  // Each session by the settings of its own config directory: the joined ones, and those that Claude Code lists itself.
+  const { settings } = f.claude, home = dirname(f.claude.registry), effective = new Map<string, Text[]>(), unseen = (all: Entry[], home: string) =>
+    all.filter(e => e.live && e.cwd && !here.some(j => j.pid === e.pid)).map(e => ({ cwd: e.cwd!, home, label: say`the session in ${path(e.cwd!)}` }));
+  const open: { cwd?: string; home: string; label: Text }[] = [...here.map(e => ({ cwd: e.cwd, home, label: who(e) })), ...(here.some(e => !e.pid) ? [] : unseen(f.claude.entries, home)), ...unseen(f.claude.other, f.claude.config)];
+  if (!open.length) for (const h of new Set([home, f.claude.config])) open.push({ home: h, label: say`every session` });
+  for (const { cwd, home, label } of open) { const s = inbound(settings, home, cwd); if (s && s.inbound !== 'accept') effective.set(s.file, [...effective.get(s.file) ?? [], label]); }
   for (const [file, whom] of effective) {
     const s = settings.find(s => s.file === file)!, refuse = s.inbound === 'refuse';
     out.push({ code: refuse ? 'CLAUDE_REFUSES' : 'CLAUDE_HOLDS', level: 'warn', title: say`Claude Code is set to ${own(refuse ? 'drop messages from other sessions without a word' : 'hold back messages from other sessions')} ("crossSessionInbound": "${own(s.inbound!)}" in ${path(file)}): ${join(whom)}`,
       action: s.managed ? say`this is your organisation's setting, and agent-link respects it: ask whoever manages it` : say`if you want messages there, change that setting yourself (/config in Claude Code) and reopen the session. agent-link does not change it`,
       verify: say`send one real request: agent-link test. A session that refuses looks the same in /status` });
   }
-  for (const s of settings.filter(s => s.denied.length && (!s.project || open.some(e => dirname(dirname(s.file)) === e.cwd)))) out.push({ code: 'CLAUDE_TOOLS_DENIED', level: 'warn', title: say`${path(s.file)} denies Claude Code ${own(s.denied.join(' and '))}, so it cannot ${own(s.denied.includes('SendMessage') ? 'send or answer' : 'list other sessions')}`,
+  for (const s of settings.filter(s => s.denied.length && (s.managed || open.some(e => s.project ? dirname(dirname(s.file)) === e.cwd : dirname(s.file) === e.home)))) out.push({ code: 'CLAUDE_TOOLS_DENIED', level: 'warn', title: say`${path(s.file)} denies Claude Code ${own(s.denied.join(' and '))}, so it cannot ${own(s.denied.includes('SendMessage') ? 'send or answer' : 'list other sessions')}`,
     action: s.managed ? say`this is your organisation's rule, and agent-link respects it: ask whoever manages it` : say`if you want Claude Code to answer, remove that rule from permissions.deny yourself and reopen the session`,
     verify: say`in Claude Code, /permissions lists no deny rule for ${own(s.denied.join(' or '))}. Then ${own(s.denied.includes('SendMessage') ? 'agent-link test with this session shows that it can send' : '/list-agents lists the Codex session')}` });
   for (const s of settings.filter(s => s.error)) out.push({ code: 'CLAUDE_SETTINGS_UNREADABLE', level: 'info', title: say`${path(s.file)} could not be read, so what it says about messages is not known` });
