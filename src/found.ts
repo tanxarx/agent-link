@@ -69,9 +69,10 @@ export function services(): Service[] {
   const files = (dir: string, end: string) => { try { return readdirSync(dir).filter(f => f.endsWith(end)).map(f => join(dir, f)); } catch { return []; } };
   for (const file of files(join(home, 'Library', 'LaunchAgents'), '.plist')) {
     const text = (read(file) ?? '').replace(/<!--[\s\S]*?-->/g, ''), strings = [...text.matchAll(/<string>([^<]*)<\/string>/g)].map(m => unxml(m[1]!));
-    const program = strings.find(s => /(\/dist\/daemon\.js|\/agent-linkd)$/.test(s)); if (!program) continue;
+    const binary = text.startsWith('bplist'), program = binary ? /(\/dist\/daemon\.js|\/agent-linkd)/.exec(text)?.[0] : strings.find(s => /(\/dist\/daemon\.js|\/agent-linkd)\b/.test(s)); if (!program) continue;
     const label = unxml(/<key>Label<\/key>\s*<string>([^<]*)</.exec(text)?.[1] ?? basename(file, '.plist')), at = /<key>AGENT_LINK_STATE<\/key>\s*<string>([^<]*)</.exec(text)?.[1];
-    list.push({ file, label, install: installIn(` ${program}`), state: at ? unxml(at) : usual, remove: [`launchctl bootout gui/$(id -u)/${word(label)}`, `rm ${word(file)}`] });
+    list.push({ file, label, install: installIn(` ${program}`), // One in Apple's binary form, or one that sets it inside a shell command, could mean this state directory, so it counts as that.
+      state: binary || program.includes('AGENT_LINK_STATE') ? stateDir() : at ? unxml(at) : usual, remove: [`launchctl bootout gui/$(id -u)/${word(label)}`, `rm ${word(file)}`] });
   }
   for (const file of files(join(process.env.XDG_CONFIG_HOME || join(home, '.config'), 'systemd', 'user'), '.service')) {
     const text = [file, ...files(`${file}.d`, '.conf')].map(f => read(f) ?? '').join('\n').replace(/\\\n/g, ' '), start = /^ExecStart=(.*(?:\/dist\/daemon\.js|agent-linkd)\b.*)$/m.exec(text)?.[1]; if (!start) continue;

@@ -188,6 +188,9 @@ test('setup: a checkout install on another state directory is told apart; a syst
   // As systemd reads it: quotes, a state directory with a space, a drop-in file; one that it reads from another file could be this one.
   const at2 = join(u.home, 'agent link'), run = 'ExecStart=/usr/bin/node /x/dist/daemon.js\n'; mkdirSync(at2, { mode: 0o700 }); mailbox({ state: at2 }, 'codex');
   for (const text of [`Environment="A=1" "AGENT_LINK_STATE=%h/agent link"\n${run}`, `Environment=A=1 AGENT_LINK_STATE="%h/agent link"\n${run}`, `EnvironmentFile=/etc/x\n${run}`]) { u.put(unit, text); refused(await u.run(['uninstall', '--yes', '--delete-mailbox'], { AGENT_LINK_STATE: at2 }), /This has to go first/); assert.ok(existsSync(join(at2, 'mail.sqlite'))); }
+  unlinkSync(unit); const job = join(u.home, 'Library', 'LaunchAgents', 'mine.plist'), args = s => `<dict><key>Label</key><string>mine</string><key>ProgramArguments</key><array><string>/bin/sh</string><string>-c</string><string>${s}</string></array></dict>`;
+  for (const text of ['bplist00\u0001/usr/bin/node\u0002/x/dist/daemon.js', args('AGENT_LINK_STATE="$HOME/agent link" exec node /x/dist/daemon.js')]) { u.put(job, text); assert.match(refused(await u.run(['uninstall', '--yes'], { AGENT_LINK_STATE: at2 }), /This has to go first/).out, /launchctl bootout gui\/\$\(id -u\)\/mine\s+rm .*mine\.plist/); }
+  u.put(job, args('echo hello')); ok(await u.run(['uninstall', '--dry-run'], { AGENT_LINK_STATE: at2 })); unlinkSync(job);
   u.put(unit, run); u.put(join(`${unit}.d`, 'a.conf'), '[Service]\nEnvironment="AGENT_LINK_STATE=%h/agent link"\n'); refused(await u.run(['uninstall', '--yes'], { AGENT_LINK_STATE: at2 }), /This has to go first/);
 });
 
