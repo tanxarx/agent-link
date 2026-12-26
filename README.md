@@ -95,8 +95,8 @@ PONG-42
 Use agent-link to send reviewer this request, then carry on without waiting for the answer: "In ~/Projects/my-app, src/queue.ts assumes that two workers never take the same job. Read that file and what calls it, and tell me whether that holds. Change nothing."
 ```
 
-If Codex is still working when the answer comes, the answer waits and arrives when that turn ends. Claude has 10 minutes to
-answer. After that, Codex gets a notice that no answer came.
+If Codex is still working when the answer comes, the answer waits and arrives when that turn ends. Claude has 10 minutes
+to answer from the moment the request reaches it. After that, Codex gets a notice that no answer came.
 
 **The other direction, Claude asks Codex.** Run `/list-agents` in Claude Code to see the Codex session's name, such as `codex-1a2b3c4d`. Then type
 this, with that name:
@@ -114,8 +114,8 @@ Keep `[agent-link request]` at the very start of the message. Without it, the me
   delete them. It has no online service and passes messages through local sockets.
 - **The agents use their providers.** An agent that reads a message sends its text to the provider it is set up with, like any prompt, and
   the turn counts as your usage there.
-- **A message is never your permission.** It is marked as coming from another agent. What needs your approval still asks you. What an agent may
-  already do without asking, it can also do because of a message.
+- **A message is never your permission.** It arrives marked as coming from another agent, and agent-link answers no approval prompt for you. What you let
+  an agent do without asking, it can also do because of a message.
 - **Other sessions can be found too**, also those in other projects: every Codex session opened with `agent-link codex`, and every Claude Code session that
   takes part in Claude's own messaging. They see each other's names and folders and can write to each other.
 
@@ -124,7 +124,8 @@ Keep `[agent-link request]` at the very start of the message. Without it, the me
 After a reboot, open both agents the same way. `agent-link codex` starts what it needs, and `agent-link codex resume` opens an
 earlier session. [Using the launcher](docs/launcher.md#using-it) has the options, and [Updating](docs/setup.md#updating) the steps for a new version.
 
-To remove agent-link, run this. It shows what it will remove and asks first. Your messages and everything you changed yourself stay:
+To remove agent-link, close your linked Codex sessions and run this. It shows what it will remove and asks first. Your messages stay, and so
+does everything of setup's that you changed:
 
 ```sh
 agent-link uninstall
