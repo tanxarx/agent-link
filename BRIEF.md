@@ -86,7 +86,12 @@ without losing settings or messages, and each agent that receives a request is t
   real Codex background server. Four full runs (15:49, 15:56, 16:12 and 16:23 on 2026-12-26) each opened one real session there with one model turn
   ("READY", about 21,000 tokens, no tool used). They are in `~/.codex/sessions/2026/12/26` with a working folder under `.build/runtime/sp-…`; nothing was
   deleted. Tests now drop such settings, and refuse any connection to or write in the real agents' folders.
-- Next: these repairs, all checks, `build-review --verify`, Finish, push, pull request to `main`, CI, connector.
+- Stopped again 2026-12-26: the one extra round (one repair, one verification) is spent with F4 and F19-F24 open. Not pushed. This goes to the owner.
+  Proposal, which removes code instead of adding cases: (1) uninstall deletes only the copies that its plan listed, and one that cannot be read counts as
+  changed (F4, F24); (2) a service is ruled out only in the plain form that agent-link generates (a direct command, one literal state directory, no HOME of
+  its own); anything else that names the daemon is "cannot tell", so the shell parser goes (F21, F22); the last systemd setting counts (F20);
+  (3) the guard resolves links as `test/guard.mjs` does (F23). F19 is the direction for F15-F17 taken literally (a job that only copies the daemon's file refers to it):
+  the owner accepts it, or example 4 has to say so.
 
 ## Earlier finish: incomplete (2026-12-26)
 **Outcome**: incomplete
@@ -151,3 +156,61 @@ Review verify: BLOCK — 8 unresolved (5 not fixed, 3 new from the fixes; ids: F
 Review verify: BLOCK — 6 unresolved (2 not fixed, 4 new from the fixes; ids: F4, F10, F15, F16, F17, F18; latest fixes 6c6c6c8..4fd134d)
 Fixed: F1, F8, F9, F13 (a TOML reader decides), F2 (what is on disk counts), F3, F14 (services), F5, F6, F7 (refused before a change), F11 (test guard), F12 (exact undo).
 
+## Finish
+**Outcome**: incomplete
+**Candidate**: a3f841a4fda0
+**Intent**: 03783856f8f6 (revision 1)
+**Run**: `agent-link setup --dry-run`
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | A new home: checks, plan, yes, and only what it names | pass | `ex1` |
+| 2 | What keeps agent-link from working is named, nothing changes | pass | `ex2` |
+| 3 | Twice, upgrade, uninstall: only unchanged additions go | check passes; F4 and F24 open | `ex3`, `package` |
+| 4 | An earlier install is named and left; a service stops uninstall | check passes; F19, F20, F21 and F22 open | `ex4` |
+| 5 | CODEX_HOME, CLAUDE_CONFIG_DIR, relative socket setting | pass | `ex5` |
+| 6 | One way to answer per recipient | pass | `ex6` |
+| 7 | `--codex-config` and `--approve-tools` | pass | `ex7`, which includes the real Codex 0.180.0 |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| package | pass | 0 | 2026-12-26T11:22:06Z | 12 | 5 | current | `npm run test:package` |
+| build | pass | 0 | 2026-12-26T11:26:22Z | 1 | 3 | current | `npm run build` |
+| ex1 | pass | 0 | 2026-12-26T11:18:36Z | 5 | 4 | current | `node --test --test-name-pattern=\^setup:\ a\ new\ home\\|\^setup:\ the\ question\\|\^setup:\ Grok\ is\\|\^setup:\ two\ agents\\|\^setup\ and\ uninstall\ do\ only test/setup.test.mjs` |
+| ex2 | pass | 0 | 2026-12-26T11:18:41Z | 4 | 4 | current | `node --test --test-name-pattern=\^setup:\ what\ would\ keep\\|\^setup:\ with\ one\ agent test/setup.test.mjs` |
+| ex3 | pass | 0 | 2026-12-26T11:18:45Z | 8 | 4 | current | `node --test --test-name-pattern=\^setup\ twice\\|\^uninstall:\ \\|\^the\ manifest\\|\^setup:\ one\ at\ a\ time\\|\^setup\ and\ uninstall\ do\ only\\|\^the\ write\ guard test/setup.test.mjs` |
+| ex4 | pass | 0 | 2026-12-26T11:18:53Z | 3 | 4 | current | `node --test --test-name-pattern=\^setup\ from\ a\ new\ package\\|\^setup:\ a\ checkout\ install\\|\^uninstall:\ --delete\\|\^launchd\\|\^systemd\\|\^shell\ words test/setup.test.mjs test/services.test.mjs` |
+| ex5 | pass | 0 | 2026-12-26T11:18:56Z | 3 | 4 | current | `bash -c node\ --test\ --test-name-pattern=\'#54\\|its\ defaults\'\ test/launch.test.mjs\ \&\&\ node\ --test\ --test-name-pattern=\'follow\ CODEX_HOME\'\ test/setup.test.mjs` |
+| ex6 | pass | 0 | 2026-12-26T11:18:59Z | 11 | 4 | current | `node --test test/router.test.mjs test/owner-api.test.mjs test/mcp.test.mjs test/stubs.test.mjs test/messaging.test.mjs` |
+| ex7 | pass | 0 | 2026-12-26T11:19:10Z | 15 | 4 | current | `bash -c node\ --test\ --test-name-pattern=\"codex-config\"\ test/setup.test.mjs\ \&\&\ PATH=\"\$HOME/.local/bin:\$PATH\"\ node\ scripts/check-codex-entry.mjs` |
+| tests | pass | 0 | 2026-12-26T11:19:26Z | 160 | 4 | current | `bash -c npm\ run\ build\ \&\&\ npm\ test` |
+
+Source: .build/builds/b-20261226-reversible-setup-and-one-5352/checks.log — 10 check name(s) ran, 0 listed but not run, 0 stale. Current candidate: a3f841a4fda0.
+Latest output per check: /Users/tanujsharma/Projects/agent-link/.git/worktrees/su/build-lane/builds/b-20261226-reversible-setup-and-one-5352/output/<name>.log (outside the working tree, never committed).
+
+### Tests
+- As in the earlier finish, and: `test/services.test.mjs` (new), a table per service manager; `test/sockets.cjs` (new), which every test file loads first, with
+  its own test in `test/ci.test.mjs`; the reviewer's exact cases for F4, F10 and F15-F18 in `test/setup.test.mjs`, `test/services.test.mjs` and `test/toml.test.mjs`.
+
+### Intent changes since the brief
+none
+
+### Limitations
+- Open findings:
+  - F4 (broken-example): a changed copy of `config.toml` that is changed back during the removal itself, or one that was missing and comes back while uninstall takes the lock, is deleted without having been named.
+  - F19 (regression): a LaunchAgent that only copies agent-link's `daemon.js` stops uninstall.
+  - F20 (regression): a systemd unit that sets the state directory twice counts for both, so uninstall can refuse for the one that is not used.
+  - F21 (broken-example): a LaunchAgent that sets its own HOME and uses `$HOME` in a shell command is read with the wrong state directory, so uninstall goes on.
+  - F22 (broken-example): a state directory named in a shell comment of a LaunchAgent is taken for the real one, so uninstall goes on.
+  - F23 (boundary): the tests' guard does not see a connection to Claude's shared folder through a symbolic link.
+  - F24 (regression): a copy of `config.toml` that cannot be read stops uninstall with an error.
+- The incident with the owner's real Codex server (Working notes): four sessions, one model turn each.
+- Not tried: setup by a person with the real Claude Code; that Claude Code reads its session list and skills under `CLAUDE_CONFIG_DIR`; Linux (CI has not run).
+
+### Review
+**Open blockers**: 7: broken-example F4, F21, F22; regression F19, F20, F24; boundary F23
+**Non-blocking limitations**: 1: the reviewer read and probed the code in memory and did not run the suite itself
+Review verify: BLOCK — 7 unresolved (1 not fixed, 6 new from the fixes; 3 broken-example, 3 regression, 1 boundary; ids: F4, F19, F20, F21, F22, F23, F24; latest fixes 4fd134d..2561962)
+Fixed in this round: F10, F15, F16, F17, F18.
