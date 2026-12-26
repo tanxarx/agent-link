@@ -40,7 +40,7 @@ export type Track = {
   waiting: Map<string, { method: string; since: number }>;
 };
 const GOAL_FRESH_MS = 30_000;
-type Owned = { message: string; turn?: string; answer: string; clean: boolean; complete: boolean; last: number; stalled: boolean; steers: number; failed?: boolean };
+type Owned = { message: string; turn?: string; answer: string; clean: boolean; complete: boolean; last: number; stalled: boolean; steers: number; failed?: boolean; until?: number };
 class Tunnel {
   current?: string;
   /** The real thread last refused as UNTESTED_VERSION, re-bound if its version is admitted later. */
@@ -340,15 +340,16 @@ export class Codex implements Adapter {
       if (p.status?.type === 'active') track.busy_since ??= now; else track.busy_since = undefined;
     }
   }
-  /** Replaced turns whose answer could not be forwarded, with the time by which each request has expired. Memory only:
-   * after a restart such a request expires unanswered. */
-  private unforwarded = new Map<Owned, number>();
+  /** Replaced turns whose answer could not be forwarded: flush() tries them again. Memory only: after a restart such a
+   * request expires unanswered. */
+  private unforwarded = new Set<Owned>();
   flush() {
-    for (const [w, until] of this.unforwarded) if (this.flushOwned(w) !== 'failed' || Date.now() >= until) this.unforwarded.delete(w);
+    for (const w of this.unforwarded) if (this.flushOwned(w) !== 'failed') this.unforwarded.delete(w);
     for (const t of this.tunnels) if (t.owned && this.flushOwned(t.owned) === 'done') t.owned = undefined;
   }
   /** One owned turn: its stall notice while it runs, then its answer once the turn is complete and its submission
-   * committed. Never throws: a failure is logged once per turn, and the caller keeps the record for the next flush. */
+   * committed. Never throws: a failure is logged once per turn, and until the request has expired the caller keeps the
+   * record for the next flush. */
   private flushOwned(w: Owned): 'done' | 'waiting' | 'failed' {
     try {
       const m = this.store.message(w.message);
@@ -363,6 +364,8 @@ export class Codex implements Adapter {
     } catch (error) {
       if (!w.failed) console.error(`Codex turn for ${w.message} not settled; trying again: ${String(error)}`);
       w.failed = true;
+      // The answer of a finished turn is no use once its request has expired, at most one ttl from here.
+      if (w.complete && Date.now() >= (w.until ??= Date.now() + this.router.limits.ttl)) return 'done';
       return 'failed';
     }
   }
@@ -395,7 +398,7 @@ export class Codex implements Adapter {
     if (t.owned?.complete) {
       // Its deferred flush may not have run yet, and the record is replaced below: forward its answer now. A failure
       // here is about the old answer: flush() tries that one again, and this delivery goes on.
-      if (this.flushOwned(t.owned) === 'failed') this.unforwarded.set(t.owned, Date.now() + this.router.limits.ttl);
+      if (this.flushOwned(t.owned) === 'failed') this.unforwarded.add(t.owned);
     }
     if (t.owned && !t.owned.complete) {
       // A stalled/uncertain turn must be confirmed idle; never forward its output as a clean answer.

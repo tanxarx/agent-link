@@ -227,17 +227,20 @@ test('kept answer dropped: a Codex request that was answered, expired, or whose 
   assert.deepEqual(replies(expired.id), []);
 });
 
-test('kept answer dropped: a Codex answer that can never be read is not tried for ever', async t => {
+test('kept answer dropped: Codex answers that can never be read are not tried for ever', async t => {
   let now = Date.now(); t.mock.method(Date, 'now', () => now);
   const { store, router, codex, thread, request } = setup(t);
-  const s = thread('one'); const r = await request(s, 'request');
+  // The first turn is replaced by the second delivery; nothing replaces the second.
+  const s = thread('one'); const first = await request(s, 'first'); const second = s.send('second', 'request');
   t.mock.method(console, 'error', () => {});
-  const message = store.message.bind(store); let reads = 0;
-  const lookup = t.mock.method(store, 'message', id => { if (id === r.id) { reads++; throw new Error('lookup failed'); } return message(id); });
-  s.finish(r.turn, 'the answer'); s.send('next', 'notification'); await router.tick(); await macrotask();
-  reads = 0; codex.flush(); assert.equal(reads, 1, 'control: it is still tried');
-  now += router.limits.ttl; assert.ok(message(r.id).expires_at <= now, 'precondition: the request has expired');
-  codex.flush(); reads = 0; codex.flush(); assert.equal(reads, 0);
+  const message = store.message.bind(store); let reads = [];
+  const lookup = t.mock.method(store, 'message', id => { if (broken.includes(id)) { reads.push(id); throw new Error('lookup failed'); } return message(id); });
+  const broken = [first.id];
+  s.finish(first.turn, 'answer one'); await router.tick();
+  s.finish(message(second).turn_id, 'answer two'); broken.push(second); await macrotask();
+  reads = []; codex.flush(); assert.deepEqual(reads, broken, 'control: both are still tried');
+  now += router.limits.ttl; assert.ok(broken.every(id => message(id).expires_at <= now), 'precondition: both requests have expired');
+  codex.flush(); reads = []; codex.flush(); assert.deepEqual(reads, []);
   lookup.mock.restore();
 });
 

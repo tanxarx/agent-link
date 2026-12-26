@@ -35,8 +35,10 @@ attributed to its request, instead of being dropped.
 
 ## Working notes
 - Review base is the commit that adds this brief. The earlier brief (router clock, #34) had a Finish without an Outcome line.
-- Both adapters: one `flushOwned`/`flushTurn` that never throws and says `done`, `waiting` or `failed`. `deliver` moves a record whose forward failed to `unforwarded`; `flush` (every daemon step, 300 ms) tries it again until an attempt does not fail or the request must have expired (one `ttl` after the replacement).
+- Both adapters: one `flushOwned`/`flushTurn` that never throws and says `done`, `waiting` or `failed`. `deliver` moves a record whose forward failed to `unforwarded`; `flush` (every daemon step, 300 ms) tries it again until an attempt does not fail or the request must have expired: one `ttl` after a finished turn's first failure, whether or not the turn was replaced.
 - `Router.completed` turned every error into an "automatic answer not forwarded" notice, storage errors included, so a failed write lost the answer without throwing. It now rethrows SQLite errors only. `flush` therefore has to catch: an error in the deferred flush was an uncaught exception, which ends the daemon.
 - Failing runs before the fix: the first run of ex1 to ex5 in the log.
 - Review: BLOCK, F1 F2 F3. F1 (deadline passing inside the reply's transaction) fixed in `Router.completed`/`send`. F3 (`contaminate` changed outside the forwarding path) reverted; so a human's next input while a failed, not yet replaced answer waits for the next flush still drops that answer.
 - F2 (example 5 promised delivery of the expiry notice after a restart): settled by D1. A full review follows, because the intent changed.
+- Second full review (the intent changed): BLOCK, F1: only replaced records had that cutoff. Now every finished turn has it.
+- Issues filed: #44 (notice drained at startup), #45 (human input before the retry of an unreplaced Codex answer).

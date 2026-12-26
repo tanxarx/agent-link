@@ -58,6 +58,7 @@ class Turn {
   complete = false;
   stalled = false;
   failed = false;
+  until?: number;
   last = Date.now();
   tools = new Set<string>();
   waiting = new Map<string, NodeJS.Timeout>();
@@ -413,7 +414,7 @@ export class Grok implements Adapter {
     if (replaced?.complete) {
       // Its deferred flush may not have run yet, and the entry is replaced below: forward its answer now. A failure
       // here is about the old answer: flush() tries that one again, and this delivery goes on.
-      if (this.flushTurn(replaced) === 'failed') this.unforwarded.set(replaced, Date.now() + this.router.limits.ttl);
+      if (this.flushTurn(replaced) === 'failed') this.unforwarded.add(replaced);
     }
     const t = new Turn(message.id, endpoint.native, text, leader);
     this.turns.set(endpoint.native, t);
@@ -436,16 +437,16 @@ export class Grok implements Adapter {
     } finally { clearTimeout(timer); }
   }
 
-  /** Replaced turns whose answer could not be forwarded, with the time by which each request has expired. Memory only:
-   * after a restart such a request expires unanswered. */
-  private unforwarded = new Map<Turn, number>();
+  /** Replaced turns whose answer could not be forwarded: flush() tries them again. Memory only: after a restart such a
+   * request expires unanswered. */
+  private unforwarded = new Set<Turn>();
   /** Forward an automatic answer only for the exact, clean, completed turn whose submission is committed. */
   flush() {
-    for (const [t, until] of this.unforwarded) if (this.flushTurn(t) !== 'failed' || Date.now() >= until) this.unforwarded.delete(t);
+    for (const t of this.unforwarded) if (this.flushTurn(t) !== 'failed') this.unforwarded.delete(t);
     for (const [session, t] of this.turns) if (this.flushTurn(t) === 'done') this.turns.delete(session);
   }
   /** One turn: its stall notice while it runs, or its answer once it is complete. Never throws: a failure is logged once
-   * per turn, and the caller keeps the turn for the next flush. */
+   * per turn, and until the request has expired the caller keeps the turn for the next flush. */
   private flushTurn(t: Turn): 'done' | 'waiting' | 'failed' {
     if (!t.complete) {
       if (!t.stalled && t.prompt && Date.now() - t.last > this.stallMs) {
@@ -462,6 +463,8 @@ export class Grok implements Adapter {
     } catch (error) {
       if (!t.failed) console.error(`Grok turn for ${t.message} not settled; trying again: ${String(error)}`);
       t.failed = true;
+      // The answer of a finished turn is no use once its request has expired, at most one ttl from here.
+      if (t.complete && Date.now() >= (t.until ??= Date.now() + this.router.limits.ttl)) return 'done';
       return 'failed';
     }
   }
