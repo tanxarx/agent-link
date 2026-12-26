@@ -77,4 +77,9 @@ that crowded that page has a guide of its own; the repository has the files that
   - Optional daemon configuration and environment → docs/configuration.md.
   - Validation → docs/compatibility.md "Historical evidence"; local development in CONTRIBUTING.md; CI in CONTRIBUTING.md and WORKFLOW.md.
   - Further reading → docs/README.md. License → README.
-- Next: checks ex1 to ex6, broad checks, review.
+- Inspected for example 3: the page is 143 lines (was 546). Sections: Prerequisites, Install, First exchange, In daily work, What leaves your machine, Later
+  sessions, updates and uninstall, More. It opens with the plan's sentence, then "macOS preview", "WSL2 verification pending", one person on one computer. No badge, no "MVP", no picture.
+- Inspected for example 6: CONTRIBUTING.md's Node-only commands ran with only Node added to the system's own PATH; WORKFLOW.md section 10 has six steps, the five
+  of the example and turning on private vulnerability reporting.
+- Codex sessions of the day in `~/.codex/sessions`: 309 before and 309 after the first full run.
+- Next: review, Finish, pull request.
