@@ -56,7 +56,7 @@ takes in what the maintainer's watcher admitted through one reviewed step.
   worker (which may change only src, test, docs and README.md) can still add to it.
 - Step 3 (branch `build/rel-3-launcher`, unmerged) has its own wording in `src/launch.ts` and `src/codex-server.ts`; after both merge
   they should use `codexRefusal` from this build.
-- State: pull request #48 is open. Its review found that `ensure` could keep the launcher waiting (fixed); a new Finish follows.
+- State: built, reviewed and finished again after merging #47; pull request #48 is open.
 
 ## Earlier finish: ready with limitations (2026-12-26)
 **Outcome**: ready with limitations
@@ -118,3 +118,65 @@ re-reading the admissions now words it again. F2: listing a new release failed t
 Review verify: BLOCK — 1 unresolved (0 not fixed, 1 new from the fixes; boundary; F3). F3: the rehearsal removed `.build/r` whoever made it; it
 now makes its own folder and removes only that.
 Review verify: PASS (3 of 3 finding(s) fixed; 0 broken-example, 0 regression, 0 boundary; ids: none; 1 limitation(s); codex, latest fixes 76368c1..b493904).
+
+## Finish
+**Outcome**: ready with limitations
+**Candidate**: a24c48cd56bd
+**Intent**: 6abacab04bfa (revision 1)
+**Run**: `node scripts/compat.mjs fold ~/.local/state/agent-link` (shows what a release would take in; changes nothing)
+
+Finished again because the code changed: the connector's finding on #48, and `main` with #47 (messaging on Linux) merged in.
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | An empty machine accepts exactly the published table | pass | `ex1`; also on the installed package, `packed` |
+| 2 | The tables cannot drift from the source, and ship | pass | `ex2` |
+| 3 | One refusal text in `candidates`, `spawn` and `ensure`, with how to recover | pass | `ex3` |
+| 4 | The release step takes in the watcher's admissions, reading only | pass | `ex4` |
+| 5 | The page and the workflow say it all | pass (inspected) | `ex5` printed both: the tables, "verified", the no-inference rule with the old `.x` rows as its stated exception, two recovery ways, evidence links, the two platform labels with a link to `docs/platforms.md`, and the five release steps, which the rehearsal ran on a copy |
+| 6 | A hanging test is named while it hangs | pass | `ex6`, on the workflow's own steps for `other`, `linux` and the package jobs |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| build | pass | 0 | 2026-12-26T06:52:19Z | 1 | 9 | current | `npm run build` |
+| tests | pass | 0 | 2026-12-26T06:52:39Z | 155 | 9 | current | `bash -c npm\ run\ build\ \&\&\ npm\ test` |
+| ex1 | pass | 0 | 2026-12-26T06:52:20Z | 1 | 8 | current | `bash -o pipefail -c node\ --input-type=module\ -e\ \"import\ assert\ from\ \\\"node:assert/strict\\\"\;\ import\ \{\ codexAdmitted\ \}\ from\ \\\"./dist/admitted.js\\\"\;\ const\ r\ =\ \[\\\"0.177.4\\\"\,\\\"0.178.0\\\"\,\\\"0.179.0\\\"\,\\\"0.180.0\\\"\].map\(v\ =\>\ \[v\,\ codexAdmitted\(v\,\ \[\]\)\]\)\;\ console.log\(r\)\;\ assert.deepEqual\(r.map\(x\ =\>\ x\[1\]\)\,\ \[false\,\ true\,\ false\,\ true\]\)\"\ \&\&\ node\ --test\ --test-name-pattern=\"an\ empty\ machine\ accepts\"\ test/compatibility.test.mjs` |
+| ex2 | pass | 0 | 2026-12-26T06:52:21Z | 0 | 8 | current | `node --test --test-name-pattern=published\ tables\ match\\|check\ fails\ when\\|package:\ ships test/compatibility.test.mjs test/package.test.mjs` |
+| ex3 | pass | 0 | 2026-12-26T06:52:22Z | 5 | 8 | current | `node --test --test-name-pattern=every\ place\ says\ the\ same\\|allowlist\ admission\\|version_refused\\|what\ a\ successful\ ensure\ says test/compatibility.test.mjs test/codex-proxy.test.mjs test/spawn.test.mjs test/install.test.mjs` |
+| ex4 | pass | 0 | 2026-12-26T06:52:26Z | 1 | 8 | current | `node --test --test-name-pattern=the\ release\ step test/compatibility.test.mjs` |
+| ex5 | pass | 0 | 2026-12-26T06:55:15Z | 155 | 8 | current | `bash -o pipefail -c cat\ docs/compatibility.md\ \&\&\ sed\ -n\ \"/\^###\ A\ compatibility-only\ release/\,\\\$p\"\ WORKFLOW.md\ \&\&\ for\ w\ in\ \"macOS\ preview\"\ \"WSL2\ verification\ pending\"\ \"Nothing\ is\ inferred\"\ \"What\ \\\"verified\\\"\ means\"\ \"When\ your\ Codex\ is\ refused\"\;\ do\ grep\ -q\ \"\$w\"\ docs/compatibility.md\ \\|\\|\ \{\ echo\ \"missing:\ \$w\"\;\ exit\ 1\;\ \}\;\ done\ \&\&\ node\ test/rehearse-release.mjs` |
+| ex6 | pass | 0 | 2026-12-26T06:52:27Z | 3 | 8 | current | `node --test --test-name-pattern=a\ test\ that\ hangs\\|names\ the\ test\ that\ hangs\\|a\ job\ passes\ only test/ci.test.mjs` |
+| packed | pass | 0 | 2026-12-26T06:52:30Z | 9 | 8 | current | `npm run test:package` |
+| probe | pass | 0 | 2026-12-26T06:24:33Z | 4 | 2 | STALE c2ebf81de4f7 | `node --test --test-name-pattern=never\ answers test/compatibility.test.mjs` |
+
+Source: .build/builds/b-20261226-compatibility-is-part-of-7492/checks.log — 10 check name(s) ran, 0 listed but not run, 1 stale. Current candidate: a24c48cd56bd.
+Latest output per check: /Users/tanujsharma/Projects/agent-link/.git/worktrees/cp/build-lane/builds/b-20261226-compatibility-is-part-of-7492/output/<name>.log (outside the working tree, never committed).
+
+### Tests
+As in the earlier finish, and since then: a Codex server that never answers (failed at 5,044 ms before the fix), the CI step for `linux` and
+the package jobs, and the rules by which a job passes.
+
+### Intent changes since the brief
+none
+
+### Limitations
+- Going back to a verified Codex is only partly proven: Codex 0.180.0 is on npm, and a session of it joins. Whether Codex's own background
+  server, once it has updated itself, returns to an older version was not tried. The page says so.
+- `ensure` gives the Codex server three seconds. If it answers later, the launcher opens Codex without the text; `candidates` still has it.
+- The Claude Code row rests on what pull request #39 records (2.1.358 with Codex 0.180.0, a request from Claude and its answer). A request
+  that starts in Codex has no record with a named Claude Code version. Nothing was run with real sessions on Linux.
+- 13 releases that the watcher admitted on the owner's Mac are not in the shipped list. The step proposes them; the owner decides.
+- New users are refused from the day a newer Codex ships until agent-link is published again.
+- The rehearsal leaves out `linux.test.mjs` and `messaging.test.mjs`, whose socket paths do not fit in its copy. `tests` ran both.
+
+### Review
+**Open blockers**: none
+**Non-blocking limitations**: 1 (the hosted CI had not run on the merged code when this was written)
+After the earlier finish, `build-review --verify` on the connector's fix: BLOCK, F4 (regression): the limit of `ensure` had gone from three
+seconds to two. It is three again.
+Then `main` was merged, which rules out `--verify`, so a second full review ran:
+Review: BLOCK — 1 blocking finding(s) (codex, base 3525ee0). F1 of that review (broken-example #6): the package jobs ran `node --test`
+directly and could not name a hanging test; they now use the same runner and filter.
+Review verify: PASS (1 of 1 finding(s) fixed; 0 broken-example, 0 regression, 0 boundary; ids: none; 1 limitation(s); codex, latest fixes 7130d87..ffc1222)
