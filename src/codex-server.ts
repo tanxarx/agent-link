@@ -6,9 +6,10 @@ import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Codex } from './codex.js';
-import { admittedRange, codexAdmitted } from './admitted.js';
+import { codexAdmitted } from './admitted.js';
 import { LINGER_MS, programVersion, serverVersion, threads } from './app-server.js';
 import { ownServerEnv } from './codex-env.js';
+import { codexRefusal } from './compatibility.js';
 import { APIError } from './errors.js';
 import { observeAll, readStart, startSource, systemProbe } from './identity.js';
 import { checkSocketPath, createFile, removeMade } from './ipc.js';
@@ -109,7 +110,7 @@ export class CodexServers {
     if ([bin, version, home].some(v => typeof v !== 'string' || !v) || !env || typeof env !== 'object' || !Number.isSafeInteger(pid))
       throw new APIError('INVALID_ARGUMENT', 'codex.serve requires bin, version, home, env and pid');
     if (!codexAdmitted(version, this.codex.admitted))
-      throw new APIError('UNTESTED_VERSION', `Codex ${version} is outside the tested ${admittedRange(this.codex.admitted)} range`);
+      throw new APIError('UNTESTED_VERSION', codexRefusal(version, this.codex.admitted).reason);
     const start = await this.startOf(pid), name = nameOf(which);
     const real = await realpath(bin).then(path => path !== bin && basename(path) === basename(bin) ? { real: path } : {}, () => ({}));
     while (this.closing.has(name)) await this.closing.get(name);
@@ -193,13 +194,14 @@ export class CodexServers {
     const bin = e.real && existsSync(e.real) ? e.real : e.bin, { version, said } = await programVersion(bin, e.env);
     if (!version) throw new APIError('CODEX_SERVER_FAILED', `${bin} did not answer --version as Codex does${said ? `: ${said}` : ''}`);
     if (codexAdmitted(version, this.codex.admitted)) return { bin, version };
-    throw new APIError('UNTESTED_VERSION', `${bin} is now Codex ${version}, outside the tested ${admittedRange(this.codex.admitted)} range, so the windows of ${e.version} cannot come back to it`);
+    throw new APIError('UNTESTED_VERSION', `${bin} was Codex ${e.version} when its windows opened. ${codexRefusal(version, this.codex.admitted).reason}`);
   }
   /** Why a server that has just started is not to be used. The program's word is not enough: a script can name one release and run another. */
   private async unfit(e: Entry, socket: string): Promise<APIError | undefined> {
-    const version = await serverVersion(socket).catch(error => error as Error);
+    let version; // asked again: on a busy computer a server that has just started can need longer than one question may take
+    for (let i = 0; i < 3 && (version === undefined || version instanceof Error); i++) version = await serverVersion(socket).catch(error => error as Error);
     if (version instanceof Error) return new APIError('CODEX_SERVER_FAILED', `the Codex app-server (${e.bin}) started and did not answer: ${version.message}`);
-    if (!codexAdmitted(version, this.codex.admitted)) return new APIError('UNTESTED_VERSION', `the app-server that ${e.bin} starts is Codex ${version ?? 'of an unknown version'}, outside the tested ${admittedRange(this.codex.admitted)} range`);
+    if (!codexAdmitted(version, this.codex.admitted)) return new APIError('UNTESTED_VERSION', `the app-server that ${e.bin} starts is another release than it says. ${codexRefusal(version, this.codex.admitted).reason}`);
   }
   /** A keeper ended. Its server ended too, unless the keeper was killed or the server is behind a script that ended alone: then it is used for as long as it answers, and
    * nobody ends it. */

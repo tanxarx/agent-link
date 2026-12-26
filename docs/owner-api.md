@@ -32,13 +32,13 @@ and exposes the wire code as `error.code`.
 |---|---|
 | `{"method":"hello"}` | `{api:1, version, seq, methods, limits:{ttl,hop,pair,window,body_max}, tested:{codex,grok}, events, pid}` |
 | `{"method":"endpoints","include_left":true}` | Endpoint rows, including departed identities. Defaults to joined only. |
-| `{"method":"candidates"}` | Current diagnostic rows `{harness,pid,cwd,native?,code,reason,since}`. Never joins or loads a candidate on demand. |
+| `{"method":"candidates"}` | Current diagnostic rows `{harness,pid,cwd,native?,code,reason,since,observed?,supported?,suggested?}`. Never joins or loads a candidate on demand. |
 | `{"method":"messages","after_seq":0,"limit":100,"conversation":"conv_..."}` | `{messages:[...],seq,more}`. Conversation is optional. |
 | `{"method":"trace","id":"msg_..."}` | Message, attempts, notices, and `owner_actions` involving that original or resent message. |
 
 Times and TTL/window limits are milliseconds; body_max is UTF-8 bytes. Tested versions come
-from the daemon: currently Codex `0.180.0` and Grok `1.0.52`, not an assurance about later versions. `tested` is one
-pattern per harness (the newest admitted release); Codex `0.162.x`–`0.164.x`, `0.173.x` and `0.178.0` are still admitted.
+from the daemon, not an assurance about later versions. `tested` is one pattern per harness: for Codex the newest admitted
+release. Older ones are admitted too ([Compatibility](compatibility.md)).
 `methods` lists owner calls, not authenticated MCP tools; `owner.send` is deliberately absent.
 
 ### Endpoints and diagnostics
@@ -71,7 +71,9 @@ Examples of codes:
   `LEADER_UNAVAILABLE`, `LOAD_FAILED`, `INVALID_REGISTRY`, `PROCESS_GONE`.
   `SANDBOX_PROFILE` is reported **only if the native leader explicitly reports that refusal**;
   an absent leader cannot establish that a sandbox profile caused it. Permissions are unchanged.
-- Codex: `UNTESTED_VERSION`, `INELIGIBLE_THREAD` (uninitialized or id-less) for refused threads observed through
+- Codex: `UNTESTED_VERSION` has three more fields: `observed` (the version that was refused, or null), `supported` (every version
+  this daemon admits; `0.162.x` means any patch) and `suggested` (a verified version to use instead). Its `reason` is the
+  text for the user, with how to recover. `INELIGIBLE_THREAD` (uninitialized or id-less) for refused threads observed through
   the proxy. Codex's ephemeral title-helper threads are ignored: they never appear as candidates, never replace
   the tunnel's reason for the visible thread and never unbind it.
   Direct-upstream TUIs are not visible to this proxy and cannot be exhaustively enumerated.

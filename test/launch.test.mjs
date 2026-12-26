@@ -113,7 +113,7 @@ test('agent-link codex: a session that cannot be linked is an error with its rea
     assert.deepEqual(s.calls('codex'), [], `${name}: no Codex opened`); return s;
   };
   await refused('profile', /does not apply a profile \(-p work\) to a linked session/, { line: 'agent-link codex -p work hi' });
-  const old = await refused('version', /Codex 0\.179\.0 is not one this agent-link was tested with \(.*0\.180\.0\)/, { env: { FAKE_VERSION: '0.179.0' } }); assert.deepEqual(old.calls('server'), []);
+  const old = await refused('version', /Codex 0\.179\.0 is outside the tested .*0\.180\.0 range of agent-link .*Codex itself keeps working.*npm install -g @openai\/codex@[^]*To open this Codex without agent-link, run codex/, { env: { FAKE_VERSION: '0.179.0' } }); assert.deepEqual(old.calls('server'), []);
   await refused('server', /did not start: it ended with status 3\nfake: no such model provider/, { env: { FAKE_SERVER_EXIT: '3' } });
   await refused('turned off', /Codex is turned off in .*config\.json/, { config: { codex: false, peers: false, grok: false } });
   await refused('unreadable Codex configuration', /could not read its configuration:\nError: failed to load bootstrap/, { env: { FAKE_ENTRY: 'broken' } });
@@ -508,7 +508,7 @@ test('agent-link ensure: waits for a daemon that another launch has only just st
   const { createServer } = await import('node:net');
   const starting = createServer(c => c.once('data', () => c.end(JSON.stringify(asked++ ? { result: { proxy: '/the/proxy' } } : { error: { code: 'STARTING', message: 'daemon is starting' } }) + '\n')));
   await new Promise(r => starting.listen(join(s.state, 'tools.sock'), r)); s.first.push(() => starting.close());
-  const r = await s.run('agent-link ensure'); assert.deepEqual([r.status, r.out], [0, '/the/proxy\n'], r.err); assert.equal(asked, 2);
+  const r = await s.run('agent-link ensure'); assert.deepEqual([r.status, r.out], [0, '/the/proxy\n'], r.err); assert.equal(asked, 3, 'STARTING, the answer, and which server is behind it');
 });
 
 test('agent-link codex: in a home with settings of its own it changes none of them, and writes only its state and its entry for Claude', async t => {

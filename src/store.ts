@@ -2,7 +2,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { APIError, integer } from './errors.js';
 
-export type Candidate = { harness: Harness; pid: number | null; cwd: string; native?: string; code: string; reason: string; since: number };
+export type Candidate = { harness: Harness; pid: number | null; cwd: string; native?: string; code: string; reason: string; since: number;
+  /** Only for a Codex release that is not verified (src/compatibility.ts). */
+  observed?: string | null; supported?: string[]; suggested?: string };
 export type Event = { seq: number; type: string; data: any };
 
 export type Harness = 'claude' | 'pi' | 'codex' | 'grok' | 'service';

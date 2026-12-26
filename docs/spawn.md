@@ -86,7 +86,7 @@ the same request id waits for the first one and prints the same result.
 |---|---|
 | `trust_prompt` | Codex shows "Folder access / Trust this folder?". `path` is the folder it names. Trust it yourself once; agent-link never answers it. |
 | `update_menu` | Codex stopped on its update menu. |
-| `version_refused` | The proxy refused the TUI as `UNTESTED_VERSION` (the `candidates` row for this pane's pid). |
+| `version_refused` | The proxy refused the TUI as `UNTESTED_VERSION` (the `candidates` row for this pane's pid). `reason`, `observed`, `supported` and `suggested` are that row's: which version was seen, which are supported, and how to recover ([Compatibility](compatibility.md)). |
 | `join_timeout` | No endpoint from this pane joined within `--timeout` (or every bind was refused; the reason names the last refusal). |
 | `ready_timeout` | Joined, but no `READY <name>` answer within `--timeout`; `last_turn` shows what it said. |
 | `kickoff_not_acknowledged` | The kickoff turn ended without answering exactly `READY <name>`; `kickoff` shows what it said. |

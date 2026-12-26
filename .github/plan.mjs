@@ -20,6 +20,7 @@ export const notOnLinux = new Map([
 ]);
 
 export function plan(part, files) {
+  if (part === 'packed') return [{ file: 'packed.mjs' }]; // the package jobs: the packed file alone, not a part of the suite
   if (part === 'linux') return files.filter(file => file.endsWith('.test.mjs') && !notOnLinux.has(file)).map(file => ({ file }));
   if (!jobs.includes(part)) throw new Error(`Unknown CI job: ${part}`);
   const inputs = [];

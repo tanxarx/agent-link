@@ -62,7 +62,7 @@ A peer message starts with a header:
 
 A session missing from `ListAgents` / `list_agents` has not joined. See why with `agent-link candidates` (read-only): each found-but-refused session has a `code` and a `reason`, for example:
 
-- `UNTESTED_VERSION`: the Codex or Grok release has not been admitted. The `reason` lists the releases that are. If the owner runs the optional Codex watcher, it checks new Codex releases and keeps its verdicts in `codex-watch.json`, in the daemon's state directory (the folder of `proxy` in `agent-link status`).
+- `UNTESTED_VERSION`: this Codex or Grok release has not been verified with this agent-link. The session itself keeps working; it only cannot send or receive messages. For Codex the `reason` names the version that was seen, the versions that are supported, how to update agent-link, and a verified Codex version to use instead. Give the user that text in full, and leave the choice and the installing to them.
 - A Codex TUI joins only when the user opened it with `agent-link codex` (or through the optional zsh launcher). A plain `codex`, `codex exec` or a TUI given its own `--remote` stays off the network and is not listed as a candidate.
 - `HOME_SCREEN`, `AMBIGUOUS_TUI` (Grok): the TUI has no conversation yet, or has more than one open session.
 

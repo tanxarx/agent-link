@@ -3,10 +3,11 @@ import { accessSync, constants, realpathSync, statSync } from 'node:fs';
 import { constants as os, homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { isAbsolute, join, resolve } from 'node:path';
-import { admittedFile, admittedRange, codexAdmitted, readAdmitted } from './admitted.js';
+import { admittedFile, codexAdmitted, readAdmitted } from './admitted.js';
 import { linkedArgs, planCodex } from './codex-args.js';
 import { codexDaemonEnv, ownServerEnv, PROBE } from './codex-env.js';
 import { programVersion, serverVersion } from './app-server.js';
+import { codexRefusal } from './compatibility.js';
 import { configuration } from './config.js';
 import { call } from './ipc.js';
 import { stateDir, toolSocket } from './paths.js';
@@ -82,7 +83,7 @@ const same = (a: string, b: string) => { try { const x = statSync(a), y = statSy
 async function link(bin: string, version: string): Promise<string> {
   const admitted = readAdmitted(admittedFile(stateDir()));
   /** A version that could not join would open an unlinked session, so it is refused first. */
-  const tested = (v: string | undefined) => { if (!codexAdmitted(v, admitted)) throw new Refusal(`Codex ${v ?? 'of an unknown version'} is not one this agent-link was tested with (${admittedRange(admitted)}), so it could not join. Update agent-link, or run codex to work without it`); };
+  const tested = (v: string | undefined) => { if (!codexAdmitted(v, admitted)) throw new Refusal(`${codexRefusal(v, admitted).reason}\nagent-link: To open this Codex without agent-link, run codex.`); };
   const { server: kind, backend } = await chooseServer(bin), own = kind === 'own';
   let background: string | undefined;
   if (own) tested(version);

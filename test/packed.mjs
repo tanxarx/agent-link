@@ -13,6 +13,8 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync,
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { createRequire } from 'node:module';
+import { appServer, published, tui } from './app-server.mjs';
 import { blocks, section } from './docs.mjs';
 
 const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
@@ -134,6 +136,28 @@ test('packed: agent-link codex opens a linked Codex from the shells this system 
   }
   assert.equal(JSON.parse(await ok('agent-link', ['status'])).codex_servers.length, 1, 'one server for all of them');
   assert.match(await ok('agent-link', ['stop']), /^Stopped the agent-link daemon/);
+  loaded();
+});
+
+test('packed: on this empty home the installed daemon accepts the releases that its own page lists, and says what to do about others', async () => {
+  const page = join(installed, 'docs/compatibility.md'), { rows, accepts } = published(page), config = join(state, 'config.json'), up = join(dir, 'up.sock');
+  const releases = [...new Set(rows.flatMap(r => { const [major, minor, patch] = r.split('.'); return [r.replace('x', '0'), `${major}.${minor}.${patch === 'x' ? 7 : Number(patch) + 1}`, `${major}.${Number(minor) + 1}.0`]; }))];
+  const next = releases[2]; // one minor past the newest listed one, which the page has first
+  const kept = readFileSync(config, 'utf8'), ws = createRequire(join(installed, 'dist/cli.js'))('ws'), server = await appServer(ws, up, next);
+  writeFileSync(config, JSON.stringify({ ...JSON.parse(kept), codex: { backend: up } }));
+  const running = await daemon(), open = [];
+  try {
+    assert.match(running.out(), /listening on/, running.err()); assert.ok(!existsSync(join(state, 'codex-admitted.json')));
+    for (const release of releases) { const t = await tui(ws, join(state, 'codex.sock')); open.push(t); await t.open(release); }
+    const native = async (...command) => new Map(JSON.parse(await ok('agent-link', command)).filter(e => e.harness === 'codex').map(e => [e.native.slice('session-'.length), e]));
+    const joined = await native('endpoints'), refused = await native('candidates');
+    assert.deepEqual([...joined.keys()].sort(), releases.filter(accepts).sort()); assert.deepEqual([...refused.keys()].sort(), releases.filter(r => !accepts(r)).sort());
+    const newest = refused.get(next)
+    assert.equal(newest.code, 'UNTESTED_VERSION'); assert.ok(accepts(newest.suggested));
+    for (const part of [`Codex ${next} `, `agent-link ${pkg.version}`, `@openai/codex@${newest.suggested}`]) assert.ok(newest.reason.includes(part), part);
+    const said = await run('agent-link', ['ensure']);
+    assert.equal(said.status, 0); assert.equal(said.stdout, join(state, 'codex.sock') + '\n'); assert.ok(said.stderr.includes(newest.reason), said.stderr);
+  } finally { for (const t of open) t.close(); running.child.kill('SIGTERM'); await running.exit; await server.close(); writeFileSync(config, kept); }
   loaded();
 });
 

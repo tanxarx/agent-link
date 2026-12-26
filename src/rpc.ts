@@ -15,15 +15,15 @@ export class RPC extends EventEmitter {
   private serial = 0;
   private pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
   private writer!: (data: string) => void;
-  private closer!: () => void;
+  private closer!: (now?: boolean) => void;
   private closed = false;
   child?: ChildProcessWithoutNullStreams;
-  static async websocket(socket: string): Promise<RPC> {
+  static async websocket(socket: string, limit = 5000): Promise<RPC> {
     const rpc = new RPC();
-    const ws = overSocket(socket, { maxPayload: 16 * 1024 * 1024, handshakeTimeout: 5000 });
+    const ws = overSocket(socket, { maxPayload: 16 * 1024 * 1024, handshakeTimeout: limit });
     await new Promise<void>((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
     rpc.writer = data => ws.send(data);
-    rpc.closer = () => ws.close();
+    rpc.closer = now => now ? ws.terminate() : ws.close();
     ws.on('message', data => rpc.receive(data.toString()));
     ws.on('close', () => rpc.lost()); ws.on('error', () => rpc.lost());
     return rpc;
@@ -69,5 +69,6 @@ export class RPC extends EventEmitter {
   reject(id: number | string, message = 'agent-link does not implement this request; no consent granted') {
     this.send({ jsonrpc: '2.0', id, error: { code: -32601, message } });
   }
-  close() { this.closer?.(); this.lost(); }
+  /** `now`: without waiting for the other side to agree, which a server that does not answer never does. */
+  close(now = false) { this.closer?.(now); this.lost(); }
 }

@@ -142,7 +142,7 @@ async function offline() {
     rmSync(join(bin, 'codex')); symlinkSync(other.bin, join(bin, 'codex'));
     if (!['0.178.0', '0.180.0'].includes(other.v)) {
       const refused = open('refused', 'bash', project('pa'), 'agent-link codex "not opened"'); await refused.gone;
-      assert.equal(refused.p.exitCode, 1); assert.match(refused.text(), new RegExp(`Codex ${other.v} is not one this agent-link was tested with[^]*Codex was not opened`)); assert.equal(asked(/not opened/), undefined);
+      assert.equal(refused.p.exitCode, 1); assert.match(refused.text(), new RegExp(`Codex ${other.v} is outside the tested [^]*Codex was not opened`)); assert.equal(asked(/not opened/), undefined);
       writeFileSync(join(state, 'codex-admitted.json'), JSON.stringify({ versions: [{ version: other.v, admitted_at: new Date().toISOString(), evidence: 'live-launcher, this throwaway state only' }] })); await sleep(2500);
     }
     const updated = open('updated', 'zsh', project('pa'), 'agent-link codex "other version"'); await until('its turn', () => asked(/other version/));

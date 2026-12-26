@@ -9,16 +9,19 @@ export const programVersion = (bin: string, env: NodeJS.ProcessEnv): Promise<{ v
   execFile(bin, ['--version'], { env: { ...env, [PROBE]: '1' }, encoding: 'utf8', timeout: 60_000 }, (error, out, err) =>
     done({ version: /^codex-cli (\d+\.\d+\.\d+\S*)$/m.exec(out)?.[1], said: (err || (error && typeof error.code !== 'number' ? String(error) : '')).trim() })));
 
+/** How long a server may take to accept a connection and say what it is. */
+const ANSWER_MS = 3000;
 /** What agent-link asks a Codex app-server, over its socket or through a proxy in front of it. Nothing here changes a session. */
 async function ask<T>(socket: string, question: (rpc: RPC, hello: any) => Promise<T>): Promise<T> {
-  const rpc = await RPC.websocket(socket);
+  const until = Date.now() + ANSWER_MS, rpc = await RPC.websocket(socket, ANSWER_MS);
   try {
-    const hello = await rpc.call('initialize', { clientInfo: { name: 'agent-link', title: null, version: own }, capabilities: { experimentalApi: true } }, 5000);
+    const hello = await rpc.call('initialize', { clientInfo: { name: 'agent-link', title: null, version: own }, capabilities: { experimentalApi: true } }, Math.max(1, until - Date.now()));
     rpc.notify('initialized');
     return await question(rpc, hello);
-  } finally { rpc.close(); }
+  } finally { rpc.close(true); }
 }
-/** The version of the server that answers. Throws when none does. */
+/** The release of the server that answers ("codex-tui/0.175.0 (…)"), prerelease part included. Throws when none does in time; nothing is
+ * left open then. */
 export const serverVersion = (socket: string): Promise<string | undefined> =>
   ask(socket, async (_, hello) => /^[^/]+\/(\d+\.\d+\.\d+[^\s();]*)/.exec(hello?.userAgent ?? '')?.[1]);
 /** `loaded`: threads in the server's memory; Codex unloads one about a minute after its last window left, and never while a turn
