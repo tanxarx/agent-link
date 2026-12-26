@@ -25,7 +25,7 @@ export const hash = (data: Buffer) => createHash('sha256').update(data).digest('
 const there = (path: string) => lstatSync(path, { throwIfNoEntry: false });
 const times = (text: string, part: string) => text.split(part).length - 1;
 /** Text that is written back exactly as it was read. */
-function textOf(path: string): string {
+export function textOf(path: string): string {
   const raw = readFileSync(path), text = raw.toString('utf8');
   if (!Buffer.from(text).equals(raw)) throw new Error(`${path} is not UTF-8 text`);
   return text;
@@ -156,7 +156,9 @@ export class Owned {
       if (e.kind === 'directory') { try { rmdirSync(e.path); } catch { found = 'changed'; } }
       else if (e.kind !== 'block') unlinkSync(e.path);
       else {
-        const real = realpathSync(e.path), was = textOf(real), rest = was.replace(e.before && was.includes(e.before) ? e.before : e.text, '');
+        const real = realpathSync(e.path), was = textOf(real), [before, after] = was.split(e.before && was.includes(e.before) ? e.before : e.text) as [string, string];
+        // What was written after the block must not end up on the last line before it.
+        const rest = before + (before === '' || after === '' || before.endsWith('\n') || /^\r?\n/.test(after) ? '' : '\n') + after;
         if (e.made && rest === '' && there(e.path)!.isFile()) unlinkSync(e.path);
         else replace(real, rest, () => textOf(real) === was);
       }

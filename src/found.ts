@@ -71,7 +71,7 @@ export function services(): Service[] {
     const text = (read(file) ?? '').replace(/<!--[\s\S]*?-->/g, ''), strings = [...text.matchAll(/<string>([^<]*)<\/string>/g)].map(m => unxml(m[1]!));
     const program = strings.find(s => /(\/dist\/daemon\.js|\/agent-linkd)$/.test(s)); if (!program) continue;
     const label = unxml(/<key>Label<\/key>\s*<string>([^<]*)</.exec(text)?.[1] ?? basename(file, '.plist')), at = /<key>AGENT_LINK_STATE<\/key>\s*<string>([^<]*)</.exec(text)?.[1];
-    list.push({ file, label, install: installOf(program), state: at ? unxml(at) : usual, remove: [`launchctl bootout gui/$(id -u)/${word(label)}`, `rm ${word(file)}`] });
+    list.push({ file, label, install: installIn(` ${program}`), state: at ? unxml(at) : usual, remove: [`launchctl bootout gui/$(id -u)/${word(label)}`, `rm ${word(file)}`] });
   }
   for (const file of files(join(process.env.XDG_CONFIG_HOME || join(home, '.config'), 'systemd', 'user'), '.service')) {
     const text = read(file) ?? '', start = /^ExecStart=(.*(?:\/dist\/daemon\.js|agent-linkd)\b.*)$/m.exec(text)?.[1]; if (!start) continue;

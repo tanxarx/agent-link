@@ -13,7 +13,7 @@ import { readStart } from './identity.js';
 import { codexServerName, toml } from './install.js';
 import { checkSocketPath } from './ipc.js';
 import { findCodex } from './launch.js';
-import { BEGIN, holdSetup, look, manifestFile, Owned, readManifest, type Entry, type Manifest } from './owned.js';
+import { BEGIN, holdSetup, look, manifestFile, Owned, readManifest, textOf, type Entry, type Manifest } from './owned.js';
 import { claudeConfigDir, codexHome, stateDir, toolSocket } from './paths.js';
 import { describeVersion, version } from './version.js';
 
@@ -155,6 +155,12 @@ async function plan(chosen: Set<string>): Promise<Plan> {
     const here = has.state === undefined || samePath(has.state, state);
     p.found.push(`Codex has an agent-link entry already (codex mcp get agent-link): ${has.install ? `of ${whose(has.install)}` : has.command}${here ? '' : `, on another state directory, ${has.state}`}. It stays as it is${mine(has.install) && here ? '' : `. To use this install, change its paths in ${file}, or take it out`}`);
   }
+  if ('failed' in has) p.found.push(`Codex cannot read its configuration, so agent-link codex will not open it:\n${has.failed}`);
+  const unusable = () => {
+    if (!lstatSync(file, { throwIfNoEntry: false })) return;
+    if (!existsSync(file)) return `${file} is a link to something that does not exist`;
+    try { return !blockOurs && /^\s*(["']?)mcp_servers\1\s*[.=]/m.test(textOf(file)) ? `${file} writes its mcp_servers in a form to which no block can be added safely. Add the entry yourself: agent-link templates shows it` : undefined; } catch (error) { return reason(error); }
+  };
   let block: string | undefined, blockSay = '';
   if (wantsBlock || blockOurs) {
     const approve = wantsBlock ? chosen.has('--approve-tools') : approves(blockOurs!.text), text = entryBlock(root, state, approve);
@@ -162,8 +168,7 @@ async function plan(chosen: Set<string>): Promise<Plan> {
       : 'failed' in has ? `Codex cannot read its configuration:\n${has.failed}`
       : config?.codex === false ? `Codex is turned off in ${configFile}`
       : config && !owned(configFile) && !config.codex?.server && !config.codex?.backend ? `${configFile} is yours and does not say which Codex server agent-link codex uses. With an entry in ${file} it would change from agent-link's own server to Codex's background server. Say which one you want there, "codex": { "server": "own" } or "codex": { "server": "managed" }, and run this again`
-      : !blockOurs && 'none' in has && has.none && existsSync(file) && /^\s*(["']?)mcp_servers\1\s*[.=]/m.test(readFileSync(file, 'utf8')) ? `${file} writes its mcp_servers in a form to which no block can be added safely. Add the entry yourself: agent-link templates shows it`
-      : undefined;
+      : unusable();
     if ('none' in has && !has.none && !blockOurs) p.left.push(`${file}: no second entry is added`);
     else if (why) { if (wantsBlock) p.problems.push(`No entry can be added to Codex's configuration: ${why}`); }
     else {

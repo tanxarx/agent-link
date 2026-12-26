@@ -51,6 +51,7 @@ it to its own branch if it has to move.
 | The Codex proxy, joining, delivery, activity | [`src/codex.ts`](src/codex.ts) |
 | Mailbox, routing, MCP tools, owner API | [`src/store.ts`](src/store.ts), [`src/router.ts`](src/router.ts), [`src/mcp.ts`](src/mcp.ts), [owner API](docs/owner-api.md) |
 | `agent-link codex`, its argument rules, and the Codex server it owns | [`src/launch.ts`](src/launch.ts), [`src/codex-args.ts`](src/codex-args.ts), [`src/codex-server.ts`](src/codex-server.ts), [`src/codex-keeper.ts`](src/codex-keeper.ts), [launcher](docs/launcher.md) |
+| `agent-link setup` and `uninstall` | [`src/setup.ts`](src/setup.ts), [`src/uninstall.ts`](src/uninstall.ts), [`src/found.ts`](src/found.ts) (reads only), [`src/owned.ts`](src/owned.ts) (the only code that changes or removes), [setup](docs/setup.md); `node scripts/check-codex-entry.mjs` tries the entry on the real Codex |
 | The zsh launcher and install templates | [`src/install.ts`](src/install.ts), [launcher](docs/launcher.md) |
 | Spawned Codex workers | [`src/spawn.ts`](src/spawn.ts), [`src/workers.ts`](src/workers.ts), [spawn](docs/spawn.md) |
 

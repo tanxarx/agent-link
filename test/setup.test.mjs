@@ -204,9 +204,12 @@ test('setup --codex-config: refused where it would change more than it says, and
   }
   const [copy] = readManifest(own.state).entries.find(e => e.kind === 'block').backups; assert.equal(own.read(copy.path), CODEX, 'the copy stays with it');
   const inline = makeHome(t); inline.put(toml(inline), 'mcp_servers = { x = { command = "y" } }\n'); before = inline.tree(); refused(await inline.run(['setup', '--yes', '--codex-config']), /no block can be added safely/); assert.deepEqual(inline.tree(), before);
+  unlinkSync(toml(inline)); symlinkSync('/nowhere', toml(inline)); before = inline.tree(); refused(await inline.run(['setup', '--yes', '--codex-config']), /is a link to something that does not exist/); assert.deepEqual(inline.tree(), before);
   // Codex says no afterwards: the block goes out again.
   const no = makeHome(t); no.put(toml(no), CODEX); refused(await no.run(['setup', '--yes', '--codex-config'], { FAKE_REFUSES: '1' }), /Codex did not accept the entry, so it was taken out again/); assert.equal(no.read(toml(no)), CODEX);
   const fresh = makeHome(t); mkdirSync(join(fresh.home, '.codex')); before = fresh.tree(); ok(await fresh.run(['setup', '--yes', '--codex-config'])); assert.equal(statSync(toml(fresh)).mode & 0o777, 0o600); ok(await fresh.run(['uninstall', '--yes'])); assert.deepEqual(fresh.tree(), before);
+  // The last line had no end, and the next table was written right behind the block: both stay readable.
+  const tight = makeHome(t); tight.put(toml(tight), CODEX); ok(await tight.run(['setup', '--yes', '--codex-config'])); writeFileSync(toml(tight), tight.read(toml(tight)) + '[late]\n'); ok(await tight.run(['uninstall', '--yes'])); assert.equal(tight.read(toml(tight)), CODEX + '\n[late]\n');
   // A configuration kept elsewhere through a link stays there.
   const dot = makeHome(t), kept = dot.put(join(dot.home, 'dotfiles', 'config.toml'), CODEX); mkdirSync(join(dot.home, '.codex')); symlinkSync(kept, toml(dot)); before = dot.tree();
   ok(await dot.run(['setup', '--yes', '--codex-config'])); assert.ok(lstatSync(toml(dot)).isSymbolicLink()); assert.match(dot.read(kept), /mcp_servers\.agent-link/); ok(await dot.run(['uninstall', '--yes'])); assert.deepEqual(dot.tree(), before);
