@@ -155,3 +155,64 @@ Latest output per check: ~/Projects/agent-link/.git/worktrees/dr/build-lane/buil
 - `Review: BLOCK — 11 blocking finding(s) (codex, base d16f945; .build/builds/b-20261226-make-failure-actionable-af45/review.md)`: F1 to F11.
 - `Review verify: BLOCK — 7 unresolved (3 not fixed, 4 new from the fixes; 3 broken-example, 3 regression, 1 boundary; ids: F2, F4, F8, F14, F15, F16, F17; 1 limitation(s); codex, latest fixes 005878f..ee881e0; .build/builds/b-20261226-make-failure-actionable-af45/review-verify.md)`
 - Verify 1 left F2, F4, F5, F7, F8 and added F12, F13. Verify 2 (the line above) closed F5, F7, F12 and F13. Closed over both: F1, F3, F5, F6, F7, F9 to F13.
+
+## Finish
+**Outcome**: incomplete
+**Candidate**: fb86c3f4bbb2
+**Intent**: c97fe7f9725a (revision 1)
+**Run**: `node dist/cli.js doctor`
+
+Every check passes. The second repair budget is spent with five findings open, so nothing was pushed and no pull request was opened. By the
+orchestrating session's rule the next step is the owner's decision.
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | Service only: `status` counts 0 agents, doctor says what to open | pass | `ex1` |
+| 2 | Each observable state has a code, an action and a check | pass; F23 is a regression beside it | `ex2` |
+| 3 | Default doctor changes nothing | pass | `ex3` |
+| 4 | `restart` only when idle, mail kept; `logs` redacted | FAIL for `logs` (F8; also F17, F24, F25) | `ex4` passes; none of its cases has a fresh log or a crash |
+| 5 | `test` of two chosen sessions | pass | `ex5`, with stand-ins only |
+| 6 | `doctor --json` names nothing private; issue template | pass | `ex6` |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| build | pass | 0 | 2026-12-26T11:05:14Z | 2 | 6 | current | `npm run build` |
+| ex1 | pass | 0 | 2026-12-26T11:05:16Z | 2 | 6 | current | `node --test --test-name-pattern=\^nobody\ joined test/doctor.test.mjs` |
+| ex2 | pass | 0 | 2026-12-26T11:05:18Z | 6 | 6 | current | `node --test --test-name-pattern=\^symptoms test/doctor.test.mjs` |
+| ex3 | pass | 0 | 2026-12-26T11:05:24Z | 2 | 6 | current | `node --test --test-name-pattern=\^read-only test/doctor.test.mjs` |
+| ex4 | pass | 0 | 2026-12-26T11:05:27Z | 5 | 6 | current | `node --test --test-name-pattern=\^\(restart\\|logs\) test/doctor.test.mjs` |
+| ex5 | pass | 0 | 2026-12-26T11:05:32Z | 5 | 6 | current | `node --test --test-name-pattern=\^live\ test test/doctor.test.mjs` |
+| ex6 | pass | 0 | 2026-12-26T11:05:38Z | 2 | 6 | current | `node --test --test-name-pattern=\^report test/doctor.test.mjs` |
+| docs | pass | 0 | 2026-12-26T11:05:40Z | 4 | 6 | current | `node --test --test-name-pattern=\^docs\\|README\\|skill\\|package\\|version test/doctor.test.mjs test/readme.test.mjs test/skill.test.mjs test/package.test.mjs` |
+| tests | pass | 0 | 2026-12-26T11:06:00Z | 167 | 6 | current | `npm test` |
+| package | pass | 0 | 2026-12-26T11:05:43Z | 17 | 6 | current | `npm run test:package` |
+
+Source: .build/builds/b-20261226-make-failure-actionable-af45/checks.log — 10 check name(s) ran, 0 listed but not run, 0 stale. Current candidate: fb86c3f4bbb2.
+Latest output per check: ~/Projects/agent-link/.git/worktrees/dr/build-lane/builds/b-20261226-make-failure-actionable-af45/output/<name>.log (outside the working tree, never committed).
+
+### Tests
+- `test/doctor.test.mjs` has a case for every finding up to F22; `test/stand-ins.mjs` holds the stand-ins that `messaging.test.mjs` had; `test/packed.mjs`
+  also runs the installed `doctor` and `restart` on an empty home.
+
+### Intent changes since the brief
+- none
+
+### Limitations
+- Open, real (an ordinary user meets it):
+  - F24: on a new install `agent-link logs` reports one earlier line that does not exist. An empty part of a file is read as one cut line (`head` in `src/look.ts`).
+  - F25: when Node itself crashed, `logs` says "No errors" and no longer points to the file that has the crash.
+- Open, narrow:
+  - F17: an earlier version's error that is not in the list of fixed messages (for example `invalid recorded socket`) is counted, not told.
+  - F8: a file name with a line break, followed by text that is exactly the Codex version message, is told with the numbers in it.
+  - F23: an MCP entry with Node's `--debug-port <n>` is "not known" instead of "another install".
+- F8 and F17 cannot both be closed while `logs` tells anything from an earlier version's log. Four of the five are about `logs`, and most of them about those lines.
+- `test` was not run with real sessions. A message that is sent in the moment of a restart is stored and can fail afterwards; the sender is told.
+
+### Review
+**Open blockers**: 1 broken-example (F8), 4 regression (F17, F23, F24, F25), 0 boundary
+**Non-blocking limitations**: 1 (the reviewer relied on the logged results for tests that start daemons)
+- `Review: BLOCK — 11 blocking finding(s) (codex, base d16f945; .build/builds/b-20261226-make-failure-actionable-af45/review.md)`: F1 to F11.
+- First verify of this budget: 6 unresolved (F17 to F22). It closed F2, F4, F8, F14, F15 and F16.
+- `Review verify: BLOCK — 5 unresolved (2 not fixed, 3 new from the fixes; 1 broken-example, 4 regression, 0 boundary; ids: F8, F17, F23, F24, F25; 1 limitation(s); codex, latest fixes 3d658f3..8d9a4a4; .build/builds/b-20261226-make-failure-actionable-af45/review-verify.md)`: it closed F18 to F22, and opened F8 again.
