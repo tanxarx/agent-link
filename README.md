@@ -25,7 +25,7 @@ harnesses passed a live run in October 2026 ([evidence and limits](docs/findings
 **Support:** macOS preview. WSL2 verification pending. Claude Code and Codex are the supported pair; Pi is best effort and
 Grok is optional.
 
-- macOS, with Node **>=22.13** and npm. Node 22 may print an experimental SQLite warning.
+- macOS (or Ubuntu, with the limits [below](#supported-platforms)), with Node **>=22.13** and npm. Node 22 may print an experimental SQLite warning.
 - **Claude Code 2.1.224 or later**, signed in. `/list-agents` must work in a session
   ([Claude's messaging requirements](https://code.claude.com/docs/en/cross-session-messaging#availability)).
 - **Codex**, signed in, at one of these versions (`codex --version`): **0.162.x–0.164.x**, **0.173.x**, **0.178.0** or
@@ -35,13 +35,26 @@ Grok is optional.
   releases is in [`docs/`](docs/) (`findings-*`). The optional [Codex watcher](docs/codex-watch.md) can admit more on your
   machine (`<state>/codex-admitted.json`).
 
-Only for the features that need them: `tmux` for [spawned workers](#spawned-codex-workers);
+Only for the features that need them: macOS and `tmux` for [spawned workers](#spawned-codex-workers);
 **[pi-claude-link](https://github.com/alonw0/pi-claude-link)** for Pi; Grok **1.0.52** (other releases are refused).
 agent-link does not install these or replace their permissions.
 
 This is a **local single-user MVP**, not an authenticated multi-user network. Claude/Pi sender
 identity is claimed by the native peer frame and checked against live registry/process bindings;
 that is not cryptographic authentication.
+
+### Supported platforms
+
+| Platform | Messaging | Worker spawning |
+|---|---|---|
+| macOS | Preview | Preview |
+| Ubuntu on WSL2 | **WSL2 verification pending** | macOS only for now |
+| Native Linux | Best effort | macOS only for now |
+| Native Windows, WSL1, or one agent on Windows and the other inside WSL | Not supported | Not supported |
+
+"Pending" means: the offline tests and an install of the packed file pass on GitHub's Ubuntu runners, and real Claude Code and
+Codex sessions inside WSL2 have not been tried. [Platforms](docs/platforms.md) has the details and the (untested) setup rules for
+WSL2. If you have such a machine, [the WSL2 check](docs/wsl2-check.md) is what is missing.
 
 ## First setup on macOS
 
@@ -354,7 +367,7 @@ node dist/cli.js kill w1 --json
 
 `spawn` opens the worker in the tmux session `al-w1`, joined as `w1`, and returns once it is ready. `workers` shows activity,
 waiting on a human, and pending messages. `kill` interrupts it and stops its commands in the app-server, its TUI and its pane.
-It needs macOS and `tmux`.
+It needs macOS and `tmux`; elsewhere `spawn` says so at once and creates nothing.
 
 `--scope <name>` adds standing instructions from you. Scope text comes only from owner files in `~/.config/agent-link/scopes/`
 (or `scopes` in `config.json`). Failures are named (`trust_prompt` with its path, `update_menu`, `version_refused`,
@@ -439,7 +452,7 @@ Supported optional fields (omit a block for defaults; set it to `false` to disab
 | Block | Fields/defaults |
 |---|---|
 | `codex` | `backend`: `~/.codex/app-server-control/app-server-control.sock`; `steer`: `false` (owner opt-in: deliver into a busy thread's running turn with `turn/steer`; a thread attached mid-turn is steerable from its next turn) |
-| `peers` | `registry`: `~/.claude/sessions`; `socketDir`: private owned native socket directory (auto-selects from the platform temp `cc-socks`, `/tmp/cc-socks`, `/tmp/cc-socks-<uid>` candidates) |
+| `peers` | `registry`: `~/.claude/sessions`; `socketDir`: private owned native socket directory (auto-selects, as Claude Code does, from `cc-socks` in `$XDG_RUNTIME_DIR`, `$CLAUDE_CODE_TMPDIR`, the temp folder and `/tmp`, then `/tmp/cc-socks-<uid>`) |
 | `grok` | `binary`: `grok`; `leaderSockets`: array, default `["~/.grok/leader.sock"]`; `registry`: `~/.grok/active_sessions.json`; `node`: running Node binary; `stallMs`: 300000, `submitMs`: 15000, `interactionMs`: 10000 |
 | `scopes` | A folder path, not a block: the owner's scope files for spawned workers; default `~/.config/agent-link/scopes` |
 | `codexRepair` | `true` lets the Codex watcher repair, merge and deploy agent-link by itself when a Codex release breaks it; default off. Experimental: read [Repair](docs/codex-watch.md#repair) first. The watcher reads it, not the daemon |
@@ -449,7 +462,7 @@ configuration. Grok's MCP script/socket are supplied by the daemon, not configur
 
 **Another state directory (advanced).** The default is `~/.local/state/agent-link`. `AGENT_LINK_STATE` chooses another one.
 Use the **same absolute path** in every terminal, daemon and generated file: export it before generating the templates, which
-capture it. Keep it short, because a Unix socket path is limited to about 104 bytes on macOS.
+capture it. Keep it short: a Unix socket path may be 103 bytes long on macOS and 107 on Linux, and the daemon refuses a longer one.
 
 `AGENT_LINK_SOCKET` optionally overrides the
 owner-control/MCP socket (default `<state>/tools.sock`); keep it consistent across clients and
@@ -460,7 +473,7 @@ custom socket override. `AGENT_LINK_GROK_TOKEN` is adapter-managed, not an owner
 
 `npm test` runs the whole suite offline (about five minutes): mailbox and router, the Codex proxy, stubs, launcher, spawned
 workers in a real tmux, the watcher and its repair, crash recovery. [CI](.github/workflows/ci.yml) runs the same on every pull
-request and every push to `main`, on GitHub's Intel Macs. Neither uses a real Codex, Claude, Pi or Grok: the live scripts do,
+request and every push to `main`, on GitHub's Intel Macs, and the messaging core also on Ubuntu. Neither uses a real Codex, Claude, Pi or Grok: the live scripts do,
 on the owner's machine ([what runs where](WORKFLOW.md)).
 
 Live evidence recorded by earlier builds (not a claim that these checks ran for the current version):

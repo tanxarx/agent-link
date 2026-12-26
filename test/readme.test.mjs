@@ -193,3 +193,17 @@ test('README: shell blocks can be pasted into zsh, and links within the page res
   for (const anchor of [...used, ...links(workflow, /\]\(README\.md#([^)]+)\)/g)]) assert.ok(anchors(readme).has(anchor), `no heading for #${anchor}`);
   for (const anchor of links(workflow, /\]\(#([^)]+)\)/g)) assert.ok(anchors(workflow).has(anchor), `no heading for WORKFLOW.md#${anchor}`);
 });
+
+test('platform pages: WSL2 stays pending until a run is recorded, links resolve, and every agent-link command is one the CLI has', () => {
+  const pages = ['README.md', 'docs/platforms.md', 'docs/wsl2-check.md'], text = Object.fromEntries(pages.map(p => [p, readFileSync(p, 'utf8')]));
+  const slug = h => h.replace(/^#+ /, '').toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replace(/ /g, '-');
+  for (const page of pages.slice(1)) for (const [, path, anchor] of text[page].matchAll(/\]\((?!https?:)([^)#]*)(?:#([^)]+))?\)/g)) {
+    const file = path ? join('docs', path) : page; assert.ok(existsSync(file), `${page}: ${path}`);
+    if (anchor) assert.ok(readFileSync(file, 'utf8').split('\n').some(l => /^#+ /.test(l) && slug(l) === anchor), `${page}: ${path}#${anchor}`);
+  }
+  if (text['docs/wsl2-check.md'].includes('**Runs so far:** none.'))
+    for (const page of pages.slice(0, 2)) assert.match(text[page], /^\| Ubuntu on WSL2 \| \*\*WSL2 verification pending\*\* \| [^|]*macOS only for now \|$/m, page);
+  const help = execFileSync(process.execPath, ['dist/cli.js', 'help'], { encoding: 'utf8' });
+  const used = pages.slice(1).flatMap(page => [...blocks(text[page]).join('').matchAll(/(?:^|\$\(|time )agent-link ([\w-]+)/gm)].map(m => m[1]));
+  assert.ok(used.length > 8); for (const command of used.filter(c => c !== 'help')) assert.match(help, new RegExp(`(^|[ |])${command}\\b`, 'm'), command);
+});
