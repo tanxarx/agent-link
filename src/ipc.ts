@@ -9,12 +9,15 @@ export async function privateDirectory(dir: string) {
   if (!s.isDirectory() || s.isSymbolicLink() || s.uid !== process.getuid?.() || (s.mode & 0o077))
     throw new Error(`not a private owned directory: ${dir}`);
 }
-/** A unix socket path has a small fixed limit (macOS 104 bytes, Linux 108, with the closing NUL). Said before anything
- * starts, because the system's own error ("invalid argument") does not name the cause. */
-export function socketFits(path: string, platform: NodeJS.Platform = process.platform) {
-  const limit = platform === 'darwin' ? 103 : 107, length = Buffer.byteLength(path);
-  if (length > limit) throw new APIError('SOCKET_PATH_TOO_LONG', `the socket path ${path} is ${length} bytes long and this system allows ${limit}; set AGENT_LINK_STATE to a shorter folder that only you can open`);
+/** The longest socket path a system takes, in bytes. Codex and Claude Code keep one byte of the kernel's field for the end mark. */
+export const socketPathMax = (platform: NodeJS.Platform = process.platform) => platform === 'linux' ? 107 : 103;
+/** Node cuts a longer path short without an error, and the socket then exists under another name. */
+export function checkSocketPath(socket: string, platform: NodeJS.Platform = process.platform) {
+  const size = Buffer.byteLength(socket), max = socketPathMax(platform);
+  if (size > max) throw new Error(`socket path is ${size} bytes and this system allows ${max}: ${socket}; use a shorter folder (AGENT_LINK_STATE sets the state directory)`);
 }
+/** The name other parts of agent-link know it by (docs/launcher.md). */
+export const socketFits = checkSocketPath;
 export async function listen(socket: string, handler: (request: any) => Promise<unknown>,
   stream?: (request: any, conn: Socket) => boolean): Promise<Server> {
   await privateDirectory(dirname(socket));
@@ -51,9 +54,10 @@ export async function listen(socket: string, handler: (request: any) => Promise<
   await chmod(socket, 0o600);
   return server;
 }
-export async function removeOwnedSocket(socket: string, inode: number) {
+/** `born`, when recorded, must match too: Linux gives a deleted file's inode number to the next new file. */
+export async function removeOwnedSocket(socket: string, inode: number, born?: number) {
   const s = await lstat(socket).catch(() => undefined);
-  if (s?.isSocket() && s.ino === inode && s.uid === process.getuid?.()) await unlink(socket);
+  if (s?.isSocket() && s.ino === inode && (born === undefined || s.birthtimeMs === born) && s.uid === process.getuid?.()) await unlink(socket);
 }
 export function call(socket: string, request: unknown, timeout = 5000): Promise<any> {
   return new Promise((resolve, reject) => {

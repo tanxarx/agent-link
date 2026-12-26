@@ -12,7 +12,7 @@ import { ownServerEnv } from './codex-env.js';
 import { APIError } from './errors.js';
 import { observe, observeAll, psEnv, readStart, systemProbe } from './identity.js';
 import { socketFits } from './ipc.js';
-import { acquireLock } from './lock.js';
+import { acquireLock, type Made } from './lock.js';
 import { socketAlive } from './peers.js';
 import { RPC } from './rpc.js';
 import { version as own } from './version.js';
@@ -235,7 +235,7 @@ export class CodexServers {
   private checked = 0; private checking = false; private stopped = false;
   /** `agent-link stop` is deciding: no new launch gets in between. */
   held = false;
-  constructor(readonly dir: string, readonly tools: string, readonly codex: Codex | undefined, readonly recordSocket: (path: string, inode: number) => Promise<void>,
+  constructor(readonly dir: string, readonly tools: string, readonly codex: Codex | undefined, readonly recordSocket: (path: string, made: Made) => Promise<void>,
     readonly keep = KEEP_MS) {}
 
   /** How the record is written; a test puts a full disk here. */

@@ -31,10 +31,10 @@ jobs:
           # The package as npm would publish it. Packing builds dist/ from clean, so the suite below tests the same JS.
           npm pack --pack-destination "$RUNNER_TEMP"
           # The locked packages are pure JS. If a platform-specific dependency arrives, send
-          # only the source tree and let each Mac perform its own native install and build.
+          # only the source tree and let each test machine perform its own native install and build.
           inputs=()
           if node .github/portable.mjs; then
-            # The macOS tests exercise the built JS. Drop the compiler and type declarations after checking.
+            # The tests exercise the built JS. Drop the compiler and type declarations after checking.
             npm prune --omit=dev --offline --ignore-scripts --no-audit --no-fund
             inputs=(dist node_modules)
           fi
@@ -196,17 +196,33 @@ jobs:
           # Keep names, timings and diagnostics. Large bursts of redundant TAP lines have been
           # truncated in hosted logs. Check completeness here before the log leaves the runner.
           # Explicit bash also sets pipefail, so a failing test process still fails the job.
-          node .github/test.mjs "${{ matrix.part }}" | awk '
+          # Only the Linux job may skip a test, and only for a reason that is printed beside it.
+          node .github/test.mjs "${{ matrix.part }}" | awk -v part="${{ matrix.part }}" '
             /^# tests / { total = $3 }
             /^# pass / { passed = $3 }
+            /^# skipped / { skipped = $3 }
+            / # SKIP [^ ]/ { reasons++ }
             /^# Subtest: / || /^  (---|\.\.\.|type: )/ { next }
             { print }
             END {
-              if (total < 1 || passed != total) {
-                print "Expected every registered test to pass, got " (passed + 0) " of " (total + 0)
+              excused = part == "linux" && skipped == reasons ? skipped : 0
+              if (total < 1 || passed + excused != total) {
+                print "Expected every registered test to pass, got " (passed + 0) " of " (total + 0) " (" (skipped + 0) " skipped, " (reasons + 0) " with a reason)"
                 exit 1
               }
+              if (part == "linux") print "Linux: " total " tests, " passed " passed, " excused " skipped for a printed reason, 0 failed"
             }'
+
+  # The messaging core on Linux, from the same archive. No WSL2 machine is involved: see docs/platforms.md.
+  linux:
+    needs: build
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        part: [linux]
+    steps: *test-steps
 
   spawn:
     needs: [build, tmux]

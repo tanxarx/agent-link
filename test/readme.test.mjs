@@ -13,6 +13,7 @@ import { Store } from '../dist/store.js';
 import { Router } from '../dist/router.js';
 import { blocks, section } from './docs.mjs';
 import { endOwn, signalOwn } from './own.mjs';
+import { linux, macOnly } from './platform.mjs';
 
 const readme = readFileSync('README.md', 'utf8');
 const setup = section('README.md', '## First setup on macOS');
@@ -21,6 +22,7 @@ const [build, settings, open, claude] = steps;
 // The optional setup from the checkout: templates, Codex's own configuration, the zsh launcher.
 const optional = section('README.md', '## Run from the checkout, with the zsh launcher (optional)'), [prepare, check, launch] = blocks(optional), connect = prepare.replace('npm ci\nnpm run build\n', '');
 
+const zsh = macOnly('the setup it follows uses zsh, the macOS default shell, and its launcher');
 const python = execFileSync('python3', ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' }).trim(); // one with tomllib, not /usr/bin's
 
 /** An empty home with a built checkout somewhere in it. The default state path has to fit macOS's 104-byte socket limit. */
@@ -109,7 +111,7 @@ test('README first setup: the pasted steps open a linked Codex on the default st
   assert.ok(existsSync(join(s.state, 'mail.sqlite')), 'stopping keeps the messages');
 });
 
-test('README zsh launcher: the optional setup from the checkout still opens Codex on its own background server', t => {
+test('README zsh launcher: the optional setup from the checkout still opens Codex on its own background server', zsh, t => {
   const s = stranger(t), project = join(s.home, 'Projects', 'my-app');
   s.paste(settings); s.addEntry();
   assert.match(s.paste(check).out, /^agent-link$/m);
@@ -124,7 +126,7 @@ test('README zsh launcher: the optional setup from the checkout still opens Code
     command: process.execPath, args: [join(s.checkout, 'dist', 'mcp.js')], default_tools_approval_mode: 'approve', env: { AGENT_LINK_STATE: s.state } } } });
 });
 
-test('README first setup: existing settings and Codex configuration are kept', t => {
+test('README first setup: existing settings and Codex configuration are kept', zsh, t => {
   const s = stranger(t), config = join(s.home, '.codex', 'config.toml'), own = join(s.state, 'config.json');
   mkdirSync(join(s.home, '.codex')); writeFileSync(config, 'model = "mine"\n[mcp_servers.other]\ncommand = "other"\n');
   mkdirSync(s.state, { recursive: true, mode: 0o700 }); writeFileSync(own, '{"grok":{"binary":"grok"}}');
@@ -134,7 +136,7 @@ test('README first setup: existing settings and Codex configuration are kept', t
   assert.equal(readFileSync(own, 'utf8'), '{"grok":{"binary":"grok"}}');
 });
 
-test('README launcher: codex is redefined in the shell that loaded the file, and only there', t => {
+test('README launcher: codex is redefined in the shell that loaded the file, and only there', zsh, t => {
   const s = stranger(t);
   s.paste(connect);
   const load = launch.split('\n')[0] + '\n';
@@ -174,7 +176,8 @@ test('README Claude-first message: agent-link takes it as a request that is owed
 
 test('README skill install: links the skill for both agents, and leaves a skill that is already there alone', t => {
   const install = blocks(section('README.md', '### The `agent-link` skill for agents')).at(-1); // from a checkout; packed.mjs runs the other
-  for (const shell of [undefined, ['/bin/bash', '--norc', '-s']]) {
+  if (linux) t.diagnostic('checked with bash only: zsh is the default shell on macOS, not here');
+  for (const shell of [...(linux ? [] : [undefined]), ['/bin/bash', '--norc', '-s']]) { // zsh, where it is the default
     const s = stranger(t), at = agent => join(s.home, agent, 'skills', 'agent-link');
     for (let i = 0; i < 2; i++) { // neither folder exists; then again over its own links
       assert.equal(s.paste(install, shell).status, 0);
@@ -205,4 +208,18 @@ test('README: shell blocks can be pasted into zsh, and links within the page res
   assert.ok(used.length > 5);
   for (const anchor of [...used, ...links(workflow, /\]\(README\.md#([^)]+)\)/g)]) assert.ok(anchors(readme).has(anchor), `no heading for #${anchor}`);
   for (const anchor of links(workflow, /\]\(#([^)]+)\)/g)) assert.ok(anchors(workflow).has(anchor), `no heading for WORKFLOW.md#${anchor}`);
+});
+
+test('platform pages: WSL2 stays pending until a run is recorded, links resolve, and every agent-link command is one the CLI has', () => {
+  const pages = ['README.md', 'docs/platforms.md', 'docs/wsl2-check.md'], text = Object.fromEntries(pages.map(p => [p, readFileSync(p, 'utf8')]));
+  const slug = h => h.replace(/^#+ /, '').toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replace(/ /g, '-');
+  for (const page of pages.slice(1)) for (const [, path, anchor] of text[page].matchAll(/\]\((?!https?:)([^)#]*)(?:#([^)]+))?\)/g)) {
+    const file = path ? join('docs', path) : page; assert.ok(existsSync(file), `${page}: ${path}`);
+    if (anchor) assert.ok(readFileSync(file, 'utf8').split('\n').some(l => /^#+ /.test(l) && slug(l) === anchor), `${page}: ${path}#${anchor}`);
+  }
+  if (text['docs/wsl2-check.md'].includes('**Runs so far:** none.'))
+    for (const page of pages.slice(0, 2)) assert.match(text[page], /^\| Ubuntu on WSL2 \| \*\*WSL2 verification pending\*\* \| [^|]*macOS only for now \|$/m, page);
+  const help = execFileSync(process.execPath, ['dist/cli.js', 'help'], { encoding: 'utf8' });
+  const used = pages.slice(1).flatMap(page => [...blocks(text[page]).join('').matchAll(/(?:^|\$\(|time )agent-link ([\w-]+)/gm)].map(m => m[1]));
+  assert.ok(used.length > 8); for (const command of used.filter(c => c !== 'help')) assert.match(help, new RegExp(`(^|[ |])${command}\\b`, 'm'), command);
 });

@@ -8,6 +8,7 @@ import WebSocket, { WebSocketServer } from 'ws';
 import { Store, type Endpoint, type Message } from './store.js';
 import { Router, type Adapter, type Delivery } from './router.js';
 import { privateDirectory, removeOwnedSocket } from './ipc.js';
+import type { Made } from './lock.js';
 import { overSocket, RPC, NativeError } from './rpc.js';
 import { peerPid } from './peer-pid.js';
 import { readAdmitted, codexAdmitted, admittedRange, type Admission } from './admitted.js';
@@ -113,7 +114,7 @@ class Tunnel {
 export class Codex implements Adapter {
   tunnels = new Set<Tunnel>();
   private server?: Server;
-  private inode?: number;
+  private made?: Made;
   private stopping = false;
   /** `agent-link stop` is deciding: a TUI that connects now is turned away and tries again. */
   held = false;
@@ -127,7 +128,7 @@ export class Codex implements Adapter {
   readonly tracks = new Map<string, Track>();
   /** The app-server each thread was last joined on: a stop without its TUI has to reach that one. */
   private origins = new Map<string, string>();
-  private extra = new Map<string, { server: Server; inode: number }>();
+  private extra = new Map<string, { server: Server; made: Made }>();
   /**
    * Each thread's goal status (`active`, `paused`, ...; null when it has none), from thread/goal/updated|cleared or
    * the probe's thread/goal/get. A thread with an active goal starts its next turn itself the moment one ends, so it
@@ -213,21 +214,21 @@ export class Codex implements Adapter {
   }
   async start() {
     if (this.allowlist) { this.admitted = readAdmitted(this.allowlist); watchFile(this.allowlist, { interval: 2000 }, () => this.readmit()); }
-    ({ server: this.server, inode: this.inode } = await this.serve(this.socket, this.backend));
+    ({ server: this.server, made: this.made } = await this.serve(this.socket, this.backend));
   }
   /** One more proxy socket, in front of another app-server. `backend` may start that server first; when it cannot, the TUI
-   * is disconnected and tries again. Resolves to the socket's inode. */
-  async listen(socket: string, backend: () => Promise<string>): Promise<number> {
-    const open = await this.serve(socket, backend); this.extra.set(socket, open); return open.inode;
+   * is disconnected and tries again. Resolves to what tells the socket from another one. */
+  async listen(socket: string, backend: () => Promise<string>): Promise<Made> {
+    const open = await this.serve(socket, backend); this.extra.set(socket, open); return open.made;
   }
   async unlisten(socket: string) {
     const open = this.extra.get(socket); this.extra.delete(socket);
     for (const t of this.tunnels) if (t.listener === socket) t.close();
-    if (open) { open.server.close(); await removeOwnedSocket(socket, open.inode); }
+    if (open) { open.server.close(); await removeOwnedSocket(socket, open.made.ino, open.made.birthtimeMs); }
   }
   /** How many TUIs are connected, through one proxy socket or through any. */
   linked(socket?: string) { return [...this.tunnels].filter(t => t.alive && (!socket || t.listener === socket)).length; }
-  private async serve(path: string, backend: string | (() => Promise<string>)): Promise<{ server: Server; inode: number }> {
+  private async serve(path: string, backend: string | (() => Promise<string>)): Promise<{ server: Server; made: Made }> {
     await privateDirectory(dirname(path));
     if (await lstat(path).then(() => true, e => { if (e.code === 'ENOENT') return false; throw e; }))
       throw new Error(`Codex proxy socket already exists: ${path}`);
@@ -255,14 +256,14 @@ export class Codex implements Adapter {
     });
     // Bound in a folder of its own and then linked to the path. A link never replaces what is there. Node removes the name it
     // bound when the server closes: that one is gone by then, with its folder, so nobody else's socket at the path is hit. The
-    // inode is read before anybody else can reach the socket.
+    // identity is read before anybody else can reach the socket.
     const folder = await mkdtemp(join(dirname(path), '.')), bound = join(folder, 's');
     try {
       await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(bound, resolve); });
       await chmod(bound, 0o600);
-      const { ino } = await lstat(bound);
+      const { ino, birthtimeMs } = await lstat(bound);
       await link(bound, path);
-      return { server, inode: ino };
+      return { server, made: { ino, birthtimeMs } };
     } catch (error) { server.close(); throw error; }
     finally { await unlink(bound).catch(() => {}); await rmdir(folder).catch(() => {}); }
   }
@@ -493,6 +494,6 @@ export class Codex implements Adapter {
     for (const t of this.tunnels) { t.close(); t.upstream.terminate(); t.downstream.terminate(); }
     for (const socket of [...this.extra.keys()]) await this.unlisten(socket);
     await new Promise<void>(resolve => this.server ? this.server.close(() => resolve()) : resolve());
-    if (this.inode !== undefined) await removeOwnedSocket(this.socket, this.inode);
+    if (this.made) await removeOwnedSocket(this.socket, this.made.ino, this.made.birthtimeMs);
   }
 }

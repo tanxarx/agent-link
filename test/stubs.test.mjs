@@ -7,11 +7,11 @@ import { mkdtemp, mkdir, readFile, readdir, writeFile, lstat, rm, rename } from 
 import { resolve, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createServer } from 'node:net';
-import { execFileSync } from 'node:child_process';
 import { Store } from '../dist/store.js';
 import { Router } from '../dist/router.js';
 import { Stubs } from '../dist/stubs.js';
 import { Peers, processStart, writeFrame, envelope } from '../dist/peers.js';
+import { claudeStart } from './platform.mjs';
 
 test('native stubs: two real anchors, sender validation, markers and ownership-safe cleanup', async t => {
   await mkdir('.build/runtime', { recursive: true, mode: 0o700 });
@@ -24,8 +24,8 @@ test('native stubs: two real anchors, sender validation, markers and ownership-s
   await new Promise(resolve => native.listen(peerSocket, resolve));
   const { chmod } = await import('node:fs/promises'); await chmod(peerSocket, 0o600);
   const entry = { pid: process.pid, sessionId: 'native-pi-test', name: 'pi-test', cwd: root,
-    // Claude's registry records UTC even when this harness runs in a local timezone.
-    procStart: execFileSync('ps', ['-o', 'lstart=', '-p', String(process.pid)], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }).trim(),
+    // On macOS Claude's registry records UTC even when this harness runs in a local timezone.
+    procStart: claudeStart(process.pid),
     peerProtocol: 1, entrypoint: 'pi', status: 'idle', messagingSocketPath: peerSocket };
   await writeFile(join(registry, `${process.pid}.json`), JSON.stringify(entry), { mode: 0o600 });
   let stubs;
@@ -106,7 +106,7 @@ test('discovery: peer refresh, stub refresh and native frames never read the who
   await new Promise(resolve => native.listen(peerSocket, resolve));
   const { chmod } = await import('node:fs/promises'); await chmod(peerSocket, 0o600);
   await writeFile(join(registry, `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: 'native-claude-scan', name: 'claude-scan', cwd: root,
-    procStart: execFileSync('ps', ['-o', 'lstart=', '-p', String(process.pid)], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }).trim(),
+    procStart: claudeStart(process.pid),
     peerProtocol: 1, entrypoint: 'claude', status: 'idle', messagingSocketPath: peerSocket }), { mode: 0o600 });
   let stubs;
   const peers = new Peers(store, registry, [sockets], id => stubs.socket(id));

@@ -123,10 +123,10 @@ test('agent-link codex: a session that cannot be linked is an error with its rea
 test('agent-link codex: a state folder too long for a socket is refused by name before anything starts', async t => {
   const s = setup(t), long = join(s.dir, 'x'.repeat(60), 's');
   const r = await s.run('agent-link codex hi', { AGENT_LINK_STATE: long });
-  assert.equal(r.status, 1); assert.match(r.err, /the socket path .*tools\.sock is \d+ bytes long and this system allows \d+; set AGENT_LINK_STATE to a shorter folder/);
+  assert.equal(r.status, 1); assert.match(r.err, /socket path is \d+ bytes and this system allows \d+: .*tools\.sock; use a shorter folder \(AGENT_LINK_STATE/);
   assert.ok(!existsSync(long)); assert.deepEqual(s.calls('codex'), []);
   const at = n => '/' + 'x'.repeat(n - 1);
-  socketFits(at(103), 'darwin'); assert.throws(() => socketFits(at(104), 'darwin'), /104 bytes long and this system allows 103/);
+  socketFits(at(103), 'darwin'); assert.throws(() => socketFits(at(104), 'darwin'), /104 bytes and this system allows 103/);
   socketFits(at(107), 'linux'); assert.throws(() => socketFits(at(108), 'linux'), /allows 107/);
 });
 

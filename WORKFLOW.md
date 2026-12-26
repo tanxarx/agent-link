@@ -82,9 +82,9 @@ gate as shipped. These local results go into the PR as evidence, because CI cann
 
 **CI** ([`ci.yml`](.github/workflows/ci.yml)) runs on each pull request and each push to `main`. One Ubuntu
 job checks out the commit, runs `npm ci` and `npm pack`, which does the full TypeScript build, then passes a single archive to five
-Intel Mac jobs. The archive holds the tracked files, `dist` and the locked runtime packages. Each job downloads
+Intel Mac jobs and one Ubuntu job. The archive holds the tracked files, `dist` and the locked runtime packages. Each job downloads
 the artifact by ID from that run and verifies its digest. If [the dependency check](.github/portable.mjs) finds a
-platform filter, install script or local link, the archive contains only source and each Mac installs and builds.
+platform filter, install script or local link, the archive contains only source and each machine installs and builds.
 Keep the native path for dependencies that generate or download machine-specific files.
 
 In parallel, an Intel Mac checks out the tmux scripts, restores or builds tmux once and packages the
@@ -97,6 +97,11 @@ The second repair machine also runs the CLI tests. The two large socket suites s
 with a four-process limit. Each Mac uses its preinstalled Node 22 if
 there is a single complete installation meeting the engine requirement, with `setup-node` as a fallback.
 `other` picks up every test file without an explicit assignment in [the plan](.github/plan.mjs).
+
+The `linux` job runs every test file on Ubuntu except those that the plan names with a reason (`notOnLinux`). A single test that needs a
+Mac is skipped with a reason of its own (`test/platform.mjs`). The job prints both and the counts, and fails on a skip without a reason. When a
+test fails there because agent-link is wrong on Linux, fix agent-link. It is not a WSL2 result ([platforms](docs/platforms.md)).
+
 CI has no secrets, and its logs are public. It does not
 replace the live checks, the review or a rehearsal: they need the owner's Codex, Claude or saved state. A test that
 passes here and fails there is often a time limit, since those machines are slower: find out why before raising it. "The
@@ -109,7 +114,7 @@ job ends. It runs one job at a time, so it can wait behind another repository's 
 runner is down. A pull request from another repository gets a hosted `macos-26` runner instead.
 
 To reproduce a job after building, run `node .github/test.mjs` with one of `codex-repair`, `codex-repair-2`,
-`spawn`, `spawn-2`, or `other`. Keep using `npm test` for an unpartitioned run. The repair gate also runs
+`spawn`, `spawn-2`, `other`, or `linux`. Keep using `npm test` for an unpartitioned run. The repair gate also runs
 every case without partitioning. When changing the split, compare the combined TAP test names (including
 repeats) to the unpartitioned run. Every job must succeed.
 

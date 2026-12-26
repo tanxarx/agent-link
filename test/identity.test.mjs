@@ -12,6 +12,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { observe, observeAll, readStart, systemProbe, validStart } from '../dist/identity.js';
 import { acquireLock } from '../dist/lock.js';
 import { stopTrees, snapshot } from '../dist/procs.js';
+import { notOnLinux, otherStart } from './platform.mjs';
 
 const node = process.execPath;
 const A = 'Wed Dec  9 05:05:42 2026', B = 'Wed Dec  9 06:00:00 2026';
@@ -51,7 +52,7 @@ test('identity: the real probe reads this process and a gone child', async () =>
   assert.equal(start, snapshot().starts.get(process.pid), 'the tree snapshot reads the same start string');
   const child = spawn('sleep', ['30'], { stdio: 'ignore' });
   const childStart = readStart(child.pid);
-  assert.equal(observe({ pid: child.pid, start: start === childStart ? B : start }), 'different');
+  assert.equal(observe({ pid: child.pid, start: start === childStart ? otherStart : start }), 'different');
   child.kill('SIGKILL'); await new Promise(r => child.once('exit', r));
   assert.equal(observe({ pid: child.pid, start: childStart }), 'absent');
   assert.equal(readStart(process.pid, failingPs), undefined, 'a failed ps gives no start');
@@ -96,7 +97,7 @@ test('identity: starts are compared as moments; a start on record that is not a 
   }
 });
 
-test('identity: a ps that fails after printing a row gives no start (no partial output is evidence)', async t => {
+test('identity: a ps that fails after printing a row gives no start (no partial output is evidence)', notOnLinux('starts are read from /proc, never from ps (test/linux.test.mjs)'), async t => {
   const bin = runtime('ps-'); t.after(() => rmSync(bin, { recursive: true, force: true }));
   writeFileSync(join(bin, 'ps'), `#!/bin/sh\necho "${process.pid} Tue Dec  8 01:02:03 2026"\nexit 2\n`); chmodSync(join(bin, 'ps'), 0o755);
   const real = readStart(process.pid); const prior = process.env.PATH;
@@ -196,7 +197,7 @@ function changing(pid, from, answer) {
   let reads = 0;
   return { presence: systemProbe.presence, starts(pids) {
     const real = systemProbe.starts(pids);
-    if (++reads >= from) { if (answer === 'different') real.set(pid, B === real.get(pid) ? A : B); else real.delete(pid); }
+    if (++reads >= from) { if (answer === 'different') real.set(pid, otherStart); else real.delete(pid); }
     return real;
   } };
 }
@@ -224,8 +225,7 @@ test('stopTrees: identity rechecked before TERM and KILL; a reused pid is stoppe
   assert.equal(alive(pid), true);
   // A root with a recorded identity that the snapshot shows as another process: neither it nor its tree is signalled.
   pid = await stubborn(t);
-  const now = readStart(pid);
-  let r = await stopTrees([pid], systemProbe, { recorded: [{ pid, start: now === B ? A : B }] });
+  let r = await stopTrees([pid], systemProbe, { recorded: [{ pid, start: otherStart }] });
   assert.deepEqual(r, { stopped: [pid], alive: [], unknown: [] }, 'the recorded process is gone');
   assert.equal(alive(pid), true, 'the process now at that pid was not signalled');
   const quiet = spawn('sleep', ['30'], { stdio: 'ignore' });

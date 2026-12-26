@@ -126,7 +126,7 @@ test('owner module: OWNER_METHODS is still exported, and tested() without a path
 
 test('settings: with Codex off, a long state directory works with a short socket of its own; with Codex on it is refused', async t => {
   const dir = state(t), long = join(dir, 'x'.repeat(90)); mkdirSync(long, { mode: 0o700 }); const socket = join(dir, 't.sock');
-  await assert.rejects(startDaemon({ state: long, socket, tickMs: false }), { code: 'SOCKET_PATH_TOO_LONG' });
+  await assert.rejects(startDaemon({ state: long, socket, tickMs: false }), /socket path is \d+ bytes and this system allows \d+: .*codex\.sock/);
   writeFileSync(join(long, 'config.json'), JSON.stringify({ codex: false, peers: false, grok: false }));
   const d = await startDaemon({ state: long, socket, tickMs: false }); await d.close();
 });

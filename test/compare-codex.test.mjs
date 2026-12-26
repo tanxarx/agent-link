@@ -120,8 +120,9 @@ else process.stdout.write(readFileSync(join(src, 'help.txt'), 'utf8'));
     await chmod(join(bin, 'codex'), 0o755);
   }
   try {
+    // Only a probe that hangs needs the short limit. Starting Node alone has taken over a second on a hosted Mac.
     const out = execFileSync(process.execPath, [resolve('scripts/compare-codex.mjs'), '9.0.0', '9.1.0'], { cwd: dir, encoding: 'utf8',
-      env: { ...process.env, AGENT_LINK_SURFACES: dir, CODEX_PACKAGES: packages, CODEX_PROBE_MS: '1000' } });
+      env: { ...process.env, AGENT_LINK_SURFACES: dir, CODEX_PACKAGES: packages, CODEX_PROBE_MS: slow ? '1000' : '30000' } });
     return { code: 0, out };
   } catch (e) { return { code: e.status, out: String(e.stdout) }; }
 }
