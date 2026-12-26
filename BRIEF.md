@@ -76,12 +76,15 @@ without losing settings or messages, and each agent that receives a request is t
   lone `[mcp_servers.agent-link.tools.…]` table keeps Codex from starting, so the block stays when a setting for the entry stands beside it.
 - Done: paths and homes, setup, uninstall, the manifest, request texts, instructions, README, `docs/setup.md`, packed test. Each example has its
   `exN` check.
-- Stopped 2026-12-26 with the repair budget spent and F4, F10, F15-F18 open. Not pushed, no pull request. Proposed repairs, a few lines each: F4, F10:
-  compare again after `acquireLock` in every case, and take the final list of copies after the removal; F15: for `agent-linkd`, count every
-  position except as an argument of cp, mv, rm, ln, tar and the like; F16: expand `%` only for systemd; F17: split at `;&|` only inside a shell
-  command; F18: no limit on the length of a bare key (a sticky regular expression). Then checks, a review and a new Finish.
+- Stopped once with the repair budget spent and F4, F10, F15-F18 open. Resumed 2026-12-26 with one more repair budget, on the orchestrating
+  session's direction (its rule: one extension per step; a second spent budget goes to the owner). These are not the owner's words. Blocking
+  findings are fixed, not filed. If this budget is spent with blockers open: stop, push nothing, report.
+- Direction for F15-F17: decide by what a unit refers to, one small function per service manager with a table of cases as its test, and "cannot
+  tell" counts as "would restart" for a unit that mentions agent-link (`src/services.ts`). F4, F10: one comparison for the preview, for the last look under
+  the daemon's lock and for the final report. F18: no limit. Also: no test may use Claude's shared socket folder in /tmp (`test/sockets.mjs`).
+- Next: these repairs, all checks, `build-review --verify`, Finish, push, pull request to `main`, CI, connector.
 
-## Finish
+## Earlier finish: incomplete (2026-12-26)
 **Outcome**: incomplete
 **Candidate**: affc933498fe
 **Intent**: 03783856f8f6 (revision 1)
