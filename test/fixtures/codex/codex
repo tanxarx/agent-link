@@ -52,7 +52,8 @@ if (kind === 'server' || kind === 'background') {
     }
   }); });
   // As the real one: the socket is elsewhere, with a link at the path that was asked for. Killed, it leaves both.
-  const real = join(dirname(socket), 'real-' + basename(socket)); rmSync(real, { force: true });
+  const real = join(dirname(socket), 'r' + basename(socket).slice(-8)); // never longer than what was asked for
+  rmSync(real, { force: true });
   server.listen(real, () => symlinkSync(real, socket));
   process.on('SIGTERM', () => { rmSync(socket, { force: true }); process.exit(0); });
 } else if (env.FAKE_TUI_HOLD) {
