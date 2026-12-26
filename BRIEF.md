@@ -82,6 +82,15 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
 - Paused for a decision about the wording of example 1; the owner answered (D4). Review 3's F2, F9 and F10 were fixed before the pause.
 - `main` moved meanwhile: #42, #43 and #46 (the #36 fix) are merged, so this branch takes a merge of `origin/main` and its PR targets
   `main`. The changed intent and the merged upstream work both rule out `--verify`: a full review is due.
+- State: the budget is spent (full review 4, two repair rounds, two verifies) with nine findings open. Nothing is pushed. The orchestrating
+  session said that this one goes to the owner.
+- What the pattern says: launching, linking, refusing and the README draw no findings any more. All nine are in one feature: keeping a
+  Codex server alive after its daemon died, and handing it to the next daemon (records, takeover, reaper, lock, proof of ownership).
+- Recommended: cut that feature down instead of patching it again. Each server gets a small keeper process as its parent. The keeper holds
+  the child handle, so ending the server needs no pid, no `ps`, no record file and no lock. When its pipe from the daemon closes, it waits
+  until Codex has unloaded its sessions and then ends its child. A new daemon starts a server of its own; windows reconnect by the same
+  proxy name and resume their sessions, after up to a minute if the old server still holds them. That removes the code behind F2, F9,
+  F11, F14, F15 and F16. F1, F13 and F17 are small fixes on their own.
 - Issue #36 was fixed elsewhere (#46). Steps 4 to 6 build on this one side by side:
   what they need from the launcher is an exported function or an owner-API call, listed in `docs/launcher.md`.
 - How the rule is made visible in `src/codex-server.ts`: one function ends a process (a child by its handle, else one pid whose start
@@ -155,3 +164,67 @@ Latest output per check: ~/Projects/agent-link/.git/worktrees/rel/build-lane/bui
 - Full review 2, due after the intent change: `Review: BLOCK — 8 blocking finding(s)`
 - `Review verify: BLOCK — 6 unresolved (3 not fixed, 3 new from the fixes; 3 broken-example, 1 regression, 2 boundary; ids: F1, F4, F5, F9, F10, F11; 1 limitation(s))`
 - `Review verify: BLOCK — 6 unresolved (1 not fixed, 5 new from the fixes; 0 broken-example, 3 regression, 3 boundary; ids: F1, F12, F13, F14, F15, F16; 2 limitation(s))`
+
+## Finish
+**Outcome**: incomplete
+**Candidate**: 5513aebfeef3
+**Intent**: 674a4fad8dd2 (revision 4)
+**Run**: `node scripts/live-launcher.mjs`
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | Linked Codex, no file in the home changes | superseded → #9 | owner, 2026-12-26 |
+| 2 | Same rules for the command and the zsh launcher | pass | `ex2` |
+| 3 | What cannot be linked is an error, and Codex is not opened | pass | `ex3` |
+| 4 | One server, never ended while used, nothing left | FAIL | `ex4` passes, but F14 and F17 are cases of this example that it does not cover |
+| 5 | Parity with evidence and a verdict | pass (inspected) | `ex5`: 14 live checks with the real Codex and a stand-in model; the findings document names each item, its result, how it was checked, and what was not |
+| 6 | An install that is set up stays on Codex's own server | pass | `ex6`, with a stand-in Codex |
+| 7 | README: `agent-link codex` first, zsh setup optional | pass | `ex7` |
+| 8 | Own settings unchanged, new files only where stated | FAIL | `ex8` passes, but F13: a temporary folder is made beside the state directory, not in it |
+| 9 | Linked Codex from bash and zsh; only agent-link's own files are new | pass, with F13 open | `ex9` |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| build | pass | 0 | 2026-12-26T05:21:24Z | 1 | 14 | current | `npm run build` |
+| ex1 | pass | 0 | 2026-12-26T05:21:25Z | 4 | 14 | current | `node --test --test-name-pattern=from\ bash\ and\ zsh\ it\ opens\\|a\ lone\ SIGTERM\\|finds\ Codex\ past test/launch.test.mjs` |
+| ex2 | pass | 0 | 2026-12-26T05:21:33Z | 2 | 14 | current | `bash -c node\ --test\ test/codex-args.test.mjs\ \&\&\ node\ --test\ --test-name-pattern=\'not\ a\ linked\ session\'\ test/launch.test.mjs` |
+| ex3 | pass | 0 | 2026-12-26T05:21:35Z | 3 | 14 | current | `node --test --test-name-pattern=cannot\ be\ linked\\|too\ long\ for\ a\ socket\\|changed\ under\ a\ running test/launch.test.mjs` |
+| ex4 | pass | 0 | 2026-12-26T05:21:38Z | 99 | 14 | current | `node --test --test-name-pattern=owned\ Codex\ server\\|only\ its\ own\\|share\ one\ server\\|agent-link\ stop\\|agent-link\ ensure\\|codex.serve test/launch.test.mjs` |
+| ex6 | pass | 0 | 2026-12-26T05:23:18Z | 31 | 14 | current | `bash -c node\ --test\ --test-name-pattern=\'stays\ on\ it\\|chooseServer\'\ test/launch.test.mjs\ \&\&\ node\ --test\ test/install.test.mjs` |
+| ex7 | pass | 0 | 2026-12-26T05:23:49Z | 3 | 14 | current | `node --test test/readme.test.mjs test/skill.test.mjs` |
+| package | pass | 0 | 2026-12-26T05:23:52Z | 11 | 14 | current | `npm run test:package` |
+| ex5 | pass | 0 | 2026-12-26T05:24:03Z | 164 | 14 | current | `bash -c node\ scripts/live-launcher.mjs\ \&\&\ grep\ -c\ \"\^\\|\ \"\ docs/findings-2026-12-26-owned-codex-server.md` |
+| tests | pass | 0 | 2026-12-26T05:26:50Z | 159 | 13 | current | `npm test` |
+| ex8 | pass | 0 | 2026-12-26T05:26:49Z | 1 | 13 | current | `node --test --test-name-pattern=settings\ of\ its\ own test/launch.test.mjs` |
+| sign-in | pass | 0 | 2026-12-26T03:31:51Z | 21 | 2 | STALE 91ce80c56250 | `node scripts/live-launcher.mjs --sign-in` |
+| stop | pass | 0 | 2026-12-26T05:26:48Z | 2 | 9 | current | `node --test test/cli.test.mjs test/daemon-settings.test.mjs` |
+| ex9 | pass | 0 | 2026-12-26T05:21:29Z | 3 | 4 | current | `node --test --test-name-pattern=from\ bash\ and\ zsh\ it\ opens\\|a\ lone\ SIGTERM\\|finds\ Codex\ past\\|settings\ of\ its\ own test/launch.test.mjs` |
+| answers | pass | 0 | 2026-12-26T05:21:33Z | 1 | 4 | current | `node --test test/codex-answer.test.mjs test/grok-answer.test.mjs test/router.test.mjs` |
+
+Source: .build/builds/b-20261226-one-launcher-for-linked-af17/checks.log — 15 check name(s) ran, 0 listed but not run, 1 stale. Current candidate: 5513aebfeef3.
+Latest output per check: ~/Projects/agent-link/.git/worktrees/rel/build-lane/builds/b-20261226-one-launcher-for-linked-af17/output/<name>.log (outside the working tree, never committed).
+
+### Tests
+- Added: `test/codex-args.test.mjs`, `test/launch.test.mjs`, `test/own.mjs`, the stand-in `test/fixtures/codex/codex`, `scripts/live-launcher.mjs`.
+- Extended: the CLI, settings, README, skill, package and packed-install tests. #46's answer tests run unchanged on the merged code (`answers`).
+
+### Intent changes since the brief
+- D1 to D4: today's zsh launcher is kept; example 8; the rule about proof and `--force`; example 9 replaces 1 on the owner's word.
+
+### Limitations
+- **Real and small**: F13 (temporary folder beside the state directory), F17 (two reconnects at once can start two servers), F14 (a refused
+  `stop` can end the helper that would clean up later), F15 (`stop` reports success when it could not tell).
+- **Narrow**: F1 and F2 need another program to act within an instant, at a random private name or between two file operations. F9 needs
+  one that quotes a random path of ours. F16 needs a wrapper that reorders Codex's arguments. F11 is about a record format that only
+  existed between two commits of this branch.
+- `sign-in` passed before the merge of `main` and is stale. Real Linux, WSL2 and Codex's own server with a real Codex are not verified.
+
+### Review
+**Open blockers**: 3 broken-example (F13, F14, F17), 3 regression (F11, F15, F16), 3 boundary (F1, F2, F9)
+**Non-blocking limitations**: 3, among them that a first reconnect while a proxy is being set up can fail once
+- A full review was due, not `--verify`: the intent changed (D4) and `main` was merged.
+- `Review: BLOCK — 8 blocking finding(s)`
+- `Review verify: BLOCK — 7 unresolved (3 not fixed, 4 new from the fixes; 3 broken-example, 1 regression, 3 boundary; ids: F1, F2, F4, F9, F10, F11, F12; 2 limitation(s))`
+- `Review verify: BLOCK — 9 unresolved (4 not fixed, 5 new from the fixes; 3 broken-example, 3 regression, 3 boundary; ids: F1, F2, F9, F11, F13, F14, F15, F16, F17; 3 limitation(s))`
