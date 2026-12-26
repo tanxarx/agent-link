@@ -23,7 +23,7 @@ export async function restartCommand(args: string[]): Promise<number> {
   const { pid, kept } = await stopDaemon(dir, false, 30_000, true);
   for (const p of kept) console.error(`agent-link: left alone: ${p}`);
   // launchd starts its own daemon again. Another one started here meanwhile would keep that from running.
-  if (pid && (before?.build?.service || (job && (job.state ?? dir) === dir)))
+  if (pid && (before?.build ? before.build.service : job && (job.state ?? dir) === dir))
     for (const end = Date.now() + LAUNCHD_MS; Date.now() < end && !await ask('hello'); await sleep(200));
   let trouble: unknown; await ensureDaemon().catch(error => { trouble = error; });
   const now = await ask('hello'), status = await ask('status');

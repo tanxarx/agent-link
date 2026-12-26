@@ -36,10 +36,12 @@ export type Facts = {
 export async function gather(): Promise<Facts> {
   const system = look.system(), state = stateDir(), socket = toolSocket(), linux = system.platform === 'linux';
   const ask = (method: Parameters<typeof look.ask>[1], args?: Parameters<typeof look.ask>[2]) => look.ask(socket, method, args);
-  const hello = await ask('hello'), up = !hello.error;
+  let hello = await ask('hello'); const up = !hello.error;
   const [status, endpoints, candidates, usage] = up ? await Promise.all([ask('status'), ask('endpoints', { include_left: true }), ask('candidates'), ask('daemon.usage')]) : [];
+  // Half an answer is none: an empty list would look like nobody there.
+  const lost = [status, endpoints, candidates].find(a => a?.error); if (lost) hello = lost;
   const mail: Mail[] = []; let mailCut = false;
-  for (let after = 0, more = up, end = Date.now() + 10_000; more;) {
+  for (let after = 0, more = up && !lost, end = Date.now() + 10_000; more;) {
     const page = await ask('messages', { after_seq: after, limit: 1000 });
     if (page.error || Date.now() > end) { mailCut = true; break; }
     for (const { body, ...rest } of page.value.messages) mail.push(rest);
@@ -111,7 +113,7 @@ export function codexWindow(words: string[], state: string): 'here' | 'elsewhere
 }
 
 const AGAIN = say`run agent-link doctor again`, plural = (n: number, one: string, many = one + 's') => own(`${n} ${n === 1 ? one : many}`);
-const real = (f: Pick<Facts, 'endpoints'>) => f.endpoints.filter(e => e.harness !== 'service'), joined = (f: Facts) => real(f).filter(e => e.joined);
+const real = (f: Pick<Facts, 'endpoints'>) => f.endpoints.filter(e => e.harness !== 'service'), joined = (f: Pick<Facts, 'endpoints'>) => real(f).filter(e => e.joined);
 export const PRODUCT = { claude: 'Claude Code', codex: 'Codex', pi: 'Pi', grok: 'Grok', service: 'agent-link' };
 const who = (e?: Endpoint): Text => e ? say`${own(PRODUCT[e.harness])} ${name(e.name)}` : say`a session that is gone`;
 const ago = (ms: number) => own(ms < 90_000 ? 'just now' : ms < 5_400_000 ? `${Math.round(ms / 60_000)} minutes ago` : ms < 129_600_000 ? `${Math.round(ms / 3_600_000)} hours ago` : `${Math.round(ms / 86_400_000)} days ago`);
@@ -147,7 +149,7 @@ function daemon(f: Facts): Finding[] {
   const old = f.hello.version !== f.build.version || !b || (b.commit ?? undefined) !== (f.build.commit ?? undefined);
   if (old) {
     const busy = [...f.using ?? [], ...(f.status?.queued ? ['queued'] : [])].length || !f.using;
-    out.push({ code: 'OLD_DAEMON', level: 'warn', title: say`the running daemon is ${says}, and this command is ${here}. ${own(b?.service || (service && mine) ? 'launchd starts that daemon' : 'It was started from a terminal')}`,
+    out.push({ code: 'OLD_DAEMON', level: 'warn', title: say`the running daemon is ${says}, and this command is ${here}. ${own((b ? b.service : service && mine) ? 'launchd starts that daemon' : 'It was started from a terminal')}`,
       action: elsewhere ? say`first settle which install launchd runs (below)` : busy ? say`close the open Codex windows and let queued messages arrive, then run agent-link restart. It refuses while something is in use` : say`run agent-link restart. Nothing uses the daemon now, and messages are kept`, verify: say`${AGAIN}: both versions are the same` });
   } else out.push({ code: 'DAEMON_RUNNING', level: 'ok', title: say`daemon ${says} is running, the same as this command` });
   if (!old && b.modified) out.push({ code: 'MODIFIED_BUILD', level: 'info', title: say`it was started from a checkout with changed files, so the commit does not say everything about it` });
@@ -210,6 +212,7 @@ function claude(f: Facts): Finding[] {
   return out;
 }
 
+const pids = (all: { pid: number }[]) => own(all.slice(0, 5).map(w => w.pid).join(', ') + (all.length > 5 ? ', …' : ''));
 function codex(f: Facts): Finding[] {
   const c = f.codex, out: Finding[] = [], here = joined(f).filter(e => e.harness === 'codex'), file = at(f.state, 'config.json');
   if (f.config.value?.codex === false) return [{ code: 'CODEX_OFF', level: 'warn', title: say`Codex is turned off in ${path(file)}`, action: say`remove "codex": false if you want Codex to take part, then run agent-link restart`, verify: AGAIN }];
@@ -232,12 +235,12 @@ function codex(f: Facts): Finding[] {
     if (state !== f.state) out.push({ code: 'MCP_OTHER_STATE', level: 'warn', title: say`Codex's agent-link entry uses another state directory: ${path(state)}`, action: again, verify: tools });
   }
   const around = c.windows.filter(w => w.to === 'nowhere'), other = c.windows.filter(w => w.to === 'elsewhere');
-  if (around.length) out.push({ code: 'CODEX_BYPASS', level: 'warn', title: say`${plural(around.length, 'open Codex window')} (process ${own(around.map(w => w.pid).join(', '))}) ${own(around.length > 1 ? 'were' : 'was')} started without agent-link, so agent-link cannot see ${own(around.length > 1 ? 'them' : 'it')}`,
+  if (around.length) out.push({ code: 'CODEX_BYPASS', level: 'warn', title: say`${plural(around.length, 'open Codex window')} (process ${pids(around)}) ${own(around.length > 1 ? 'were' : 'was')} started without agent-link, so agent-link cannot see ${own(around.length > 1 ? 'them' : 'it')}`,
     action: say`to link that work, close the window and open the session again with agent-link codex resume`, verify: say`${AGAIN}: the session is listed` });
-  if (other.length) out.push({ code: 'CODEX_ELSEWHERE', level: 'info', title: say`${plural(other.length, 'open Codex window')} (process ${own(other.map(w => w.pid).join(', '))}) ${own(other.length > 1 ? 'use' : 'uses')} a server that is not behind this agent-link` });
+  if (other.length) out.push({ code: 'CODEX_ELSEWHERE', level: 'info', title: say`${plural(other.length, 'open Codex window')} (process ${pids(other)}) ${own(other.length > 1 ? 'use' : 'uses')} a server that is not behind this agent-link` });
   const early = (f.status?.codex_linked ?? 0) - here.length - f.candidates.filter(r => r.harness === 'codex').length;
   if (early > 0) out.push({ code: 'CODEX_NO_SESSION', level: 'warn', title: say`${plural(early, 'Codex window')} connected, without a session yet`, action: say`look at that window: Codex may ask whether you trust the folder, or wait for a first message`, verify: say`${AGAIN}: the session is listed` });
-  if (f.hello && !here.length && joined(f).length && !out.length) out.push({ code: 'CODEX_ABSENT', level: 'warn', title: say`no Codex session joined`, action: say`open Codex with agent-link codex`, verify: say`${AGAIN}: the session is listed` });
+  if (f.hello && !here.length && joined(f).length && !out.some(x => x.level === 'warn')) out.push({ code: 'CODEX_ABSENT', level: 'warn', title: say`no Codex session joined`, action: say`open Codex with agent-link codex`, verify: say`${AGAIN}: the session is listed` });
   if (!out.some(x => x.level === 'warn')) out.unshift({ code: 'CODEX_READY', level: 'ok', title: say`Codex ${release(c.version)} is verified with this agent-link; ${plural(here.length, 'session')} joined` });
   return out;
 }
@@ -270,7 +273,7 @@ function mail(f: Facts): Finding[] {
   if (waits.length) out.push({ code: 'MAIL_AWAITING_APPROVAL', level: 'warn', title: say`${plural(waits.length, 'request')} awaiting human approval: ${list(waits)}. That session waits for a person`, action: say`answer the question in that window. agent-link does not approve anything for you`, verify: say`${settled} shows "request_state": "answered"` });
   if (uncertain.length) out.push({ code: 'MAIL_UNCERTAIN', level: 'warn', title: say`${plural(uncertain.length, 'message')} uncertain: ${list(uncertain)}. Each may or may not have arrived, and agent-link does not send it again`,
     action: say`look in the recipient's window. If it arrived: agent-link resolve <message id> done. If not: agent-link resolve <message id> drop, and ask again`, verify: say`${AGAIN}: it is not listed any more` });
-  if (expired.length) out.push({ code: 'MAIL_EXPIRED', level: 'warn', title: say`${plural(expired.length, 'message')} expired without an answer in the last hour: ${list(expired)}`, action: say`look in the recipient's window for the reason, then ask again from the sending session`, verify: say`the new request is answered: agent-link test with the two sessions` });
+  if (expired.length) out.push({ code: 'MAIL_EXPIRED', level: 'warn', title: say`${plural(expired.length, 'message')} ended without an answer in the last hour: ${list(expired)}. The time was up, or the recipient closed`, action: say`look in the recipient's window for the reason, then ask again from the sending session`, verify: say`the new request is answered: agent-link test with the two sessions` });
   const gone = failed.filter(r => /gone|generation/.test(r.m.reason ?? '')), rest = failed.filter(r => !gone.includes(r));
   if (gone.length) out.push({ code: 'MAIL_NOT_REDIRECTED', level: 'warn', title: say`${plural(gone.length, 'message')} for a session that closed or restarted: ${list(gone)}. A newer session of that name does not get it`, action: say`ask again, and choose the session that is open now (listed below)`, verify: say`${settled} shows the new message as delivered` });
   if (rest.length) out.push({ code: 'MAIL_FAILED', level: 'warn', title: say`${plural(rest.length, 'message')} not delivered in the last hour: ${list(rest)}`, action: say`see the reason with ${settled}, then ask again`, verify: say`${settled} shows the new message as delivered` });
@@ -289,7 +292,7 @@ export function matched(f: Pick<Facts, 'mail' | 'endpoints'>): { request: Mail; 
   }
 }
 function exchange(f: Facts): Finding[] {
-  if (!f.hello || !joined(f).length) return [];
+  if (!f.hello || joined(f).length < 2) return [];
   const m = matched(f);
   return [m ? { code: 'MATCHED', level: 'ok', title: say`a matched request and reply is on record: ${who(m.from)} asked and ${who(m.to)} answered, ${ago(f.now - m.answer.created)}` }
     : { code: 'NO_MATCH_YET', level: 'info', title: say`no matched request and reply yet between the sessions that are open now, so nothing here proves that they can talk`, action: say`agent-link test <session> <session> (it uses a few model turns)`, verify: say`it ends with "Two-way messaging verified"` }];
@@ -319,7 +322,7 @@ export async function examine(f: Facts, checks = CHECKS): Promise<Checked[]> {
 
 export function known(f: Pick<Facts, 'endpoints' | 'state' | 'system'> & { claude: { config: string; registry: string } }): Known {
   const names = new Map<string, string>(), count: Record<string, number> = {};
-  for (const e of real(f)) if (!names.has(e.name)) names.set(e.name, `${e.harness}-${count[e.harness] = (count[e.harness] ?? 0) + 1}`);
+  for (const e of [...joined(f), ...real(f)]) if (!names.has(e.name)) names.set(e.name, `${e.harness}-${count[e.harness] = (count[e.harness] ?? 0) + 1}`);
   return { home: f.system.home, user: f.system.user, names, places: [[f.state, '<state>'], [f.claude.config, '<claude config>'], [dirname(f.claude.registry), '<claude config>'], [codexHome(), '<codex home>'], [installRoot.replace(/\/$/, ''), '<install>']] };
 }
 const MARK = { ok: '✓', info: '·', warn: '!' };

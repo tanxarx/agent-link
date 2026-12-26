@@ -49,7 +49,7 @@ Claude Code asks. If you or your organisation turned messages off, agent-link le
 | awaiting human approval | Codex has it, and its turn waits for you in that window. For Claude Code this cannot be seen |
 | submitted | Handed to the recipient. That does not show that it was read |
 | answered | The answer to exactly this request is there |
-| expired | No answer within 10 minutes |
+| expired | No answer: 10 minutes passed, or the recipient closed |
 | uncertain | It may or may not have arrived. agent-link never sends it again by itself. Look in the recipient's window, then `agent-link resolve <id> done` or `drop` |
 | failed | Not delivered. `agent-link trace <id>` has the reason |
 

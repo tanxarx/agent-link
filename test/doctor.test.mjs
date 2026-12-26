@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { appendFileSync, chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { codexWindow, examine, human, inbound, known, mailState, NOT_VISIBLE, report } from '../dist/doctor.js';
@@ -90,6 +91,7 @@ const SYMPTOMS = [
   ['an unverified server', f => { Object.assign(f.codex, managed, { entry: entry(), server: { version: '0.177.4' } }); }, 'CODEX_SERVER_UNTESTED', /Supported here: 0\.162\.x/],
   ['an unverified window', f => { f.candidates = [{ harness: 'codex', pid: 55, cwd: '?', code: 'UNTESTED_VERSION', reason: 'r', observed: '0.177.4' }]; }, 'CODEX_WINDOW_UNTESTED', /npm install -g/],
   ['a window without a session', f => { f.status.codex_linked = 2; }, 'CODEX_NO_SESSION', /trust the folder/],
+  ['no Codex session', f => { f.endpoints = [SERVICE, CL]; f.status.codex_linked = 0; f.codex.windows = [{ pid: 9, to: 'elsewhere' }]; }, 'CODEX_ABSENT', /agent-link codex/],
   ['no Codex program', f => { f.codex = { error: 'x', windows: [] }; }, 'CODEX_NOT_FOUND', /install Codex/],
   // The wrong agent after a rename or a restart.
   ['two of one name', f => { f.endpoints = [SERVICE, CL, CX, { ...CX, id: ep(3).id, cwd: '/home/u/other' }]; }, 'NAME_SHARED', /choose one.*does not pick/],
@@ -153,6 +155,12 @@ test('symptoms: what is on disk and in the process list reaches doctor', async t
   const found = await until('the window is seen', async () => { const r = await checks(); return codes(r.checks).includes('CODEX_BYPASS') && r; });
   for (const code of ['CLAUDE_REFUSES', 'CLAUDE_TOOLS_DENIED', 'CLAUDE_OTHER_CONFIG']) assert.ok(codes(found.checks).includes(code), `${code}: ${codes(found.checks)}`);
   assert.equal(found.codex.server, 'managed'); assert.ok(codes(found.checks).includes('MCP_MISSING'), 'codex.backend is set, and that Codex has no entry');
+});
+
+test('symptoms: a daemon that answers only in part is not taken for one that nobody joined', async t => {
+  const c = computer(t), run = cli(c), server = createServer(s => s.on('data', d => s.end(JSON.stringify(/hello/.test(d) ? { result: { version, methods: [] } } : { error: { code: 'INTERNAL', message: 'x' } }) + '\n')));
+  await new Promise(r => server.listen(c.at('s/tools.sock'), r)); c.closing(() => new Promise(r => server.close(r)));
+  const found = codes(JSON.parse((await run('doctor', '--json')).out).checks); assert.ok(found.includes('DAEMON_SILENT')); assert.ok(!found.includes('NO_AGENTS'));
 });
 
 test('symptoms: a Codex turn that waits for a person is told from one that runs', async t => {
