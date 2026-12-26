@@ -17,7 +17,7 @@ agent-link, so it cannot match their messages: name at least one Codex session. 
 
 A line with `?` is a check that could not be made, and says why, for example because the daemon is not running (`NOT_CHECKED`), a Codex window's
 address cannot be judged without it (`CODEX_WINDOWS_UNKNOWN`), a Claude Code session names no folder (`CLAUDE_FOLDER_UNKNOWN`), a file could not be
-read (`CLAUDE_UNREADABLE`, `CLAUDE_SETTINGS_UNREADABLE`), or Codex's entry starts an unknown program (`MCP_NOT_KNOWN`). It does not count as fine.
+read (`CLAUDE_UNREADABLE`, `CLAUDE_SETTINGS_UNREADABLE`, and for what `agent-link setup` made `SETUP_UNREADABLE`, `SETUP_NOT_COMPARED`), or Codex's entry starts an unknown program (`MCP_NOT_KNOWN`). It does not count as fine.
 
 ## By symptom
 
@@ -34,6 +34,7 @@ read (`CLAUDE_UNREADABLE`, `CLAUDE_SETTINGS_UNREADABLE`), or Codex's entry start
 | Still the old version after an update | `OLD_DAEMON`, `SERVICE_OTHER_INSTALL` | `agent-link restart` |
 | A message was accepted, and nothing came back | `MAIL_AWAITING_APPROVAL`, `MAIL_UNCERTAIN`, `MAIL_EXPIRED`, `MAIL_FAILED` | See [below](#what-a-messages-state-means) |
 | Ubuntu on Windows (WSL2) | `PROGRAM_ON_WINDOWS`, `STATE_ON_WINDOWS`, `SESSION_ON_WINDOWS` | [Platforms](platforms.md#rules-for-wsl2) |
+| Something that `agent-link setup` made is gone, or is not as setup made it | `SETUP_GONE`, `SETUP_CHANGED` | See [below](#what-setup-made) |
 | Doctor itself could not finish | `CHECK_FAILED` | Report it |
 
 ## Claude Code is open and does not answer
@@ -45,6 +46,17 @@ device management, nor whether a message was let in.
 
 In that session: `/list-agents` has to list the Codex session, `/status` has to show a `Peer address`, and `SendMessage` has to be allowed when
 Claude Code asks. If you or your organisation turned messages off, agent-link leaves it that way.
+
+## What setup made
+
+`agent-link setup` keeps a list of what it made, and doctor compares each thing with what is there now.
+
+- **Gone** (`SETUP_GONE`, marked `!`): run `agent-link setup` again. It makes what is still needed and shows its plan first. If you removed the
+  thing on purpose, doctor keeps naming it as long as it is on the list; `agent-link uninstall` takes it off, together with what
+  else setup made.
+- **Changed** (`SETUP_CHANGED`, marked `·`): your version counts. Setup and uninstall leave it as it is, and nothing needs attention. The settings file is the usual
+  case, because you may [change it](configuration.md).
+- **Not run** (`SETUP_NOT_RUN`, marked `·`): agent-link works without setup. What setup would do is in [Setup and uninstall](setup.md).
 
 ## What a message's state means
 

@@ -10,6 +10,7 @@ import { launchdLabel } from './install.js';
 import { socketFits } from './ipc.js';
 import type { ServerChoice } from './launch.js';
 import * as look from './look.js';
+import { look as compare, manifestFile, readManifest, type Entry as Made, type Look } from './owned.js';
 import { claudeConfigDir, codexHome, stateDir, toolSocket } from './paths.js';
 import { claudeSocketDirs } from './peers.js';
 import { commit, foreign, id, join, name, own, path, release, render, say, stateName, type Known, type Text } from './redact.js';
@@ -24,12 +25,14 @@ export type Entry = { pid: number; harness: 'claude' | 'pi'; session?: string; l
 export type Settings = { file: string; managed: boolean; project: boolean; inbound?: string; denied: string[]; error?: true };
 /** Where a Codex window is connected: to one of agent-link's proxies, to another server, around agent-link, or that cannot be told. */
 export type Window = 'here' | 'elsewhere' | 'nowhere' | 'unknown';
+/** What `agent-link setup` has on record, against what is there now. Null: it has not run for this state directory. `error`: it cannot be told. */
+export type Setup = { made: { path: string; kind: Made['kind']; now?: Look; error?: string }[] } | { error: string } | null;
 export type Facts = {
   now: number; system: ReturnType<typeof look.system>; state: string; socket: string; socketSetting?: string; stateFolder?: ReturnType<typeof look.folder>;
   config: { value?: Configuration; error?: true }; admitted: Admission[]; build: { version: string; commit?: string; release: boolean; modified?: boolean; install: string };
   record?: { pid: number; socket?: string; seen: string };
   hello?: any; status?: any; endpoints: Endpoint[]; candidates: Candidate[]; mail: Mail[]; mailCut: boolean; using?: string[]; failed?: { code?: string; message: string };
-  service?: { file: string; program?: string; state?: string };
+  service?: { file: string; program?: string; state?: string }; setup: Setup;
   programs: { node: string; claude?: string; codex?: string };
   /** `unread`: files and folders of Claude Code that are there and could not be read. */
   claude: { config: string; registry: string; entries: Entry[]; other: Entry[]; unread: string[]; settings: Settings[] }; pi: Entry[];
@@ -62,7 +65,7 @@ export async function gather(): Promise<Facts> {
     now: Date.now(), system, state, socket, socketSetting: process.env.AGENT_LINK_SOCKET, stateFolder: look.folder(state), config, admitted, build: { version, ...look.build(), install: installRoot },
     ...(record && Number.isSafeInteger(record.pid) ? { record: { pid: record.pid, socket: record.sockets?.[0]?.path, seen: look.observe({ pid: record.pid, start: record.start }) } } : {}),
     hello: hello.value, status: status?.value, endpoints: endpoints?.value ?? [], candidates: candidates?.value ?? [], mail, mailCut, using: usage?.value?.using, failed: hello.error,
-    service: launchdJob(),
+    service: launchdJob(), setup: madeBySetup(state),
     programs: { node: process.execPath, claude: look.programs('claude')[0], codex: codexPath },
     pi: all.filter(e => e.harness === 'pi'),
     claude: { config: claudeHome, registry, entries, other, unread,
@@ -81,6 +84,13 @@ export async function gather(): Promise<Facts> {
     if (c.choice?.server === 'managed' && backend) { const s = await look.server(backend); c.server = s.error ? { error: s.error.message } : { version: s.value }; }
   }
   return facts;
+}
+const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
+export function madeBySetup(state: string): Setup {
+  try {
+    const manifest = readManifest(state); if (!manifest) return null;
+    return { made: manifest.entries.map(e => { try { return { path: e.path, kind: e.kind, now: compare(e) }; } catch (error) { return { path: e.path, kind: e.kind, error: reason(error) }; } }) };
+  } catch (error) { return { error: reason(error) }; }
 }
 /** Node's options that take the next word as their value when they have no `=` (from `node --help`, Node 22). Every other one is a switch. */
 const VALUED = new Set(`--debug-port -C --conditions -r --require --import --loader --experimental-loader --allow-fs-read --allow-fs-write --build-snapshot-config --cpu-prof-dir --cpu-prof-interval --cpu-prof-name
@@ -368,10 +378,29 @@ function exchange(f: Facts): Finding[] {
     : { code: 'NO_MATCH_YET', level: 'info', title: say`no matched request and reply yet between the sessions that are open now, so nothing here proves that they can talk`, action: say`agent-link test <session> <session> (it uses a few model turns)`, verify: say`it ends with "Two-way messaging verified"` }];
 }
 
+const MADE = { directory: 'the folder', file: 'the file', link: 'the link to the instructions', block: 'the agent-link entry in' };
+function setup(f: Facts): Finding[] {
+  const s = f.setup, preview = say`agent-link setup --dry-run shows it and changes nothing`;
+  if (!s) return [{ code: 'SETUP_NOT_RUN', level: 'info', title: say`agent-link setup has not run for this state directory. It would link the instructions for the agents that it finds, and turn Grok off for a new install. Messages work without it`, action: say`if you want that, run agent-link setup. It shows its plan and asks first`, verify: preview }];
+  if ('error' in s) {
+    // The words after the file's name are agent-link's own; any other error may name anything.
+    const file = manifestFile(f.state), why = s.error.startsWith(`${file} `) ? own(s.error.slice(file.length + 1).replace(/; nothing was changed$/, '')) : foreign(s.error);
+    return [{ code: 'SETUP_UNREADABLE', level: 'unknown', title: say`what agent-link setup made cannot be told: ${path(file)} ${why}`, action: say`look at that file. agent-link setup and uninstall stop at it too`, verify: AGAIN }];
+  }
+  const out = s.made.flatMap(({ path: at, kind, now, error }): Finding[] => {
+    const what = say`${own(MADE[kind])} ${path(at)}`;
+    if (error !== undefined) return [{ code: 'SETUP_NOT_COMPARED', level: 'unknown', title: say`${what}, which agent-link setup made, cannot be looked at: ${foreign(error)}` }];
+    if (now === 'gone') return [{ code: 'SETUP_GONE', level: 'warn', title: say`${what}, which agent-link setup made, is gone`, action: say`run agent-link setup${own(kind === 'block' ? ' --codex-config' : '')}. It makes it again if it is still needed, and shows its plan first`, verify: AGAIN }];
+    if (now === 'changed') return [{ code: 'SETUP_CHANGED', level: 'info', title: say`${what} is not as agent-link setup made it, or cannot be read. Setup and uninstall leave it as it is`, action: say`nothing, if you changed it. To get setup's own back, ${own(kind === 'block' ? 'take the entry out' : 'move it away')} and run agent-link setup${own(kind === 'block' ? ' --codex-config' : '')}`, verify: AGAIN }];
+    return [];
+  });
+  return out.length ? out : [{ code: 'SETUP_AS_MADE', level: 'ok', title: say`what agent-link setup made is as it made it` }];
+}
+
 /** Each one judges by itself. To add one, add a line. */
 export const CHECKS: { name: string; run: (f: Facts) => Finding[] | Promise<Finding[]> }[] = [
   { name: 'computer', run: computer }, { name: 'daemon', run: daemon }, { name: 'agents', run: agents }, { name: 'claude', run: claude },
-  { name: 'codex', run: codex }, { name: 'messages', run: mail }, { name: 'exchange', run: exchange },
+  { name: 'codex', run: codex }, { name: 'messages', run: mail }, { name: 'exchange', run: exchange }, { name: 'setup', run: setup },
 ];
 /** What nobody can see from outside the sessions without asking a model. */
 export const NOT_VISIBLE: Text[] = [

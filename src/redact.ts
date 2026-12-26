@@ -31,7 +31,7 @@ export type Known = {
 export const stateName = (env: NodeJS.ProcessEnv) => env.AGENT_LINK_STATE === undefined ? '~/.local/state/agent-link' : '$AGENT_LINK_STATE';
 const PROGRAMS = /^\/(?:usr\/(?:local\/)?|opt\/homebrew\/|)bin\/(?:node|codex|claude)$/, SOCKETS = /^(?:\/private)?\/(?:tmp|run\/user\/\d+)\/cc-socks(?:-\d+)?$/;
 /** agent-link's own files in its folders. Anything else there is only `…`. */
-const FILES = /^\/(?:tools\.sock|codex\.sock|daemon\.json|daemon\.log|agentlinkd\.log|errors\.log|config\.json|codex-server\.log|config\.toml|settings\.json|sessions)$/;
+const FILES = /^\/(?:tools\.sock|codex\.sock|daemon\.json|daemon\.log|agentlinkd\.log|errors\.log|config\.json|setup\.json|codex-server\.log|config\.toml|settings\.json|sessions)$/;
 const inside = (file: string, folder: string) => folder !== '/' && (file === folder || file.startsWith(folder + '/'));
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
