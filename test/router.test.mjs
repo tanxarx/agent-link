@@ -1,6 +1,7 @@
 // Owners: observable routing, persistence and correlation at the public Router/Store boundary.
 // Credible failures: name-first routing, transaction gaps, generation drift and reply races.
 // No adapter/transport assertions here; those have separate boundary owners.
+import './sockets.cjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';

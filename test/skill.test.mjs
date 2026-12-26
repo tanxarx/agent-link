@@ -1,6 +1,7 @@
 // Boundary owner: skills/agent-link/SKILL.md frontmatter must be valid YAML, because strict loaders (Codex)
 // drop a skill whose frontmatter fails to parse. A plain (unquoted) scalar may not contain ": " or " #".
 // The text itself must work on any computer: no path, state directory or other skill of the maintainer's.
+import './sockets.cjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';

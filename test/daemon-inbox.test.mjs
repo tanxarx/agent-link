@@ -1,6 +1,7 @@
 // Owner: pull delivery through the daemon's tool socket. A busy Codex thread (no steering, no goal) reads its
 // waiting messages with `inbox`; what it read is never pushed into its conversation afterwards, and a request
 // read this way is answered with `reply`.
+import './sockets.cjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';

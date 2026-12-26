@@ -81,7 +81,11 @@ without losing settings or messages, and each agent that receives a request is t
   findings are fixed, not filed. If this budget is spent with blockers open: stop, push nothing, report.
 - Direction for F15-F17: decide by what a unit refers to, one small function per service manager with a table of cases as its test, and "cannot
   tell" counts as "would restart" for a unit that mentions agent-link (`src/services.ts`). F4, F10: one comparison for the preview, for the last look under
-  the daemon's lock and for the final report. F18: no limit. Also: no test may use Claude's shared socket folder in /tmp (`test/sockets.mjs`).
+  the daemon's lock and for the final report. F18: no limit. Also: no test may use Claude's shared socket folder in /tmp (`test/sockets.cjs`).
+- Incident, found by `test/sockets.cjs` and ended by it: with `CODEX_HOME` set in the builder's shell, `87e1eda` made one worker test's daemon use the owner's
+  real Codex background server. Four full runs (15:49, 15:56, 16:12 and 16:23 on 2026-12-26) each opened one real session there with one model turn
+  ("READY", about 21,000 tokens, no tool used). They are in `~/.codex/sessions/2026/12/26` with a working folder under `.build/runtime/sp-…`; nothing was
+  deleted. Tests now drop such settings, and refuse any connection to or write in the real agents' folders.
 - Next: these repairs, all checks, `build-review --verify`, Finish, push, pull request to `main`, CI, connector.
 
 ## Earlier finish: incomplete (2026-12-26)

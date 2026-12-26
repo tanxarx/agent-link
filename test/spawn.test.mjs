@@ -2,6 +2,7 @@
 // server via AGENT_LINK_TMUX), the real CLI and process tree; a fake app-server behind the proxy and a fake `codex` TUI.
 // Catches: binding by anything but pid ancestry, half-spawned leftovers, scope text from the caller, name drift,
 // kill that leaves commands running, and silent worker states.
+import './sockets.cjs';
 import { cases } from '../.github/partition.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';

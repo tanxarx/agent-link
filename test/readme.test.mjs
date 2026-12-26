@@ -3,6 +3,7 @@
 // Catches: a step that needs the maintainer's machine, a state path the daemon does not default to, settings that turn
 // Claude off, an install that touches what is already there, and a Claude-first example that nobody has to answer.
 // The daemon, CLI, templates and launcher are real, and what the text asks the reader to do by hand is done by the test; `codex` only records how it was called (no TUI, no model).
+import './sockets.cjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';

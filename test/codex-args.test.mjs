@@ -1,5 +1,6 @@
 // Boundary owner: which `codex` command lines are linked and where the link options go: src/codex-args.ts, and the zsh
 // launcher generated from it. Every row runs in both, so the two cannot drift apart.
+import './sockets.cjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

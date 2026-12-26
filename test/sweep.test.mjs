@@ -5,6 +5,7 @@
 // another order; a second job for one recipient; a whole-queue read when no head needs it; a deadline judged by one clock
 // reading for the whole pass. The delivery code itself is owned by router.test.mjs and wake.test.mjs.
 // Offline: stand-in adapters, a controlled clock, private temporary databases, no wall-clock thresholds.
+import './sockets.cjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';

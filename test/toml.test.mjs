@@ -1,5 +1,6 @@
 // Boundary owner: which keys and tables a TOML text has (src/toml.ts), as setup and uninstall rely on it for Codex's config.toml.
 // Catches: an entry that is missed because it is written another way, and one that is seen where there is only text.
+import './sockets.cjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { tomlKeys } from '../dist/toml.js';

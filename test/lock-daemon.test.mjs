@@ -1,6 +1,7 @@
 // Boundary owner: the real daemon process's lock against a failing `ps` (a failing `ps` first on PATH; no test switch).
 // Linux needs no `ps`: there the daemon reads /proc, so the same failure changes nothing.
 // Catches: a second daemon reading "ps failed" as "the first daemon is gone" and removing its lock and sockets.
+import './sockets.cjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFile, execFileSync } from 'node:child_process';

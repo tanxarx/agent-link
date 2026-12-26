@@ -51,7 +51,7 @@ it to its own branch if it has to move.
 | The Codex proxy, joining, delivery, activity | [`src/codex.ts`](src/codex.ts) |
 | Mailbox, routing, MCP tools, owner API | [`src/store.ts`](src/store.ts), [`src/router.ts`](src/router.ts), [`src/mcp.ts`](src/mcp.ts), [owner API](docs/owner-api.md) |
 | `agent-link codex`, its argument rules, and the Codex server it owns | [`src/launch.ts`](src/launch.ts), [`src/codex-args.ts`](src/codex-args.ts), [`src/codex-server.ts`](src/codex-server.ts), [`src/codex-keeper.ts`](src/codex-keeper.ts), [launcher](docs/launcher.md) |
-| `agent-link setup` and `uninstall` | [`src/setup.ts`](src/setup.ts), [`src/uninstall.ts`](src/uninstall.ts), [`src/found.ts`](src/found.ts) (reads only), [`src/owned.ts`](src/owned.ts) (the only code that changes or removes), [setup](docs/setup.md); `node scripts/check-codex-entry.mjs` tries the entry on the real Codex |
+| `agent-link setup` and `uninstall` | [`src/setup.ts`](src/setup.ts), [`src/uninstall.ts`](src/uninstall.ts), [`src/found.ts`](src/found.ts) and [`src/services.ts`](src/services.ts) (read only), [`src/owned.ts`](src/owned.ts) (the only code that changes or removes), [setup](docs/setup.md); `node scripts/check-codex-entry.mjs` tries the entry on the real Codex |
 | The zsh launcher and install templates | [`src/install.ts`](src/install.ts), [launcher](docs/launcher.md) |
 | Spawned Codex workers | [`src/spawn.ts`](src/spawn.ts), [`src/workers.ts`](src/workers.ts), [spawn](docs/spawn.md) |
 
@@ -65,6 +65,9 @@ Run every check through the lane wrapper from the worktree, so it is logged as e
 ```sh
 ~/.claude/build-lane/bin/build-check tests -- bash -c 'npm run build && npm test'
 ```
+
+Every test file imports [`test/sockets.cjs`](test/sockets.cjs) first. It refuses writes, sockets and connections in `/tmp/cc-socks*`, where Claude Code keeps its
+own sockets, and in the agents' folders of your real home, for the test and the Node programs that it starts, and fails the file afterwards.
 
 Live checks drive real Codex TUIs and spend model turns. Run them from the worktree too: their scratch
 state goes under the current directory's `.build/`, and their TUIs open in `~/Projects`, a folder Codex

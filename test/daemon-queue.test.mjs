@@ -1,5 +1,6 @@
 // Canonical daemon scheduling owner: a withheld native probe must not lock later ticks.
 // Router-only coverage cannot enqueue new work behind the daemon's interval lock.
+import './sockets.cjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';

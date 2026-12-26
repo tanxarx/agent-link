@@ -3,6 +3,7 @@
 // Catches: a session refused for how its system writes a start time, places a socket or sets file modes; a Codex stub Claude
 // would take for dead; an answer matched to the wrong request; and a restart of the computer that leaves the daemon unable to
 // start, or two of them running. The router, proxy and stub tests cover each part's rules; they pass each other's formats by hand.
+import './sockets.cjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFile } from 'node:child_process';

@@ -6,6 +6,7 @@
 // Discovery, session loading and the leader connection are in-memory stand-ins on the adapter instance, so completion and
 // the next delivery share one event-loop turn; real discovery I/O would hide the loss. No Grok process starts here: the
 // real process topology belongs to grok.test.mjs.
+import './sockets.cjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';

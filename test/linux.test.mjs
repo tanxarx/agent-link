@@ -3,6 +3,7 @@
 // Catches: a running daemon taken for another process after the clock was set, or a dead one for running after a restart; a
 // socket in a folder Claude does not use; Node cutting a long path short; a refused spawn that left something behind.
 // test/messaging.test.mjs runs the whole thing on the real system.
+import './sockets.cjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';

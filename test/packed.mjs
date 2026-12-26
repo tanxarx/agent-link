@@ -6,6 +6,7 @@
 // Catches: files missing from the package, dependencies found only through a checkout around it (every module that is loaded
 // is recorded and must lie inside the install), commands that do nothing through npm's symlinks, and a daemon that cannot
 // start, refuse a second one, or stop. No Codex, Claude or model is involved.
+import './sockets.cjs';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';

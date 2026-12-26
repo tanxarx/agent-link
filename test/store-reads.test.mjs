@@ -2,6 +2,7 @@
 // history that callers used before, on the same data, and its query plan is checked on a large delivered history.
 // Catches: a read that drops or adds a row the old filter had, a changed order, a read that scans the whole history on
 // the tick, and an existing Grok token that no longer authenticates. No wall-clock thresholds.
+import './sockets.cjs';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

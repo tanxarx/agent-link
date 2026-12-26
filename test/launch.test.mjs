@@ -4,6 +4,7 @@
 // stopped while used or left behind, and an install that is moved off Codex's own server.
 // The CLI, daemon and server manager are real; test/fixtures/codex/codex stands in for Codex. The real one is checked by
 // scripts/live-launcher.mjs.
+import './sockets.cjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';

@@ -1,5 +1,6 @@
 // Queue owner: a slow native submission must not stop unrelated sessions' delivery.
 // Router policy tests use immediate adapters, so cannot detect sequential-await regressions.
+import './sockets.cjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Store } from '../dist/store.js';
