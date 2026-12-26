@@ -65,3 +65,5 @@ and how to check that it worked; `status` counts real agents; `restart`, `logs` 
   step 4's read-only function in `gather` (add a field to `Facts`), and add `{ name: 'setup', run: setup }` to `CHECKS`. New codes go in
   `docs/troubleshooting.md` (a test checks that). Nothing about their manifest is assumed here.
 - `restart` refuses while a message is queued, because a session has to join again after a restart and a queued message for it can fail then.
+- Review 1 blocked with F1 to F11. All were right and are fixed, each with a regression case in `test/doctor.test.mjs`. For F10 (two Claude sessions
+  in `test`) the example stays as it is: they get the warning and both texts, and the result is "not verified", because agent-link is not on their way.
