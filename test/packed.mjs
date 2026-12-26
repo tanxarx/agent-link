@@ -57,9 +57,8 @@ register('data:text/javascript,' + encodeURIComponent('import { appendFileSync }
   env = { PATH: `${join(prefix, 'bin')}:${dirname(process.execPath)}:${PATH}`, HOME: home, TMPDIR: join(dir, 't'), LANG: 'en_US.UTF-8',
     npm_config_prefix: prefix, npm_config_cache: join(dir, 'cache'), npm_config_update_notifier: 'false', GIT_CONFIG_GLOBAL: '/dev/null' };
 });
-after(() => {
-  const record = join(state, 'daemon.json');
-  if (existsSync(record)) try { process.kill(JSON.parse(readFileSync(record, 'utf8')).pid, 'SIGTERM'); } catch {}
+after(async () => {
+  if (existsSync(join(prefix, 'bin/agent-link'))) await run('agent-link', ['stop', '--force'], { env: { ...env, NODE_OPTIONS: '' } });
   rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 

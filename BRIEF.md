@@ -69,6 +69,8 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
 - Resumed 2026-12-26 with one more repair budget. The orchestrating session gave the direction first; the owner confirmed it afterwards,
   having read that step 3 was incomplete, in words the orchestrating session passed on: "cool, keep going, use more sub agents if needed".
   Scope: F12, F13, F14, F15, F16, F1. If it is spent with blockers open: stop, and it goes to the owner.
+- Basis for example 8: the owner's plan itself puts agent-link's state in the home (`agent-link-release-plan.md`, step 1: "the existing
+  default `~/.local/state/agent-link`"). Example 8 follows from that; it gives no permission that the plan does not.
 - Issue #36 is being fixed elsewhere (`fix/forward-retry`), so this stack leaves it alone. Steps 4 to 6 build on this one side by side:
   what they need from the launcher is an exported function or an owner-API call, listed in `docs/launcher.md`.
 - How the rule is made visible in `src/codex-server.ts`: one function ends a process (a child by its handle, else one pid whose start

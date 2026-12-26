@@ -25,7 +25,7 @@ try {
     if (id !== undefined && id !== '--force') throw new Error(`unknown stop option: ${id}`);
     const { pid, servers, cut, kept } = await stopDaemon(stateDir(), id === '--force');
     if (cut.length) console.log(`Cut off:\n  ${cut.join('\n  ')}`);
-    for (const p of kept) console.error(`agent-link: left the Codex server with process ${p} alone: it did not end, or it could not be identified for certain.`);
+    for (const p of kept) console.error(`agent-link: left alone: ${p}`);
     console.log(pid ? `Stopped the agent-link daemon (process ${pid}). Messages are kept in ${stateDir()}.` : `No agent-link daemon is running for ${stateDir()}.`);
     if (servers) console.log(`Stopped ${servers} Codex server${servers > 1 ? 's' : ''} that agent-link had started. Codex keeps the sessions: open one again with agent-link codex resume.`);
   }

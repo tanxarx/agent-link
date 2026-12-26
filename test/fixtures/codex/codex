@@ -6,14 +6,14 @@
 // FAKE_WORKING=1: that thread runs a turn · FAKE_TUI_HOLD: a file; the TUI connects and stays until it is gone.
 import { appendFileSync, existsSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { connect as reach, createServer } from 'node:net';
 const argv = process.argv.slice(2), { env } = process, version = env.FAKE_VERSION ?? '0.180.0';
 if (argv.join(' ') === '--version') { console.log(`codex-cli ${version}`); process.exit(0); }
 const kind = env.FAKE_NAME === 'claude' ? 'claude' : env.FAKE_NAME === 'background' ? 'background' : argv[0] === 'app-server' ? (argv[1] === 'daemon' ? 'daemon' : 'server') : argv[0] === 'mcp' ? 'mcp' : 'codex';
 const ids = ['CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'PI_SESSION_ID', 'SUPERSET_TERMINAL_ID', 'PARADEV_PANE_ID', 'MARK', 'AGENT_LINK_CODEX_PROBE'];
-appendFileSync(env.FAKE_LOG, JSON.stringify({ kind, argv, pid: process.pid, ppid: process.ppid, cwd: process.cwd(), env: Object.fromEntries(ids.filter(k => k in env).map(k => [k, env[k]])) }) + '\n');
+appendFileSync(env.FAKE_LOG, JSON.stringify({ kind, argv, pid: process.pid, start: /server|background/.test(kind) ? execFileSync('ps', ['-o', 'lstart=', '-p', String(process.pid)], { encoding: 'utf8', env: { ...env, TZ: 'UTC', LC_ALL: 'C' } }).trim() : undefined, ppid: process.ppid, cwd: process.cwd(), env: Object.fromEntries(ids.filter(k => k in env).map(k => [k, env[k]])) }) + '\n');
 if (kind === 'mcp') {
   if (env.FAKE_ENTRY === 'broken') { console.error('Error: failed to load bootstrap configuration'); process.exit(1); }
   if (argv[1] === 'get' && !env.FAKE_ENTRY) { console.error("Error: No MCP server named 'agent-link' found."); process.exit(1); }

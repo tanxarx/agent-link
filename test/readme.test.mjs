@@ -12,6 +12,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Store } from '../dist/store.js';
 import { Router } from '../dist/router.js';
 import { blocks, section } from './docs.mjs';
+import { endOwn, signalOwn } from './own.mjs';
 
 const readme = readFileSync('README.md', 'utf8');
 const setup = section('README.md', '## First setup on macOS');
@@ -51,9 +52,9 @@ FAKE_NAME=${name} exec node '${resolve('test/fixtures/codex/codex')}' "$@"\n`);
   const state = join(home, '.local', 'state', 'agent-link');
   const daemon = () => { try { return JSON.parse(readFileSync(join(state, 'daemon.json'), 'utf8')).pid; } catch { return undefined; } };
   t.after(async () => {
-    for (const c of existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : []) if (c.kind === 'background') try { process.kill(c.pid, 'SIGKILL'); } catch {}
+    for (const c of existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : []) if (c.kind === 'background') endOwn([c]);
     const pid = daemon();
-    if (pid) { try { process.kill(pid, 'SIGTERM'); } catch {} for (let i = 0; i < 100 && daemon(); i++) await sleep(50); }
+    if (pid) { try { signalOwn(JSON.parse(readFileSync(join(state, 'daemon.json'), 'utf8')), 'SIGTERM'); } catch {} for (let i = 0; i < 100 && daemon(); i++) await sleep(50); }
     rmSync(home, { recursive: true, force: true });
   });
   return { home, checkout, state, env, daemon,

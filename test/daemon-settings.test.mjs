@@ -123,3 +123,10 @@ test('owner module: OWNER_METHODS is still exported, and tested() without a path
     { encoding: 'utf8', env: { ...process.env, AGENT_LINK_STATE: dir } }));
   assert.deepEqual(out, { same: true, codex: '0.999.1', explicit: '0.999.1' });
 });
+
+test('settings: with Codex off, a long state directory works with a short socket of its own; with Codex on it is refused', async t => {
+  const dir = state(t), long = join(dir, 'x'.repeat(90)); mkdirSync(long, { mode: 0o700 }); const socket = join(dir, 't.sock');
+  await assert.rejects(startDaemon({ state: long, socket, tickMs: false }), { code: 'SOCKET_PATH_TOO_LONG' });
+  writeFileSync(join(long, 'config.json'), JSON.stringify({ codex: false, peers: false, grok: false }));
+  const d = await startDaemon({ state: long, socket, tickMs: false }); await d.close();
+});

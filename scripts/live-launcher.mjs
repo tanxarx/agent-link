@@ -11,6 +11,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import { observe } from '../dist/identity.js';
 import { call } from '../dist/ipc.js';
+import { signalOwn } from '../test/own.mjs';
 
 const signIn = process.argv.includes('--sign-in');
 const real = realpathSync(process.env.CODEX_BIN ?? join(homedir(), '.local/bin/codex'));
@@ -36,7 +37,9 @@ async function until(what, f, ms = 30_000) {
 const owner = (method, args = {}) => call(join(state, 'tools.sock'), { ...args, method });
 const joined = async () => (await owner('list')).filter(e => e.harness === 'codex');
 const servers = async () => (await owner('status')).codex_servers;
-const daemonPid = () => JSON.parse(readFileSync(join(state, 'daemon.json'), 'utf8')).pid;
+const read = f => { try { return JSON.parse(readFileSync(join(state, f), 'utf8')); } catch { return {}; } };
+/** Ends the daemon, or the Codex server with this pid: only the process that this run's own records name. */
+const crash = pid => signalOwn(pid === undefined ? read('daemon.json') : read('codex-servers.json').servers.find(r => r.pid === pid), 'SIGKILL');
 const ours = () => execFileSync('ps', ['-axo', 'pid,command'], { encoding: 'utf8' }).split('\n').filter(l => l.includes(root + '/') && !l.includes('terminal.py'));
 
 const windows = [];
@@ -147,12 +150,12 @@ async function offline() {
   pass('resume brings back the same session with its history; fork makes a new one');
 
   // The server dies under two TUIs, then the daemon does.
-  process.kill(one.pid, 'SIGKILL');
+  crash(one.pid);
   const two = await until('a new server with both TUIs', async () => { const s = (await servers()).find(s => s.version === version); return s?.pid && s.pid !== one.pid && s.linked === 2 && s; }, 60_000);
   await until('both rejoined', async () => (await joined()).length === 2, 60_000);
   await b.enter('after the crash'); await until('a turn after the crash', () => asked(/after the crash/));
   pass('a killed server is started again, and both TUIs reconnect to their sessions', `pid ${one.pid} -> ${two.pid}`);
-  process.kill(daemonPid(), 'SIGKILL'); await sleep(500);
+  crash(); await sleep(500);
   const c = open('c', 'bash', project('pa'), 'agent-link codex "session c"');
   await until('the server taken over', async () => { const s = (await servers()).find(s => s.version === version); return s?.pid === two.pid && s.linked === 3; }, 60_000); await until('three joined', async () => (await joined()).length === 3, 60_000);
   pass('after a killed daemon, the next launch starts one that takes over the same server; open TUIs rejoin');
@@ -164,7 +167,7 @@ async function offline() {
   assert.deepEqual(readdirSync(state).filter(f => /^(up|cx)-/.test(f)), []); assert.equal(ours().filter(l => /app-server|dist\/mcp\.js/.test(l)).length, 0);
   pass('the server stops by itself after its last window closed', `${Math.round((Date.now() - closed) / 1000)} s`);
   const d = open('d', 'zsh', project('pa'), 'agent-link codex "session d"'); await until('its turn', () => asked(/session d/));
-  process.kill(daemonPid(), 'SIGKILL'); await d.close(); const alone = Date.now();
+  crash(); await d.close(); const alone = Date.now();
   await until('nothing left without a daemon', () => !ours().length, 150_000);
   pass('a killed daemon that nobody replaces: its server still ends after the windows close', `${Math.round((Date.now() - alone) / 1000)} s`);
 }
@@ -201,7 +204,7 @@ try {
   let stopped; for (let i = 0; i < 20 && !stopped; i++) try { stopped = execFileSync(join(bin, 'agent-link'), ['stop'], { env, encoding: 'utf8', stdio: 'pipe' }).trim(); } catch (e) { stopped = undefined; if (i === 19) console.log(String(e.stderr ?? e)); await sleep(500); }
   if (stopped) console.log(stopped);
   else { // only what this run's own records name
-    process.exitCode = 1; const read = f => { try { return JSON.parse(readFileSync(join(state, f), 'utf8')); } catch { return {}; } };
+    process.exitCode = 1;
     for (const p of [read('daemon.json'), ...(read('codex-servers.json').servers ?? [])]) if (p.pid && observe(p) === 'same') process.kill(p.pid, 'SIGTERM');
   }
   model.close(); model.closeAllConnections?.();

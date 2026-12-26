@@ -25,7 +25,8 @@ Any failure prints its reason and `Codex was not opened`, and returns 1. It neve
 The owned server gets the environment of the terminal that started it, without session and pane IDs. Its log is
 `<state>/codex-server.log`. Running ones are recorded in `<state>/codex-servers.json`, without their environment, and listed in
 `agent-link status` (`codex_servers`). One ends when its windows are closed and Codex has unloaded its sessions, about a minute
-after the last window closes. If it dies, the next reconnecting terminal starts it again. A daemon that ends leaves a server in
+after the last window closes. If it dies, the next reconnecting terminal starts it again (after a
+daemon was replaced and until the next launch, with that daemon's environment). A daemon that ends leaves a server in
 use running for the next daemon to take over. If none comes, a small helper (`src/codex-reaper.ts`) ends the server once Codex has
 unloaded its sessions. `agent-link stop` refuses while a linked session is open; `--force` cuts it
 off. agent-link ends a process only if it started it, or if the recorded pid has the recorded start time at that moment, and never its

@@ -44,9 +44,10 @@ export async function startDaemon(settings: DaemonSettings = {}) {
   const limits = { ...DEFAULT_LIMITS, ...settings.limits };
   const cadence = settings.tickMs, tickMs = cadence ?? 300;
   const admitted = settings.admitted ?? admittedFile(dir);
-  socketFits(socket); socketFits(join(dir, 'codex.sock'));
+  socketFits(socket);
   await privateDirectory(dir);
   const config = await configuration(dir);
+  if (config.codex !== false) socketFits(join(dir, 'codex.sock'));
   const lock = await acquireLock(dir);
   let store: Store | undefined; let router: Router | undefined;
   let peers: Peers | undefined; let stubs: Stubs | undefined; let codex: Codex | undefined; let grok: Grok | undefined;

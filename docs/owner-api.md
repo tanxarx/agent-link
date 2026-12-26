@@ -120,7 +120,7 @@ and its Codex servers (`servers`: how many) end right after the answer; otherwis
 `{"method":"codex.serve","bin","version","home","env","pid"}` is for `agent-link codex`: it starts or reuses the owned server for that
 Codex program, version and `CODEX_HOME`, and returns `{proxy}`. `pid` is the launcher, which
 becomes the Codex window. `env` stays in memory. Errors: `UNTESTED_VERSION`,
-`CODEX_SERVER_FAILED`, `CODEX_SERVER_UNCLEAR`, `CODEX_SERVER_MISMATCH`, `SOCKET_PATH_TOO_LONG`, `CODEX_DISABLED`.
+`CODEX_SERVER_FAILED`, `CODEX_SERVER_UNCLEAR`, `CODEX_SERVER_MISMATCH`, `CODEX_RECORD_UNREADABLE`, `SOCKET_PATH_TOO_LONG`, `CODEX_DISABLED`.
 
 ## Subscribe
 

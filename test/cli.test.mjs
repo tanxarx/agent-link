@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFile, execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { readStart } from '../dist/identity.js';
@@ -94,7 +94,7 @@ test('CLI: a daemon from before the daemon.stop method is stopped only with --fo
   const gone = new Promise(r => old.once('exit', (code, signal) => r(signal)));
   t.after(async () => { old.kill('SIGKILL'); await gone; rmSync(state, { recursive: true }); });
   for (let i = 0; i < 200 && !existsSync(socket); i++) await sleep(25);
-  writeFileSync(join(state, 'daemon.json'), JSON.stringify({ pid: old.pid, start: readStart(old.pid), owner: 'x', sockets: [{ path: socket, inode: 1 }] }));
+  writeFileSync(join(state, 'daemon.json'), JSON.stringify({ pid: old.pid, start: readStart(old.pid), owner: 'x', sockets: [{ path: socket, inode: lstatSync(socket).ino }] }));
   // It cannot say which windows are open, so that counts as in use, and the way through is named.
   await assert.rejects(stopDaemon(state), e => /in use:\n  the daemon \(process \d+\) is from an older agent-link and cannot say which Codex windows are open\nClose it and try again, or cut it off with agent-link stop --force/.test(e.message) && /launchctl kickstart -k/.test(e.message));
   assert.equal(old.signalCode, null);
