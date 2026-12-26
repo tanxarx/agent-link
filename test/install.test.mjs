@@ -5,6 +5,7 @@
 // Fixture executables stand in for Codex and `agent-link ensure`; this proves argv, not live
 // resume/fork behaviour, which the parent checks against real Codex.
 import './sockets.cjs';
+import './codex-home.mjs';
 import { cases } from '../.github/partition.mjs';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';

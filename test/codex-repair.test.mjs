@@ -3,6 +3,7 @@
 // Catches: anything merged or deployed without every gate, a gate the worker can change or run code past, a deploy of anything
 // but the proven merge, over a working session or from an unclean checkout, a bad deploy left in place.
 import './sockets.cjs';
+import './codex-home.mjs';
 import { after, before } from 'node:test';
 import { cases } from '../.github/partition.mjs';
 import assert from 'node:assert/strict';

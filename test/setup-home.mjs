@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { call } from '../dist/ipc.js';
+import { ownCodexHome } from './codex-home.mjs';
 import { endOwn } from './own.mjs';
 
 /** Everything below a folder: links with their target, files with their mode and content. `but`: paths to leave out. */
@@ -33,7 +34,7 @@ export function makeHome(t, { agents = ['codex', 'claude'] } = {}) {
   const env = { HOME: home, TMPDIR: join(dir, 't'), PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, GUARD_ROOT: dir, NODE_OPTIONS: `--import=${JSON.stringify(resolve('test/guard.mjs'))}`, ...(fits ? {} : { AGENT_LINK_STATE: state }) };
   /** The command of an install (`root`), as its own program. `say`: what a person types on a terminal is not covered here. */
   const run = (args, { root = resolve('.'), cwd = home, ...extra } = {}) => new Promise(done => {
-    const p = spawn(process.execPath, [join(root, 'dist', 'cli.js'), ...args], { cwd, env: { ...env, ...extra }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(process.execPath, [join(root, 'dist', 'cli.js'), ...args], { cwd, env: ownCodexHome({ ...env, ...extra }, cwd), stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '', err = ''; p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { err += d; });
     p.on('exit', status => done({ status, out, err, all: out + err }));
   });

@@ -52,9 +52,9 @@ agent-link uninstall
 ```
 
 1. If a LaunchAgent, or on Linux a systemd user unit, starts the daemon on this state directory, it would start it again at once. Uninstall names it, its file
-   and the commands that remove it, changes nothing and ends with 1. Run it again afterwards. It never calls the service manager itself. A unit that
-   mentions agent-link, but does not say for certain what it starts or on which state directory (a variable, a script, settings from another file), counts
-   as one that does, and uninstall says why. Looked at are `~/Library/LaunchAgents` and the user units in `~/.config/systemd/user` and
+   and the commands that remove it, changes nothing and ends with 1. Run it again afterwards. It never calls the service manager itself. Uninstall
+   believes a service only in the plain form that agent-link writes: a direct command, one literal state directory, no `HOME` of its own. Any other that
+   names agent-link or its daemon has to go first as well, also one that never starts the daemon: a wrong guess could cost you your messages. Looked at are `~/Library/LaunchAgents` and the user units in `~/.config/systemd/user` and
    `~/.local/share/systemd/user`; something else that starts the daemon, such as a login item or cron, is not found.
 2. It stops the daemon, if it is this install's. While a linked Codex is open it refuses, unless you add `--force`.
 3. It removes what setup made and nobody changed. It takes its entry out of Codex's `config.toml` and leaves the rest of that file as it is. If a

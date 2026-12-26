@@ -107,6 +107,7 @@ without losing settings or messages, and each agent that receives a request is t
   (3) the guard resolves links as `test/guard.mjs` does (F23). F19 is the direction for F15-F17 taken literally (a job that only copies the daemon's file refers to it):
   the owner accepts it, or example 4 has to say so.
 - Resumed on D1-D3, last round. Stages: services, copies, guard, checks, full review, sort its findings, Finish, push, pull request, CI, connector.
+  Done: services (`src/services.ts`), copies, guard (`test/real.cjs`, `test/codex-home.mjs`). `ex8` replaces `ex4`. Next: checks, full review.
   A systemd unit that sets the state directory twice is "not plain", as the orchestrating session listed it; so "the last setting counts" has no case left.
 
 ## Earlier finish: incomplete (2026-12-26)

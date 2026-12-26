@@ -2,6 +2,7 @@
 // Independent from router policy tests: catches attachment confusion, human-input contamination,
 // swallowed native requests, and permission overrides.
 import './sockets.cjs';
+import './codex-home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';

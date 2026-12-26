@@ -2,6 +2,7 @@
 // plain form that agent-link writes is believed. Catches: a unit that starts the daemon and is not seen, one that is read as naming another state
 // directory than it uses, and an unrelated one that the user would be told to remove.
 import './sockets.cjs';
+import './codex-home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';

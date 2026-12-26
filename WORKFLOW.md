@@ -68,6 +68,7 @@ Run every check through the lane wrapper from the worktree, so it is logged as e
 
 Every test file imports [`test/sockets.cjs`](test/sockets.cjs) first. It refuses writes, sockets and connections in `/tmp/cc-socks*`, where Claude Code keeps its
 own sockets, and in the agents' folders of your real home, for the test and the Node programs that it starts, and fails the file afterwards.
+A file that starts a daemon or Codex also imports [`test/codex-home.mjs`](test/codex-home.mjs), which refuses a Codex home that is not a test's own.
 
 Live checks drive real Codex TUIs and spend model turns. Run them from the worktree too: their scratch
 state goes under the current directory's `.build/`, and their TUIs open in `~/Projects`, a folder Codex

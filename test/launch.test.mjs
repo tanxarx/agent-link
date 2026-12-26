@@ -5,6 +5,7 @@
 // The CLI, daemon and server manager are real; test/fixtures/codex/codex stands in for Codex. The real one is checked by
 // scripts/live-launcher.mjs.
 import './sockets.cjs';
+import { ownCodexHome } from './codex-home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -38,7 +39,7 @@ function setup(t, config = { peers: false, grok: false }) {
   const log = join(dir, 'log'), env = { HOME: dir, PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, AGENT_LINK_STATE: state, FAKE_LOG: log };
   const calls = kind => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : []).filter(c => !kind || c.kind === kind);
   const run = (line, extra = {}, shell = ['/bin/bash', '--norc', '--noprofile'], cwd = work) => new Promise(done => {
-    const p = spawn(shell[0], [...shell.slice(1), '-c', line], { cwd, env: { ...env, ...extra }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(shell[0], [...shell.slice(1), '-c', line], { cwd, env: ownCodexHome({ ...env, ...extra }, cwd), stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '', err = ''; p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { err += d; });
     p.on('exit', (status, signal) => done({ status, signal, out, err }));
   });

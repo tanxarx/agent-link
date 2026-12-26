@@ -8,12 +8,12 @@ const { syncBuiltinESMExports } = require('node:module');
 const net = require('node:net');
 const { userInfo } = require('node:os');
 const { join, resolve } = require('node:path');
-const { fileURLToPath } = require('node:url');
+const { leads } = require('./real.cjs');
 
 const { appendFileSync, existsSync, readFileSync, rmSync } = fs, home = userInfo().homedir;
 const mine = process.env.AGENT_LINK_TEST_REFUSED === undefined, log = process.env.AGENT_LINK_TEST_REFUSED ??= resolve(`.build/refused-${process.pid}`);
-const shared = path => { const at = resolve(path instanceof URL ? fileURLToPath(path) : String(path)); return /^(\/private)?\/tmp\/cc-socks/.test(at) || ['.claude', '.codex', '.agents', '.grok', '.local/state/agent-link'].some(d => (at + '/').startsWith(join(home, d) + '/')); };
-const check = (name, path) => { if (typeof path === 'number' || path === undefined || !shared(path)) return; appendFileSync(log, `${name} ${path}\n`); throw new Error(`TEST: ${name} in a folder that is not the test's: ${path}`); };
+const refused = at => /^(\/private)?\/tmp\/cc-socks/.test(at) || ['.claude', '.codex', '.agents', '.grok', '.local/state/agent-link'].some(d => (at + '/').startsWith(join(home, d) + '/'));
+const check = (name, path) => { if (typeof path === 'number' || path === undefined || !refused(leads(name, path))) return; appendFileSync(log, `${name} ${path}\n`); throw new Error(`TEST: ${name} in a folder that is not the test's: ${path}`); };
 
 /** A stand-in with everything that hangs on the original. */
 const like = (was, made) => { for (const [key, d] of Object.entries(Object.getOwnPropertyDescriptors(was))) if (!['length', 'name', 'prototype'].includes(key)) Object.defineProperty(made, key, d); return made; };

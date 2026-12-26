@@ -3,6 +3,7 @@
 // two places, and a command that does nothing when npm starts it through a symlink.
 // test/packed.mjs installs the real tarball; CI runs that one in its own jobs.
 import './sockets.cjs';
+import './codex-home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';

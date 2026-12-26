@@ -3,6 +3,7 @@
 // explicit resolution. Existing router/CLI tests do not exercise these wire contracts.
 // Native refusal diagnostics are exercised through real registry/socket/process facts.
 import './sockets.cjs';
+import './codex-home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, writeFile, rm, chmod } from 'node:fs/promises';

@@ -3,6 +3,7 @@
 // Catches: binding by anything but pid ancestry, half-spawned leftovers, scope text from the caller, name drift,
 // kill that leaves commands running, and silent worker states.
 import './sockets.cjs';
+import { ownCodexHome, shortHome } from './codex-home.mjs';
 import { cases } from '../.github/partition.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -97,12 +98,12 @@ async function harness(t, { config = {}, scopes = {}, managed = false } = {}) {
   let backend = join(dir, 'app.sock');
   if (managed) {
     // Exercise the default backend path without binding the user's real control socket.
-    const home = await mkdtemp('/tmp/al-home-'), priorHome = process.env.HOME;
+    const made = shortHome(), home = made.dir, priorHome = process.env.HOME, priorCodex = process.env.CODEX_HOME;
     t.after(async () => {
       if (priorHome === undefined) delete process.env.HOME; else process.env.HOME = priorHome;
-      await rm(home, { recursive: true, force: true });
+      process.env.CODEX_HOME = priorCodex; made.remove();
     });
-    process.env.HOME = home;
+    process.env.HOME = home; delete process.env.CODEX_HOME;
     const control = join(home, '.codex', 'app-server-control');
     await mkdir(control, { recursive: true });
     backend = join(control, 'app-server-control.sock');
@@ -116,12 +117,12 @@ async function harness(t, { config = {}, scopes = {}, managed = false } = {}) {
     scopes: scopeDir, workers: { notify_owner: false, ...config } }));
   const prior = { state: process.env.AGENT_LINK_STATE, socket: process.env.AGENT_LINK_SOCKET };
   process.env.AGENT_LINK_STATE = dir; process.env.AGENT_LINK_SOCKET = join(dir, 'tools.sock');
-  const daemon = await startDaemon();
+  ownCodexHome(); const daemon = await startDaemon();
   const tmuxSocket = join(dir, 'tmux.sock');
   const env = { ...process.env, AGENT_LINK_STATE: dir, AGENT_LINK_SOCKET: join(dir, 'tools.sock'), AGENT_LINK_TMUX: tmuxSocket,
     PATH: `${fixtures}:${process.env.PATH}`, FAKE_CODEX_LOG: log };
-  const start = (args, extra = {}) => spawn(process.execPath, ['dist/cli.js', ...args], { env: { ...env, ...extra }, stdio: ['ignore', 'pipe', 'pipe'] });
-  const cli = (args, extra = {}) => new Promise(done => execFile(process.execPath, ['dist/cli.js', ...args], { env: { ...env, ...extra }, timeout: 60_000 },
+  const start = (args, extra = {}) => spawn(process.execPath, ['dist/cli.js', ...args], { env: ownCodexHome({ ...env, ...extra }), stdio: ['ignore', 'pipe', 'pipe'] });
+  const cli = (args, extra = {}) => new Promise(done => execFile(process.execPath, ['dist/cli.js', ...args], { env: ownCodexHome({ ...env, ...extra }), timeout: 60_000 },
     (error, stdout, stderr) => done({ code: error ? error.code ?? 1 : 0, stdout, stderr, json: (() => { try { return JSON.parse(stdout); } catch { return undefined; } })() })));
   const tmux = (...args) => { try { return execFileSync('tmux', ['-S', tmuxSocket, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return null; } };
   const owner = (method, args = {}) => call(join(dir, 'tools.sock'), { ...args, method });

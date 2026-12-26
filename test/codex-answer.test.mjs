@@ -5,6 +5,7 @@
 // answer dropped, sent twice or given to another request because forwarding it failed at that moment.
 // Only the TUI tunnel is a stand-in. Socket transport and protocol parsing belong to codex-proxy.test.mjs.
 import './sockets.cjs';
+import './codex-home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';

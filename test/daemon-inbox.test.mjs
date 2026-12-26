@@ -2,6 +2,7 @@
 // waiting messages with `inbox`; what it read is never pushed into its conversation afterwards, and a request
 // read this way is answered with `reply`.
 import './sockets.cjs';
+import './codex-home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';

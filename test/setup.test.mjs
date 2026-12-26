@@ -4,6 +4,7 @@
 // without being asked for, messages lost, and another install on the same state directory that nobody is told about.
 // Codex and Claude are stand-ins that say their version; Codex's own reading of the entry is checked by scripts/check-codex-entry.mjs.
 import './sockets.cjs';
+import './codex-home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
