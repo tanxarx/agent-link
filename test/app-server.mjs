@@ -1,6 +1,7 @@
 // A stand-in for Codex's app-server, and TUIs that open sessions of any release through agent-link's proxy. The tests that use it
 // run the daemon as its own program on an empty home. `ws` is given, so that the packed test can take the installed one.
 import { createServer } from 'node:http';
+import { connect } from 'node:net';
 import { readFileSync } from 'node:fs';
 import { section } from './docs.mjs';
 
@@ -19,7 +20,7 @@ export async function appServer({ WebSocketServer }, socket, release) {
 }
 /** One TUI. `open(release)` resolves once the proxy has decided on that session. */
 export async function tui({ WebSocket }, proxy) {
-  const ws = new WebSocket(`ws+unix://${proxy}:/`), waiting = new Map(); let n = 0;
+  const ws = new WebSocket('ws://localhost/', { createConnection: () => connect(proxy) }), waiting = new Map(); let n = 0;
   ws.on('message', data => { const m = JSON.parse(data.toString()); waiting.get(m.id)?.(m); });
   await new Promise((done, fail) => { ws.once('open', done); ws.once('error', fail); });
   const rpc = (method, params) => new Promise(done => { waiting.set(++n, done); ws.send(JSON.stringify({ id: n, method, params })); });

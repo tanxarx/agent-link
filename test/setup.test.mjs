@@ -11,6 +11,7 @@ import { dirname, join, resolve } from 'node:path';
 import { templates } from '../dist/install.js';
 import { Owned, readManifest } from '../dist/owned.js';
 import { Store } from '../dist/store.js';
+import { appServer, tui } from './app-server.mjs';
 import { linux } from './platform.mjs';
 import { makeHome, tree } from './setup-home.mjs';
 
@@ -126,6 +127,12 @@ test('uninstall: stops this install\'s daemon first, and not one that is in use'
   const h = makeHome(t); ok(await h.run(['setup', '--yes'])); ok(await h.run(['ensure', '--daemon-only'])); const { pid } = h.daemon();
   assert.match(ok(await h.run(['setup', '--yes'])).out, /Nothing to change/);
   const r = ok(await h.run(['uninstall', '--yes'])); assert.match(r.out, new RegExp(`Stopped the daemon \\(process ${pid}\\)`)); assert.equal(h.daemon(), undefined); assert.ok(existsSync(join(h.state, 'mail.sqlite'))); assert.equal(existsSync(config(h)), false);
+  // A Codex window is connected: nothing is stopped and nothing removed, until --force says so.
+  const u = makeHome(t), up = join(u.dir, 'up'), ws = await import('ws'), server = await appServer(ws, up, '0.180.0'); t.after(() => server.close());
+  mkdirSync(u.state, { recursive: true, mode: 0o700 }); u.put(config(u), JSON.stringify({ grok: false, codex: { backend: up } })); ok(await u.run(['setup', '--yes'])); ok(await u.run(['ensure', '--daemon-only']));
+  const w = await tui(ws, join(u.state, 'codex.sock')); t.after(() => w.close()); await w.open('0.180.0'); const at = u.daemon().pid, links = [claudeLink(u), codexLink(u)];
+  refused(await u.run(['uninstall', '--yes']), /nothing was stopped, because this is in use/); assert.equal(u.daemon().pid, at); assert.ok(links.every(existsSync));
+  assert.match(ok(await u.run(['uninstall', '--yes', '--force'])).out, /Stopped the daemon .* Cut off:/); assert.ok(!links.some(existsSync)); assert.equal(u.daemon(), undefined);
 });
 
 /** A checkout install as this project's README and templates made it: LaunchAgent, zsh launcher, skill links, Codex entry. */

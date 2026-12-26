@@ -71,3 +71,8 @@ without losing settings or messages, and each agent that receives a request is t
 - Seam with step 5: the two lines in `src/paths.ts` byte for byte; the `toolSocket` line stays untouched (a change there conflicts), so the
   setting is made absolute above it. New commands are own `else if` branches; help lines are printed after the chain.
 - Checked with the real Codex 0.180 in an isolated home: it reads a linked skill in `~/.agents/skills`, whatever `CODEX_HOME` says.
+- PR #55 is merged (`8a54cb4`), and `main` holds nothing that this branch lacks: the pull request targets `main`, without a merge first.
+- Found with the real Codex: `codex mcp add` puts a new table before a comment at the end of the file, so the block has no closing line; and a
+  lone `[mcp_servers.agent-link.tools.…]` table keeps Codex from starting, so the block stays when a setting for the entry stands beside it.
+- Done: paths and homes, setup, uninstall, the manifest, request texts, instructions, README, `docs/setup.md`, packed test. Each example has its
+  `exN` check. Next: `build-review`, repairs, Finish, push, pull request, CI and the connector.
