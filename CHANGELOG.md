@@ -13,6 +13,12 @@ Not released yet.
   closes. When the agent-link daemon restarts, a running turn finishes first, and then open windows resume on a new server. Plain
   `codex` is untouched. An install that already has the entry keeps using Codex's own server.
   ([findings](https://github.com/tanxarx/agent-link/blob/main/docs/findings-2026-12-26-owned-codex-server.md))
+- **`agent-link setup`** checks what agent-link needs, names what another install left, shows a plan and asks before it changes anything. It
+  links the instructions for Claude Code and Codex and turns Grok off for a new install. `--dry-run` only shows the plan. An optional
+  `--codex-config` adds the entry that spawned workers need; it approves no tool unless you add `--approve-tools`.
+- **`agent-link uninstall`** takes back what setup made and you did not change. Your messages stay unless you add `--delete-mailbox`.
+  ([setup and uninstall](docs/setup.md))
+- **A request says how to answer it in the session that gets it**: Claude Code reads about `SendMessage`, Codex about agent-link's `reply` tool.
 - **A license.** agent-link is free to use, change and share under the [MIT License](LICENSE).
 - **An installable package**, `@tanxarx/agent-link`, with the commands `agent-link`, `agent-linkd` and `agent-link-mcp`. It holds only
   what an installed copy needs. It is not on the npm registry yet: the README shows how to install it from a packed file.
@@ -33,6 +39,10 @@ Not released yet.
 ### Fixed
 
 - A state directory with a space or an accent in its path now works for Codex sessions.
+- agent-link looked for Codex's background server and Claude's sessions in `~/.codex` and `~/.claude` only. It now follows `CODEX_HOME` and
+  `CLAUDE_CONFIG_DIR`.
+- A relative `AGENT_LINK_SOCKET` meant another place for agent-link's tools in Codex, and could leave a daemon that `agent-link stop` did not reach
+  ([#54](https://github.com/tanxarx/agent-link/issues/54), [#56](https://github.com/tanxarx/agent-link/issues/56)).
 - The installed `agent-linkd` started nothing and reported success. It now starts, and says why when it cannot.
 - The MCP server and the Grok client reported a version written in the code. Everything now reports the package's.
 - The agent-link skill no longer assumes where agent-link is installed, which state directory it uses, or that another skill exists.

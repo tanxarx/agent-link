@@ -83,6 +83,7 @@ that the process is its own. `daemon.log` and `agent-link stop` name its process
 | What a stop would cut off | the owner method `daemon.usage` |
 | Stop the daemon and its servers | `stopDaemon(dir, force)` in `src/stop.ts`, or `agent-link stop [--force]` |
 | Whether a socket path fits | `socketFits(path)` in `src/ipc.ts` |
+| What setup made, and what another install left | [setup and uninstall](setup.md#for-other-parts-of-agent-link) |
 
 `codex-windows.json`, the folders `u…` and the sockets `cx-…` are private to `src/codex-server.ts` and the keeper.
 
@@ -92,8 +93,8 @@ The Paradev pane reporter below belongs to the zsh launcher only.
 
 `src/install.ts` renders the files a user installs to put Codex and Grok on the agent-link network.
 Rendering is pure: `templates()` reads no files and writes nothing. Installing any of them is an
-owner action; agent-link never edits `~/.codex/config.toml`, `~/.grok/config.toml`, `~/.zshrc`,
-LaunchAgents or Superset scripts itself.
+owner action; agent-link never edits `~/.grok/config.toml`, `~/.zshrc`, LaunchAgents or Superset scripts itself, and
+`~/.codex/config.toml` only with [`agent-link setup --codex-config`](setup.md#the-entry-in-codexs-configuration-optional).
 
 ## API
 

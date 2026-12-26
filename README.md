@@ -77,12 +77,14 @@ agent-link --version
 Once it is published, `npm install -g @tanxarx/agent-link` will replace all of this. That command does not work today.
 Installing changes no settings and starts nothing. The checkout is no longer needed afterwards.
 
-**2. Leave Grok off.** This writes a small settings file, unless you already have one. Claude Code and Codex stay on.
+**2. Prepare it.** This checks what agent-link needs, shows a plan and asks before it changes anything:
 
 ```sh
-mkdir -p -m 700 ~/.local/state/agent-link
-[ -e ~/.local/state/agent-link/config.json ] || echo '{ "grok": false }' > ~/.local/state/agent-link/config.json
+agent-link setup
 ```
+
+It makes agent-link's state directory with Grok off, and links the instructions that tell Claude Code and Codex how to use agent-link. A file that is
+already there is never replaced. `--dry-run` only shows the plan. [Setup and uninstall](docs/setup.md) has the details.
 
 **3. Open Codex, linked,** in your own project (here `~/Projects/my-app`):
 
@@ -172,8 +174,13 @@ you add `--force`. Your sessions are kept, and `agent-link codex resume` opens t
 agent-link stop
 ```
 
-To undo the setup, run that, remove the [skill links](#the-agent-link-skill-for-agents) if you made them, and run
-`npm uninstall -g @tanxarx/agent-link`. Your messages stay in `~/.local/state/agent-link`.
+To undo the setup, run this. It shows what it will remove and asks first. Your messages stay in `~/.local/state/agent-link`, unless you add
+`--delete-mailbox`, and so does everything that you changed or made yourself:
+
+```sh
+agent-link uninstall
+npm uninstall -g @tanxarx/agent-link
+```
 
 ## Run from the checkout, with the zsh launcher (optional)
 
@@ -377,7 +384,7 @@ pushed events. See [spawned workers](docs/spawn.md).
 finding peers, request and reply conventions per harness, what delivery states mean, how to treat a
 received peer message, and how to report a session that has not joined. It is the one source for these
 rules for agents; this README stays the owner's reference. Messages work without it: each received message says how to
-answer. To give it to Claude Code and Codex, link it from the installed package. A skill you already have under that name is left alone:
+answer. `agent-link setup` links it for Claude Code and Codex. By hand, from the installed package, leaving a skill you already have under that name alone:
 
 ```sh
 mkdir -p ~/.claude/skills ~/.agents/skills
@@ -455,8 +462,8 @@ Supported optional fields (omit a block for defaults; set it to `false` to disab
 
 | Block | Fields/defaults |
 |---|---|
-| `codex` | `server`: what `agent-link codex` uses: `"own"`, a Codex server that agent-link starts and ends, or `"managed"`, Codex's own background server. Default: `managed` if Codex's configuration has an agent-link entry, else `own`; `backend`: `~/.codex/app-server-control/app-server-control.sock`, the server behind `managed` and the zsh launcher; `steer`: `false` (owner opt-in: deliver into a busy thread's running turn with `turn/steer`; a thread attached mid-turn is steerable from its next turn) |
-| `peers` | `registry`: `~/.claude/sessions`; `socketDir`: private owned native socket directory (auto-selects, as Claude Code does, from `cc-socks` in `$XDG_RUNTIME_DIR`, `$CLAUDE_CODE_TMPDIR`, the temp folder and `/tmp`, then `/tmp/cc-socks-<uid>`) |
+| `codex` | `server`: what `agent-link codex` uses: `"own"`, a Codex server that agent-link starts and ends, or `"managed"`, Codex's own background server. Default: `managed` if Codex's configuration has an agent-link entry, else `own`; `backend`: `app-server-control/app-server-control.sock` in `~/.codex` or `CODEX_HOME`, the server behind `managed` and the zsh launcher; `steer`: `false` (owner opt-in: deliver into a busy thread's running turn with `turn/steer`; a thread attached mid-turn is steerable from its next turn) |
+| `peers` | `registry`: `sessions` in `~/.claude` or `CLAUDE_CONFIG_DIR`; `socketDir`: private owned native socket directory (auto-selects, as Claude Code does, from `cc-socks` in `$XDG_RUNTIME_DIR`, `$CLAUDE_CODE_TMPDIR`, the temp folder and `/tmp`, then `/tmp/cc-socks-<uid>`) |
 | `grok` | `binary`: `grok`; `leaderSockets`: array, default `["~/.grok/leader.sock"]`; `registry`: `~/.grok/active_sessions.json`; `node`: running Node binary; `stallMs`: 300000, `submitMs`: 15000, `interactionMs`: 10000 |
 | `scopes` | A folder path, not a block: the owner's scope files for spawned workers; default `~/.config/agent-link/scopes` |
 | `codexRepair` | `true` lets the Codex watcher repair, merge and deploy agent-link by itself when a Codex release breaks it; default off. Experimental: read [Repair](docs/codex-watch.md#repair) first. The watcher reads it, not the daemon |
@@ -469,7 +476,7 @@ Use the **same absolute path** in every terminal, daemon and generated file: exp
 capture it. Keep it short: a Unix socket path may be 103 bytes long on macOS and 107 on Linux, and the daemon refuses a longer one.
 
 `AGENT_LINK_SOCKET` optionally overrides the
-owner-control/MCP socket (default `<state>/tools.sock`), in a folder of at most 93 bytes on macOS and 97 on Linux; keep it consistent across clients and
+owner-control/MCP socket (default `<state>/tools.sock`), in a folder of at most 93 bytes on macOS and 97 on Linux. A relative path means the folder of the command that reads it; keep it consistent across clients and
 daemon, with a private owned parent directory. Generated templates capture the state path, not a
 custom socket override. `AGENT_LINK_GROK_TOKEN` is adapter-managed, not an owner-assigned identity.
 

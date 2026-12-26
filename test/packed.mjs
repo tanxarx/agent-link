@@ -171,6 +171,18 @@ test('packed: agent-link-mcp answers over stdio with the package\'s version and 
   assert.ok(loaded().some(f => f.startsWith('node_modules/@modelcontextprotocol/sdk/')));
 });
 
+test('packed: agent-link setup links the package\'s instructions, a second run changes nothing, and uninstall leaves the rest', async () => {
+  const at = join(dir, 'agents-bin'), PATH = `${at}:${env.PATH}`, link = agent => join(home, agent, 'skills/agent-link'), all = () => readdirSync(home, { recursive: true }).filter(f => !/mail\.sqlite/.test(f)).sort(), before = all(), kept = readFileSync(join(state, 'config.json'), 'utf8');
+  mkdirSync(at); for (const [name, says] of [['codex', 'codex-cli 0.180.0'], ['claude', '2.1.358 (Claude Code)']]) writeFileSync(join(at, name), `#!/bin/sh\necho "${says}"\n`, { mode: 0o755 });
+  assert.match(await ok('agent-link', ['setup', '--dry-run'], { env: { ...env, PATH } }), /Nothing was changed \(--dry-run\)/); assert.deepEqual(all(), before);
+  assert.equal((await run('agent-link', ['setup'], { env: { ...env, PATH } })).status, 1); assert.deepEqual(all(), before);
+  await ok('agent-link', ['setup', '--yes'], { env: { ...env, PATH } });
+  for (const agent of ['.claude', '.agents']) assert.equal(realpathSync(join(link(agent), 'SKILL.md')), join(installed, 'skills/agent-link/SKILL.md'));
+  const once = all(); assert.match(await ok('agent-link', ['setup', '--yes'], { env: { ...env, PATH } }), /Nothing to change/); assert.deepEqual(all(), once);
+  assert.match(await ok('agent-link', ['uninstall', '--yes']), /npm uninstall -g @tanxarx\/agent-link/); assert.deepEqual(all(), before); assert.equal(readFileSync(join(state, 'config.json'), 'utf8'), kept); assert.ok(existsSync(join(state, 'mail.sqlite')));
+  loaded();
+});
+
 test('packed: the skill, linked as the README says, finds the installed CLI', async () => {
   const links = blocks(section('README.md', '### The `agent-link` skill for agents'))[0];
   for (let i = 0; i < 2; i++) await ok('/bin/bash', ['-e'], { input: links, env: { ...env, NODE_OPTIONS: '' } });
