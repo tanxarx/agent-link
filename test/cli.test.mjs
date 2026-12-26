@@ -8,6 +8,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { readStart } from '../dist/identity.js';
+import { stopDaemon } from '../dist/stop.js';
 const node = process.execPath;
 
 test('CLI: daemon status, list, pause/resume and clean restart use owner-controlled state', async t => {
@@ -80,8 +81,11 @@ test('CLI: stop ends only the process that wrote this state directory\'s record'
   write(undefined);
   const unsure = await stop(); assert.equal(unsure.status, 1); assert.match(unsure.stderr, /nothing was stopped/);
   assert.equal(bystander.exitCode ?? bystander.signalCode, null, 'the other process was never signalled');
-  // The control: the same call ends the process the record does identify.
+  // A process that is the recorded one but does not answer as a daemon: the command cannot tell what it is doing.
   write(readStart(bystander.pid));
-  const stopped = await stop(); assert.equal(stopped.status, 0, stopped.stderr); assert.match(stopped.stdout, /^Stopped/);
+  const silent = await stop(); assert.equal(silent.status, 1); assert.match(silent.stderr, /which does not say what it is doing/);
+  assert.equal(bystander.exitCode ?? bystander.signalCode, null);
+  // The control: with the same record, the signal itself goes to exactly that process.
+  assert.equal(await stopDaemon(state), bystander.pid);
   await gone; assert.equal(bystander.signalCode, 'SIGTERM');
 });

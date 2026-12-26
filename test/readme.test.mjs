@@ -51,6 +51,7 @@ FAKE_NAME=${name} exec node '${resolve('test/fixtures/codex/codex')}' "$@"\n`);
   const state = join(home, '.local', 'state', 'agent-link');
   const daemon = () => { try { return JSON.parse(readFileSync(join(state, 'daemon.json'), 'utf8')).pid; } catch { return undefined; } };
   t.after(async () => {
+    for (const c of existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : []) if (c.kind === 'background') try { process.kill(c.pid, 'SIGKILL'); } catch {}
     const pid = daemon();
     if (pid) { try { process.kill(pid, 'SIGTERM'); } catch {} for (let i = 0; i < 100 && daemon(); i++) await sleep(50); }
     rmSync(home, { recursive: true, force: true });
@@ -112,7 +113,7 @@ test('README zsh launcher: the optional setup from the checkout still opens Code
   s.paste(settings); s.addEntry();
   assert.match(s.paste(check).out, /^agent-link$/m);
   const run = s.paste(launch), proxy = join(s.state, 'codex.sock');
-  assert.deepEqual(s.calls().filter(c => c.kind !== 'mcp').map(({ kind, cwd, argv }) => ({ kind, cwd, argv })), [
+  assert.deepEqual(s.calls().filter(c => !['mcp', 'background'].includes(c.kind)).map(({ kind, cwd, argv }) => ({ kind, cwd, argv })), [
     { kind: 'daemon', cwd: project, argv: ['app-server', 'daemon', 'start'] },
     { kind: 'codex', cwd: project, argv: ['--remote', `unix://${proxy}`, '-C', project] },
   ], run.err);
