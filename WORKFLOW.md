@@ -254,4 +254,7 @@ list, the version and the notes. In a new worktree from `origin/main` ([section 
    that names the Codex release.
 4. **Check** ([section 4](#4-verify)): `npm run build && npm test` and `npm run test:package`. They open a session of every listed version, and of those
    around them, on an empty state directory and compare the result with the published table.
+   No test names the listed releases, so none has to be edited. If one fails, that is a finding.
 5. **Pull request, merge and release** as above. `git diff` should show only the files named here.
+
+`node test/rehearse-release.mjs` rehearses steps 1, 3 and 4 on a copy, with made-up admissions (a few minutes).

@@ -122,11 +122,12 @@ test('compatibility: the release step adds what the watcher admitted, exactly, a
   const r = repository(t), before = r.all(), { BUILTIN_CODEX } = await r.gate();
   // Two that follow each other and one below the newest listed release; beside them what must not be published.
   const w = watched(t, [{ version: '0.170.2' }, { version: '0.300.0' }, { version: '0.301.0', verdict: null }, { version: BUILTIN_CODEX.at(-1) },
-    { version: '0.302.0', evidence: 'hand admission: docs/findings.md' }, { version: '0.303.0', logs: ['compare'] }, { version: '0.304.0', verdict: 'different' }]);
+    { version: '0.302.0', evidence: 'hand admission: docs/findings.md' }, { version: '0.303.0', logs: ['compare'] }, { version: '0.304.0', verdict: 'different' }, { version: '0.305.0' }]);
+  writeFileSync(join(w.state, 'codex-watch/runs/0.305.0-2027-01-05T10-00-00-000Z/compare-verdict.json'), '{ cut off');
   const state = w.files(), shown = r.run('fold', w.state);
   assert.equal(shown.status, 0, shown.err); assert.deepEqual(r.all(), before, 'a proposal changes nothing');
   assert.deepEqual([...shown.out.matchAll(/^Proposed .*?version: '([^']+)'/gm)].map(m => m[1]), ['0.170.2', '0.300.0', '0.301.0']);
-  assert.deepEqual([...shown.out.matchAll(/^Left out (\S+): (.*)$/gm)].map(m => m[1]), ['0.302.0', '0.303.0', '0.304.0']);
+  assert.deepEqual([...shown.out.matchAll(/^Left out (\S+): (.*)$/gm)].map(m => m[1]), ['0.302.0', '0.303.0', '0.304.0', '0.305.0'], 'one bad entry does not stop the others');
   assert.match(shown.out, /0\.302\.0: it names no watcher run/); assert.match(shown.out, /0\.303\.0: .*lifecycle\.log, resume-fork\.log/); assert.match(shown.out, /0\.304\.0: its comparison says different/);
   assert.equal(r.run('fold', w.state, '0.300.0', '--write').status, 0);
   assert.equal((await r.gate()).codexAdmitted('0.300.0', []), true); assert.equal((await r.gate()).codexAdmitted('0.301.0', []), false, 'only the one that was named');
@@ -134,7 +135,7 @@ test('compatibility: the release step adds what the watcher admitted, exactly, a
 
   const { codexAdmitted, admittedRange, BUILTIN_CODEX: list, compareVersions } = await r.gate();
   assert.deepEqual(list, [...BUILTIN_CODEX, '0.170.2', '0.300.0', '0.301.0'].sort(compareVersions));
-  for (const [release, yes] of [['0.170.2', true], ['0.170.3', false], ['0.300.0', true], ['0.300.1', false], ['0.301.0', true], ['0.302.0', false], ['0.303.0', false], ['0.304.0', false]])
+  for (const [release, yes] of [['0.170.2', true], ['0.170.3', false], ['0.300.0', true], ['0.300.1', false], ['0.301.0', true], ['0.302.0', false], ['0.303.0', false], ['0.304.0', false], ['0.305.0', false]])
     assert.equal(codexAdmitted(release, []), yes, release);
   assert.match(admittedRange([]), /, 0\.300\.0, 0\.301\.0$/, 'neighbours that are exact are not shown as a range');
   // The published page and the README follow, and a fresh install that has them would accept the same.

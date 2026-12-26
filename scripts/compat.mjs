@@ -49,7 +49,7 @@ function entry(state, a) {
   if (!existsSync(dir) || missing.length) return `its watcher run ${run} is not there${existsSync(dir) ? ` in full (${missing.join(', ')})` : ''}`;
   // Runs before December 2026 have no verdict file.
   if (existsSync(join(dir, 'compare-verdict.json'))) {
-    const v = JSON.parse(readFileSync(join(dir, 'compare-verdict.json'), 'utf8'));
+    let v; try { v = JSON.parse(readFileSync(join(dir, 'compare-verdict.json'), 'utf8')) ?? {}; } catch { return 'its comparison has no readable verdict'; }
     if (v.verdict !== 'compatible' || v.candidate !== a.version) return `its comparison says ${v.verdict} for ${v.candidate}`;
   }
   return { version: a.version, date: new Date(a.admitted_at).toISOString().slice(0, 10), evidence: 'docs/codex-watch.md', run };

@@ -1,0 +1,33 @@
+// Rehearses the compatibility-only release of WORKFLOW.md, section 9, on a copy of the tracked files: `node test/rehearse-release.mjs`.
+// Not part of `npm test`, which it runs: it takes in admissions for releases that nothing lists yet, gives the copy the next patch
+// version, and then the whole suite has to pass without any other edit. Everything stays in .build/r.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { cpSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+const root = resolve('.build/r'), state = join(root, '.build/state');
+rmSync(root, { recursive: true, force: true }); mkdirSync(root, { recursive: true });
+const run = (command, ...args) => execFileSync(command, args, { cwd: root, stdio: ['ignore', 'inherit', 'inherit'] });
+try {
+  for (const file of execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean)) cpSync(file, join(root, file), { verbatimSymlinks: true });
+  symlinkSync(realpathSync('node_modules'), join(root, 'node_modules'));
+  const { VERIFIED_CODEX } = await import('../dist/admitted.js'), next = Number(VERIFIED_CODEX.at(-1).version.split('.')[1]) + 1;
+  // The next release, a patch of it, one after that, and the gaps in today's list.
+  const versions = ['0.165.0', '0.166.0', '0.167.2', '0.170.0', '0.174.0', '0.175.0', '0.177.4', '0.179.0', `0.${next}.0`, `0.${next}.1`, `0.${next + 1}.0`].map(version => {
+    const run = `${version}-2027-01-05T10-00-00-000Z`, dir = join(state, 'codex-watch/runs', run); mkdirSync(dir, { recursive: true });
+    for (const log of ['compare', 'lifecycle', 'resume-fork']) writeFileSync(join(dir, `${log}.log`), 'PASS\n');
+    return { version, admitted_at: '2027-01-05T10:00:00.000Z', evidence: dir };
+  });
+  writeFileSync(join(state, 'codex-admitted.json'), JSON.stringify({ versions }));
+  run(process.execPath, 'scripts/compat.mjs', 'fold', state, '--write');
+  const { version } = JSON.parse(readFileSync('package.json', 'utf8')), patched = version.replace(/\d+$/, n => Number(n) + 1);
+  for (const [file, from, times] of [['package.json', `"version": "${version}"`, 1], ['package-lock.json', `"version": "${version}"`, 2], ['README.md', `agent-link-${version}.tgz`, 1], ['CHANGELOG.md', `## ${version}\n`, 1]]) {
+    let text = readFileSync(join(root, file), 'utf8');
+    for (let i = 0; i < times; i++) { assert.ok(text.includes(from), `${file}: ${from}`); text = text.replace(from, file === 'CHANGELOG.md' ? `## ${patched}\n\n- Codex 0.${next}.0.\n\n${from}` : from.replace(version, patched)); }
+    writeFileSync(join(root, file), text);
+  }
+  run('git', 'init', '-q'); run('git', 'add', '.');
+  run('npm', 'run', 'build'); run('npm', 'test');
+  console.log(`Rehearsed ${patched} and ${versions.length} admissions: the whole suite passes.`);
+} finally { rmSync(root, { recursive: true, force: true }); }
