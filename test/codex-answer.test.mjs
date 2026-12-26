@@ -200,21 +200,6 @@ test('lasting failure: Codex answers stay with their own requests, and no flush 
   assert.deepEqual(submitted(), [first.id, second, third], 'each message is submitted once');
 });
 
-test('failed forward: a Codex answer waiting for another try is not spoiled by the human\'s next turn', async t => {
-  const { file, store, codex, thread, replies, request } = setup(t);
-  const s = thread('one'), two = thread('two');
-  const r = await request(s, 'request'), during = await request(two, 'during');
-  t.mock.method(console, 'error', () => {});
-  const repair = refuseAnswers(file);
-  s.finish(r.turn, 'the answer'); await macrotask();
-  codex.contaminate('one'); codex.contaminate('two'); // what the tunnel does when the TUI starts, steers or interrupts a turn
-  repair(); codex.flush();
-  assert.deepEqual(replies(r.id), ['the answer']);
-  two.finish(during.turn, 'mixed answer'); codex.flush();
-  assert.deepEqual(replies(during.id), [], 'control: input during the turn still spoils its answer');
-  assert.equal(store.message(during.id).request_state, 'open');
-});
-
 test('kept answer dropped: a Codex request that was answered, expired, or whose session left', async t => {
   let now = Date.now(); t.mock.method(Date, 'now', () => now);
   const { file, store, router, codex, thread, replies, request } = setup(t);

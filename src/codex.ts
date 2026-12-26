@@ -279,8 +279,7 @@ export class Codex implements Adapter {
     }
   }
   contaminate(native: string | undefined) {
-    // A complete turn's answer is final, even while it waits for another try at forwarding it.
-    for (const t of this.tunnels) if (t.current === native && t.owned && !t.owned.complete) t.owned.clean = false;
+    for (const t of this.tunnels) if (t.current === native && t.owned) t.owned.clean = false;
   }
   event(t: Tunnel, event: any) {
     const p = event.params ?? {}; const owned = t.owned;
