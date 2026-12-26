@@ -16,6 +16,8 @@ import { ERRORS, logLine } from '../dist/log.js';
 import { redact, redactLog, render } from '../dist/redact.js';
 import { buildOf, version } from '../dist/version.js';
 import { VERIFIED_CODEX } from '../dist/admitted.js';
+import { Router } from '../dist/router.js';
+import { Store } from '../dist/store.js';
 import { section } from './docs.mjs';
 import { endOwn, signalOwn } from './own.mjs';
 import { readStart } from '../dist/identity.js';
@@ -142,6 +144,8 @@ test('symptoms: each is reported by its code, with an action and a way to check 
   // What is long over is still named, and calls for nothing.
   const past = healthy(); for (const [n, more] of [[3, { request_state: 'unanswered' }], [4, { state: 'failed', reason: 'endpoint gone or generation changed' }], [5, { state: 'failed', reason: 'refused' }]]) past.mail.push(mail(n, CL, CX, { created: NOW - 7_200_000, expires_at: NOW - 6_600_000, ...more }));
   const old = await examine(past); assert.deepEqual(['MAIL_EXPIRED', 'MAIL_NOT_REDIRECTED', 'MAIL_FAILED'].map(code => old.find(x => x.code === code)?.level), ['info', 'info', 'info']); assert.equal(report(past, old).messages.all.expired, 1);
+  // Codex was updated on disk and its own server still runs the verified release, which is what sessions get.
+  const updated = healthy(); Object.assign(updated.codex, managed, { version: '0.177.4', entry: entry() }); const fine = await examine(updated); assert.deepEqual(fine.filter(x => x.level === 'warn'), []); assert.match(human(updated, fine), new RegExp(`Codex ${good.replaceAll('.', '\\.')} is verified`));
   // A Codex that was not asked is neither verified nor refused.
   const windows = healthy(); windows.programs.codex = '/mnt/c/codex'; windows.codex = { windows: [] }; const unasked = codes(await examine(windows)); assert.ok(unasked.includes('PROGRAM_ON_WINDOWS') && !unasked.includes('CODEX_READY'), unasked);
   // What could not be looked at is said, and never counts as fine.
@@ -277,6 +281,14 @@ test('restart: only when nothing uses the daemon and nothing is queued; an uncer
   assert.deepEqual([(await message()).state, (await c.owner('status')).unknown, (await c.owner('messages', { after_seq: 0 })).messages.filter(m => m.body === 'wait').length], ['unknown', 1, 1]);
 });
 
+test('restart: without a running daemon it starts none, and a queued message stays as it is', async t => {
+  const c = computer(t), run = cli(c); await claude(c, 'reviewer'); const backend = await codex(c, THREAD); assert.equal((await c.ensure()).code, 0);
+  const session = await backend.attach(c.at('s/codex.sock')); await until('both join', async () => (await c.owner('status')).agents.joined === 2);
+  await c.owner('pause'); const { id } = await session.tool('send', { to: 'reviewer', kind: 'request', body: 'wait' }, 'q'); await c.owner('daemon.stop', { force: true }); await until('it is gone', () => !c.record());
+  const { DatabaseSync } = await import('node:sqlite'), state = () => { const db = new DatabaseSync(c.at('s/mail.sqlite')); try { return db.prepare('SELECT state FROM messages WHERE id=?').get(id).state; } finally { db.close(); } };
+  const r = await run('restart'); assert.equal(r.code, 1); assert.match(r.err, /nothing was restarted: no agent-link daemon is running.*agent-link ensure/); assert.equal(c.record(), undefined); assert.equal(state(), 'queued');
+});
+
 test('restart: a socket setting that belongs to another daemon stops neither', async t => {
   const a = computer(t), b = computer(t); for (const c of [a, b]) assert.equal((await c.ensure()).code, 0); const pids = () => [a.record()?.pid, b.record()?.pid], before = pids();
   const mixed = await cli(a, { AGENT_LINK_SOCKET: b.at('s/tools.sock') })('restart'); assert.equal(mixed.code, 1); assert.match(mixed.err, /nothing was restarted: AGENT_LINK_SOCKET .* two different daemons/); assert.deepEqual(pids(), before);
@@ -334,6 +346,14 @@ test('live test: two chosen sessions, a request typed in each, and the answer to
   assert.equal(await code, 0, out); assert.match(out, /Two-way messaging verified/); assert.equal(out.match(/matched: msg_\S+ answers msg_/g).length, 2);
   const run = cli(c); assert.equal(JSON.parse((await run('doctor', '--json')).out).matched_reply, true);
   for (const [args, says] of [[['codex-12345678', 'nobody'], /no open session is called nobody.*\n.*reviewer/], [['reviewer', 'reviewer'], /two different/], [['reviewer'], /usage/]]) { const r = await run('test', ...args); assert.equal(r.code, 1); assert.match(r.err, says); }
+});
+
+test('live test: a message on its way is neither failed nor uncertain', async () => {
+  // The states are the store's own, read while the submission runs.
+  const store = new Store(':memory:'), router = new Router(store), join = (harness, name) => store.join({ native: name, harness, name, cwd: '/a', binding: name, seen: Date.now() }), a = join('codex', 'codex-1'), b = join('claude', 'reviewer');
+  const says = () => { const v = judge(store.messages(), a, b, 'c0de', new Set()); return [v.done, v.ok]; }, sends = async f => { const { id } = f(), attempt = store.beginSubmission(id); assert.deepEqual(says(), [false, false]);
+    const f2 = { ...healthy(), endpoints: [SERVICE, a, b], mail: store.messages().map(({ body, ...m }) => m), now: Date.now() }; assert.ok(!codes(await examine(f2)).includes('MAIL_UNCERTAIN')); store.finishSubmission(attempt, id, { outcome: 'delivered', message: { state: 'delivered', reason: null } }); return id; };
+  try { const id = await sends(() => router.send(a.id, 'k1', { to: b.id, kind: 'request', body: 'agent-link test c0de' })); assert.deepEqual(says(), [false, false]); await sends(() => router.reply(b.id, 'k2', id, 'pong c0de')); assert.deepEqual(says(), [true, true]); } finally { store.close(); }
 });
 
 test('live test: two sessions that reach each other without agent-link get the warning and the texts, and are not called verified', async t => {

@@ -269,10 +269,11 @@ function codex(f: Facts): Finding[] {
   const refusal = (v: unknown, what: Text, code: string): Finding => { const r = codexRefusal(v, f.admitted), known = render(say`${release(v)}`) === v || v === undefined || v === null;
     return { code, level: 'warn', title: say`${what}: ${known ? own(r.reason) : foreign(r.reason)}`, action: say`use Codex ${own(r.suggested)} (npm install -g @openai/codex@${own(r.suggested)}), or update agent-link if it lists your release by now. Supported here: ${own(r.supported.join(', '))}`, verify: say`${AGAIN}: it names a supported Codex` }; };
   if (c.error) out.push({ code: 'CODEX_NOT_FOUND', level: 'warn', title: say`no Codex was found on PATH (${foreign(c.error)})`, action: say`install Codex and open a new terminal`, verify: say`codex --version` });
-  else if (c.bin && !codexAdmitted(c.version, f.admitted)) out.push(refusal(c.version, say`the Codex on PATH`, 'CODEX_UNTESTED'));
+  // With Codex's own server it is that server's release that counts, as for the launcher; the program would only start one.
+  else if (c.bin && !c.server?.version && !codexAdmitted(c.version, f.admitted)) out.push(refusal(c.version, say`the Codex on PATH`, 'CODEX_UNTESTED'));
   if (c.choiceError) out.push({ code: 'CODEX_SETUP_UNREADABLE', level: 'warn', title: say`which Codex server to use cannot be decided: ${foreign(c.choiceError)}`, action: say`correct what it names, in ${path(at(codexHome(), 'config.toml'))} or ${path(file)}`, verify: say`codex mcp list` });
   if (c.server?.error) out.push({ code: 'CODEX_SERVER_SILENT', level: f.status?.codex_linked ? 'warn' : 'info', title: say`Codex's background server does not answer (${foreign(c.server.error)})`, action: say`open Codex with agent-link codex, which starts it`, verify: AGAIN });
-  else if (c.server && !codexAdmitted(c.server.version, f.admitted) && c.server.version !== c.version) out.push(refusal(c.server.version, say`Codex's background server still runs another release`, 'CODEX_SERVER_UNTESTED'));
+  else if (c.server && !codexAdmitted(c.server.version, f.admitted) && (c.server.version || codexAdmitted(c.version, f.admitted))) out.push(refusal(c.server.version, say`Codex's background server`, 'CODEX_SERVER_UNTESTED'));
   for (const r of f.candidates.filter(r => r.harness === 'codex' && r.code === 'UNTESTED_VERSION')) out.push(refusal(r.observed, say`an open Codex window (process ${r.pid ?? 0}) is not linked`, 'CODEX_WINDOW_UNTESTED'));
   // agent-link's tools: an entry is what Codex's own server needs. A server of agent-link's gets them by itself, unless an entry turns them off.
   const e = c.entry, t = e?.transport, again = say`run agent-link templates <new folder> and put its codex-mcp.toml in the place of the entry in ${path(at(codexHome(), 'config.toml'))}. Codex reads it when its server starts`, tools = say`codex mcp get agent-link, then /mcp in a new Codex window`;
@@ -294,13 +295,17 @@ function codex(f: Facts): Finding[] {
   const early = (f.status?.codex_linked ?? 0) - here.length - f.candidates.filter(r => r.harness === 'codex').length;
   if (early > 0) out.push({ code: 'CODEX_NO_SESSION', level: 'warn', title: say`${plural(early, 'Codex window')} connected, without a session yet`, action: say`look at that window: Codex may ask whether you trust the folder, or wait for a first message`, verify: say`${AGAIN}: the session is listed` });
   if (f.hello && !here.length && joined(f).length && !out.some(x => x.level === 'warn')) out.push({ code: 'CODEX_ABSENT', level: 'warn', title: say`no Codex session joined`, action: say`open Codex with agent-link codex`, verify: say`${AGAIN}: the session is listed` });
-  if (c.version && !out.some(x => x.level === 'warn')) out.unshift({ code: out.some(x => x.level === 'unknown') || !f.hello ? 'CODEX_VERIFIED' : 'CODEX_READY', level: 'ok', title: say`Codex ${release(c.version)} is verified with this agent-link${f.hello ? say`; ${plural(here.length, 'session')} joined` : []}` });
+  if (c.version && !out.some(x => x.level === 'warn')) out.unshift({ code: out.some(x => x.level === 'unknown') || !f.hello ? 'CODEX_VERIFIED' : 'CODEX_READY', level: 'ok', title: say`Codex ${release(c.server?.version ?? c.version)} is verified with this agent-link${f.hello ? say`; ${plural(here.length, 'session')} joined` : []}` });
   return out;
 }
 
 export type MailState = 'queued' | 'awaiting human approval' | 'submitted' | 'answered' | 'expired' | 'uncertain' | 'failed' | 'closed';
+/** The store calls a message unknown from the moment before it is handed over until the recipient's side answers, for the case that the daemon
+ * dies in between (Store.beginSubmission). While the daemon runs, that is a message on its way. */
+export const inFlight = (m: Pick<Mail, 'state' | 'reason'>) => m.state === 'unknown' && m.reason === 'native submission pending';
 /** What the mailbox knows about a message, in the user's words. `waiting`: endpoints whose turn waits for a person. */
 export function mailState(m: Mail, waiting: ReadonlySet<string>): MailState {
+  if (inFlight(m)) return 'submitted';
   if (m.state === 'unknown') return 'uncertain';
   if (m.state === 'queued') return 'queued';
   if (m.state === 'resolved') return 'closed';
@@ -409,7 +414,7 @@ export function report(f: Facts, found: Checked[]) {
     codex: { version: f.codex.version ? v(f.codex.version) : null, server: f.codex.choice?.server ?? null, because: f.codex.choice?.because ?? null, server_version: f.codex.server?.version ? v(f.codex.server.version) : null, supported: codexRefusal(undefined, f.admitted).supported },
     claude: { versions: [...new Set(f.claude.entries.filter(e => e.live).map(e => v(e.version)))] },
     agents: { joined: joined(f).length }, sessions: joined(f).map(e => ({ session: show(say`${name(e.name)}`), agent: e.harness, id: show(say`${id(e.id)}`), generation: e.generation, activity: e.activity ?? 'unknown', folder: show(say`${path(e.cwd)}`) })),
-    messages: { recent: count(letters.filter(r => r.fresh)), all: count(letters), queued: f.status?.queued ?? null, uncertain: f.status?.unknown ?? null }, matched_reply: !!matched(f),
+    messages: { recent: count(letters.filter(r => r.fresh)), all: count(letters), queued: f.status?.queued ?? null, uncertain: count(letters).uncertain ?? 0 }, matched_reply: !!matched(f),
     checks: found.map(x => ({ check: x.check, code: x.code, level: x.level, title: show(x.title), ...(x.action ? { action: show(x.action) } : {}), ...(x.verify ? { verify: show(x.verify) } : {}) })),
     not_visible: NOT_VISIBLE.map(show) };
 }

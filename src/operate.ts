@@ -26,17 +26,20 @@ export async function restartCommand(args: string[]): Promise<number> {
   const queued = (await ask('status'))?.queued ?? 0;
   // The daemon looks at its queue again itself when it is asked to stop. One from before that would not.
   if (queued) throw new Error(`nothing was restarted: ${queued} message${queued > 1 ? 's are' : ' is'} queued and could be lost to a session that has to join again. Let ${queued > 1 ? 'them' : 'it'} arrive (agent-link doctor lists ${queued > 1 ? 'them' : 'it'}) and try again`);
-  const { pid, kept } = await stopDaemon(dir, false, 30_000, true);
+  // Starting one is another matter: what is still queued from before fails then, unless its session has joined again.
+  const none = new Error(`nothing was restarted: no agent-link daemon is running for ${dir}. agent-link ensure starts one; a message that was still queued can fail then, because its session has to join again`);
+  if (!own) throw none;
+  const { pid, kept } = await stopDaemon(dir, false, 30_000, true); if (!pid) throw none;
   for (const p of kept) console.error(`agent-link: left alone: ${p}`);
   // launchd starts its own daemon again. Another one started here meanwhile would keep that from running.
-  if (pid && (before?.build ? before.build.service : job && (job.state ?? dir) === dir))
+  if (before?.build ? before.build.service : job && (job.state ?? dir) === dir)
     for (const end = Date.now() + LAUNCHD_MS; Date.now() < end && !await ask('hello'); await sleep(200));
   let trouble: unknown; await ensureDaemon().catch(error => { trouble = error; });
   const now = await ask('hello'), status = await ask('status');
-  if (!now) throw new Error(`${pid ? `the daemon (process ${pid}) was stopped, messages are kept in ${dir}, and ` : ''}no daemon answers: ${trouble instanceof Error ? trouble.message : 'see agent-link logs'}`);
+  if (!now) throw new Error(`the daemon (process ${pid}) was stopped, messages are kept in ${dir}, and no daemon answers: ${trouble instanceof Error ? trouble.message : 'see agent-link logs'}`);
   const next = look.json(join(dir, 'daemon.json')).value?.pid;
-  if (now.build && next !== now.build.process) throw new Error(`${pid ? `the daemon (process ${pid}) was stopped, messages are kept in ${dir}, and ` : ''}the daemon that answers at ${toolSocket()} is not the one of that state directory. Unset AGENT_LINK_SOCKET and run agent-link ensure`);
-  console.log(`${pid ? `Restarted the agent-link daemon (process ${pid} ended)` : 'No agent-link daemon was running; started one'}: version ${now.version}${now.build ? `, process ${now.build.process}` : ''}.\nMessages are kept${status?.unknown ? `; ${status.unknown} uncertain, not sent again` : ''}. Open Claude Code sessions join again by themselves within seconds.`);
+  if (now.build && next !== now.build.process) throw new Error(`the daemon (process ${pid}) was stopped, messages are kept in ${dir}, and the daemon that answers at ${toolSocket()} is not the one of that state directory. Unset AGENT_LINK_SOCKET and run agent-link ensure`);
+  console.log(`Restarted the agent-link daemon (process ${pid} ended): version ${now.version}${now.build ? `, process ${now.build.process}` : ''}.\nMessages are kept${status?.unknown ? `; ${status.unknown} uncertain, not sent again` : ''}. Open Claude Code sessions join again by themselves within seconds.`);
   if (now.version === version && (now.build?.commit ?? undefined) === ownBuild().commit) return 0;
   console.error(`agent-link: the daemon that runs now is not this version (${describeVersion()}). agent-link doctor says who starts it.`);
   return 1;

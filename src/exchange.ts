@@ -3,7 +3,7 @@
 // for exactly that request and the answer that belongs to its id.
 import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { mailState, PRODUCT } from './doctor.js';
+import { inFlight, mailState, PRODUCT } from './doctor.js';
 import * as look from './look.js';
 import { toolSocket } from './paths.js';
 import type { Endpoint, Message } from './store.js';
@@ -44,6 +44,7 @@ export function judge(all: Message[], from: Endpoint, to: Endpoint, code: string
   const state = mailState(request, waiting), answer = all.find(m => m.in_reply_to === request.id && is(m, to, from));
   if (state === 'answered' && answer) {
     if (answer.state === 'queued') return on(`answered; the answer waits until ${label(from)} is free`);
+    if (inFlight(answer)) return on(`answered; the answer is on its way to ${label(from)}`);
     if (answer.state !== 'delivered') return fail(`the answer was ${answer.state === 'unknown' ? 'submitted, and whether it arrived is uncertain' : 'not delivered'} (${answer.id})`);
     return answer.body.includes(answers(code)) ? { done: true, ok: true, says: `matched: ${answer.id} answers ${request.id}` } : fail(`the answer belongs to the request and does not have the text that was asked for (${answer.id})`);
   }

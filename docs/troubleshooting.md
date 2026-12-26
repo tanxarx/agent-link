@@ -61,7 +61,7 @@ Claude Code asks. If you or your organisation turned messages off, agent-link le
 ## Restart and logs
 
 `agent-link restart` restarts the daemon, and works for one that launchd runs too. It refuses while a linked Codex window is open or a message
-is queued. It has no `--force`: `agent-link stop --force` cuts things off and names them. A message that a session sends in the moment of the
+is queued, and when no daemon is running (`agent-link ensure` starts one). It has no `--force`: `agent-link stop --force` cuts things off and names them. A message that a session sends in the moment of the
 restart is stored, and can then fail because its recipient had to join again; the sender is told.
 
 `agent-link logs [--lines 20]` shows the latest errors of the daemon with their time, and without folders, quoted text and the names of known
