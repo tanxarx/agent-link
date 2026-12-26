@@ -207,12 +207,16 @@ export class Router {
       return result;
     });
   }
-  /** Called only for an exactly attributed native turn; explicit replies win atomically. */
+  /** Called only for an exactly attributed native turn; explicit replies win atomically. Throws when the store failed:
+   * the reply is one transaction, so nothing of it was recorded and the adapter can call again. */
   completed(messageId: string, turnId: string, answer: string, clean: boolean) {
     const m = this.store.message(messageId);
     if (!clean || !answer || m.turn_id !== turnId || m.request_state !== 'open' || m.expires_at <= Date.now()) return;
     try { this.reply(m.to_id, `auto:${m.id}:${turnId}`, m.id, answer); }
-    catch (error) { this.store.notice(m, `automatic answer not forwarded: ${String(error)}`); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ERR_SQLITE_ERROR') throw error;
+      this.store.notice(m, `automatic answer not forwarded: ${String(error)}`);
+    }
   }
   expire() {
     // The rows this walk can act on, without their bodies, in the same order and with the same per-row clock check as the

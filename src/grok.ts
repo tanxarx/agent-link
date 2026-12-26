@@ -57,6 +57,7 @@ class Turn {
   echoed = false;
   complete = false;
   stalled = false;
+  failed = false;
   last = Date.now();
   tools = new Set<string>();
   waiting = new Map<string, NodeJS.Timeout>();
@@ -411,9 +412,8 @@ export class Grok implements Adapter {
     const replaced = this.turns.get(endpoint.native);
     if (replaced?.complete) {
       // Its deferred flush may not have run yet, and the entry is replaced below: forward its answer now. A failure
-      // here is about the old answer, so it must not become this delivery's outcome.
-      try { this.flushTurn(endpoint.native, replaced, true); }
-      catch (error) { console.error(`Grok answer to ${replaced.message} not forwarded before the next delivery: ${String(error)}`); }
+      // here is about the old answer: flush() tries that one again, and this delivery goes on.
+      if (this.flushTurn(replaced) === 'failed') this.unforwarded.set(replaced, Date.now() + this.router.limits.ttl);
     }
     const t = new Turn(message.id, endpoint.native, text, leader);
     this.turns.set(endpoint.native, t);
@@ -436,23 +436,34 @@ export class Grok implements Adapter {
     } finally { clearTimeout(timer); }
   }
 
+  /** Replaced turns whose answer could not be forwarded, with the time by which each request has expired. Memory only:
+   * after a restart such a request expires unanswered. */
+  private unforwarded = new Map<Turn, number>();
   /** Forward an automatic answer only for the exact, clean, completed turn whose submission is committed. */
-  flush() { for (const [session, t] of this.turns) this.flushTurn(session, t); }
-  /** One session's turn: its stall notice while it runs, or its answer once it is complete. A turn whose message cannot
-   * be read is dropped: silently by default, or with the error rethrown (`rethrow`) for a caller that logs it. */
-  private flushTurn(session: string, t: Turn, rethrow = false) {
+  flush() {
+    for (const [t, until] of this.unforwarded) if (this.flushTurn(t) !== 'failed' || Date.now() >= until) this.unforwarded.delete(t);
+    for (const [session, t] of this.turns) if (this.flushTurn(t) === 'done') this.turns.delete(session);
+  }
+  /** One turn: its stall notice while it runs, or its answer once it is complete. Never throws: a failure is logged once
+   * per turn, and the caller keeps the turn for the next flush. */
+  private flushTurn(t: Turn): 'done' | 'waiting' | 'failed' {
     if (!t.complete) {
       if (!t.stalled && t.prompt && Date.now() - t.last > this.stallMs) {
         t.stalled = true; t.clean = false;
         this.notice(t, 'native turn stalled for five minutes; awaiting confirmed idle');
       }
-      return;
+      return 'waiting';
     }
-    let m: Message;
-    try { m = this.store.message(t.message); } catch (error) { this.turns.delete(session); if (rethrow) throw error; return; }
-    if (this.store.inFlight(m.id)) return; // the router's submission result is not committed yet
-    if (m.state === 'delivered' && t.prompt && m.turn_id === t.prompt) this.router.completed(m.id, t.prompt, t.answer.trim(), t.clean);
-    this.turns.delete(session);
+    try {
+      const m = this.store.message(t.message);
+      if (this.store.inFlight(m.id)) return 'waiting'; // the router's submission result is not committed yet
+      if (m.state === 'delivered' && t.prompt && m.turn_id === t.prompt) this.router.completed(m.id, t.prompt, t.answer.trim(), t.clean);
+      return 'done';
+    } catch (error) {
+      if (!t.failed) console.error(`Grok turn for ${t.message} not settled; trying again: ${String(error)}`);
+      t.failed = true;
+      return 'failed';
+    }
   }
 
   async close() {

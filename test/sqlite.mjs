@@ -10,3 +10,8 @@ export function open(file, { write = false } = {}) {
 /** One statement on a fresh connection, closed afterwards. */
 export function write(file, sql, ...args) { const db = open(file, { write: true }); try { return db.prepare(sql).run(...args); } finally { db.close(); } }
 export function read(file, sql, ...args) { const db = open(file); try { return db.prepare(sql).all(...args); } finally { db.close(); } }
+/** Makes the database refuse every answer's row, as a storage failure would, until the returned function is called. */
+export function refuseAnswers(file) {
+  write(file, "CREATE TRIGGER refuse_answers BEFORE INSERT ON messages WHEN NEW.in_reply_to IS NOT NULL BEGIN SELECT RAISE(ABORT,'storage failed'); END");
+  return () => write(file, 'DROP TRIGGER refuse_answers');
+}

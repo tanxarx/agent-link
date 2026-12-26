@@ -34,3 +34,7 @@ attributed to its request, instead of being dropped.
 
 ## Working notes
 - Review base is the commit that adds this brief. The earlier brief (router clock, #34) had a Finish without an Outcome line.
+- Both adapters: one `flushOwned`/`flushTurn` that never throws and says `done`, `waiting` or `failed`. `deliver` moves a record whose forward failed to `unforwarded`; `flush` (every daemon step, 300 ms) tries it again until an attempt does not fail or the request must have expired (one `ttl` after the replacement).
+- `Router.completed` turned every error into an "automatic answer not forwarded" notice, storage errors included, so a failed write lost the answer without throwing. It now rethrows SQLite errors only. `flush` therefore has to catch: an error in the deferred flush was an uncaught exception, which ends the daemon.
+- A complete Codex turn waiting for another try is not tainted by the human's next input (`contaminate`); Grok already had that rule.
+- Failing runs before the fix: the first run of ex1 to ex5 in the log.
