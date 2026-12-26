@@ -65,3 +65,18 @@ export function redact(kind: Mark['kind'] | 'log', value: string, known: Known):
 /** `known`: for sharing. Without it, for the user's own screen; control characters are never passed to a terminal. */
 export const render = (text: Text, known?: Known): string => text.map(part => typeof part === 'string' ? part
   : (known ? redact(part.kind, part.value, known) : part.value).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')).join('');
+/** How a line begins that the daemon itself wrote. Any other line is the rest of a text from elsewhere, whatever is in it. */
+const BEGINS = /^(?:\[?[A-Z]\w*Error\b|Error\b|agent-link[:d ]|agent-linkd\b|Codex |Grok |delivery of |stub refused|spawn |abandoned spawn |rollback after |\(node:\d+\))/;
+/** The lines of a daemon's log, for sharing. A text that spans lines is only shown where it begins. */
+export function redactLog(lines: string[], known: Known): string[] {
+  const out: string[] = []; let left = 0;
+  const skip = () => { if (left) out.push(`  … ${left} more line${left > 1 ? 's' : ''} left out`); left = 0; };
+  let open = false;
+  for (const line of lines) {
+    const quotes = line.split('"').length - 1, within = open;
+    if (quotes % 2) open = !open;
+    if (within || !BEGINS.test(line)) { left++; if (!within && quotes % 2) open = false; continue; }
+    skip(); out.push(redact('log', line.replace(/^((?:abandoned )?spawn )\S+:/, '$1<worker>:'), known).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' '));
+  }
+  skip(); return out;
+}
