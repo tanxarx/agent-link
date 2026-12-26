@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { blocks, section } from './docs.mjs';
 
@@ -42,7 +42,9 @@ test('agent-link skill: its command finds the CLI from a linked skill in any che
   cpSync('skills/agent-link', copied, { recursive: true });
   const [find] = blocks(section(file, '## The `agent-link` command'));
   assert.ok(find.includes('<folder of this SKILL.md>'));
-  for (const shell of ['/bin/sh', '/bin/bash', '/bin/zsh']) {
+  // zsh is not part of Ubuntu; every Mac has all three.
+  const shells = ['/bin/sh', '/bin/bash', '/bin/zsh'].filter(shell => process.platform === 'darwin' || existsSync(shell)); assert.ok(shells.length >= 2);
+  for (const shell of shells) {
     const run = folder => spawnSync(shell, ['-c', find.replace('<folder of this SKILL.md>', folder)], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } });
     for (const folder of [join(checkout, 'skills', 'agent-link'), linked, chained])
       assert.equal(run(folder).stdout, join(checkout, 'dist', 'cli.js') + '\n', `${shell} ${folder}`);

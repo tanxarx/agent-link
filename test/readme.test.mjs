@@ -12,12 +12,14 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Store } from '../dist/store.js';
 import { Router } from '../dist/router.js';
 import { blocks, section } from './docs.mjs';
+import { linux, macOnly } from './platform.mjs';
 
 const readme = readFileSync('README.md', 'utf8');
 const setup = section('README.md', '## First setup on macOS');
 const steps = blocks(setup.slice(0, setup.indexOf('### First messages')));
 const [build, settings, connect, check, launch, claude] = steps;
 
+const zsh = macOnly('the setup it follows uses zsh, the macOS default shell, and its launcher');
 const python = execFileSync('python3', ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' }).trim(); // one with tomllib, not /usr/bin's
 
 /** An empty home with a built checkout somewhere in it. The default state path has to fit macOS's 104-byte socket limit. */
@@ -69,7 +71,7 @@ exec node -e 'require("fs").appendFileSync(process.env.CALLS, JSON.stringify({ n
 }
 const toml = file => JSON.parse(spawnSync(python, ['-c', 'import json,sys,tomllib; print(json.dumps(tomllib.load(open(sys.argv[1],"rb"))))', file], { encoding: 'utf8' }).stdout);
 
-test('README first setup: the pasted steps open Codex through a daemon on the default state, with nothing else installed', async t => {
+test('README first setup: the pasted steps open Codex through a daemon on the default state, with nothing else installed', zsh, async t => {
   const s = stranger(t);
   assert.equal(steps.length, 6, 'build, settings, Codex entry, its check, launcher, Claude');
   assert.match(build, /^npm ci\nnpm run build$/m);
@@ -109,7 +111,7 @@ test('README first setup: the pasted steps open Codex through a daemon on the de
   assert.ok(existsSync(join(s.state, 'mail.sqlite')), 'stopping keeps the messages');
 });
 
-test('README first setup: existing settings and Codex configuration are kept', t => {
+test('README first setup: existing settings and Codex configuration are kept', zsh, t => {
   const s = stranger(t), config = join(s.home, '.codex', 'config.toml'), own = join(s.state, 'config.json');
   mkdirSync(join(s.home, '.codex')); writeFileSync(config, 'model = "mine"\n[mcp_servers.other]\ncommand = "other"\n');
   mkdirSync(s.state, { recursive: true, mode: 0o700 }); writeFileSync(own, '{"grok":{"binary":"grok"}}');
@@ -119,7 +121,7 @@ test('README first setup: existing settings and Codex configuration are kept', t
   assert.equal(readFileSync(own, 'utf8'), '{"grok":{"binary":"grok"}}');
 });
 
-test('README launcher: codex is redefined in the shell that loaded the file, and only there', t => {
+test('README launcher: codex is redefined in the shell that loaded the file, and only there', zsh, t => {
   const s = stranger(t);
   s.paste(connect);
   const load = launch.split('\n')[0] + '\n';
@@ -159,7 +161,7 @@ test('README Claude-first message: agent-link takes it as a request that is owed
 
 test('README skill install: links the skill for both agents, and leaves a skill that is already there alone', t => {
   const [install] = blocks(section('README.md', '### The `agent-link` skill for agents'));
-  for (const shell of [undefined, ['/bin/bash', '--norc', '-s']]) {
+  for (const shell of [...(linux ? [] : [undefined]), ['/bin/bash', '--norc', '-s']]) { // zsh, where it is the default
     const s = stranger(t), at = agent => join(s.home, agent, 'skills', 'agent-link');
     for (let i = 0; i < 2; i++) { // neither folder exists; then again over its own links
       assert.equal(s.paste(install, shell).status, 0);
