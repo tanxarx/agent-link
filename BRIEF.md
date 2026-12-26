@@ -59,4 +59,7 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
 - Review 2 (full, on revision 2) blocked with eight findings, all fixed: a stop that could not tell now refuses and has no override (F1, F2),
   a server that does not answer is left alone and on record (F3, F4), a server has to answer before Codex opens (F5), socket paths with
   spaces connect (F6), the helper ends with the last server (F7), and only recorded leftovers are removed (F8).
+- Its verify left six open, two of them new. Their common causes were fixed by structure: the daemon itself decides about stopping with
+  new windows held off (F1); it knows its windows by process, since the launcher becomes Codex; a server's record goes only when its end
+  is certain (F4, F9, F10); one probe through the proxy covers every kind of server (F5); the live script ends only recorded processes (F11).
 - Found live: a launcher that becomes Codex must not be the daemon's parent, or a dead daemon stays a zombie and looks alive.

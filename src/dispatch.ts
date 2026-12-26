@@ -14,6 +14,8 @@ import { APIError } from './errors.js';
 export type Deps = {
   store: Store; router: Router; workers: Workers; codex?: Codex; servers?: CodexServers; peers?: Peers; grok?: Grok;
   /** The daemon's state directory, the admission file `hello` reads, and the Codex backend it was configured with. */
+  /** Stops the daemon unless something is in use. */
+  stop?: () => Promise<{ using: string[]; servers: number }>;
   dir: string; admitted: string; backend?: string; managedBackend: string;
 };
 
@@ -71,6 +73,8 @@ export const OWNER_HANDLERS: Record<string, ((deps: Deps, request: any) => unkno
   escalations: d => d.workers.escalations(),
   /** `agent-link codex`: the proxy socket of an app-server that agent-link owns, started if it is not running. */
   'codex.serve': (d, r) => { if (!d.servers) throw new APIError('CODEX_DISABLED', 'Codex is turned off in config.json'); return d.servers.open(r); },
+  /** `agent-link stop`: `{ using }` says why nothing was stopped; empty, the daemon ends right after this answer. */
+  'daemon.stop': d => { if (!d.stop) throw new APIError('UNKNOWN_METHOD', 'this daemon cannot be stopped this way'); return d.stop(); },
   'worker.reserve': (d, r) => d.workers.reserve(r),
   'worker.bind': (d, r) => d.workers.bind(r),
   'worker.update': (d, r) => d.workers.update(r),

@@ -16,14 +16,15 @@
    There is one per Codex program, version and `CODEX_HOME`, and `<id>` is made from those three, so a terminal that reconnects
    never reaches another account's server. With `"managed"` it does what the zsh launcher does: `codex app-server
    daemon start` and `<state>/codex.sock`. Without the setting: `managed` if `codex mcp get agent-link` finds an entry or
-   `codex.backend` is set, else `own`. A `codex.backend` has to answer, with a tested version.
+   `codex.backend` is set, else `own`. Whichever it is, it has to answer through the proxy, with a
+   tested version, before Codex opens.
 4. **Codex takes over the process** (same pid, terminal, job control and exit status). On Node before 22.15 it runs as a child instead.
 
 Any failure prints its reason and `Codex was not opened`, and returns 1. It never falls back to an unlinked session.
 
 The owned server gets the environment of the terminal that started it, without session and pane IDs. Its log is
 `<state>/codex-server.log`. Running ones are recorded in `<state>/codex-servers.json`, without their environment, and listed in
-`agent-link status` (`codex_servers`). One ends when no terminal is connected and Codex has unloaded its sessions, about a minute
+`agent-link status` (`codex_servers`). One ends when its windows are closed and Codex has unloaded its sessions, about a minute
 after the last window closes. If it dies, the next reconnecting terminal starts it again. A daemon that ends leaves a server in
 use running for the next daemon to take over. If none comes, a small helper (`src/codex-reaper.ts`) ends the server once Codex has
 unloaded its sessions. `agent-link stop` refuses while a linked session is open. A server that runs without

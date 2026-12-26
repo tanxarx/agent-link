@@ -111,8 +111,12 @@ signals stay on the CLI side; the daemon keeps the records, the app-server side 
 `status` also reports `codex_backend` and `managed_backend`, `codex_linked` (connected Codex terminals), and `codex_servers`: the Codex servers that agent-link owns, as
 `{version, home, pid, linked}` (`linked`: connected terminals).
 
-`{"method":"codex.serve","bin","version","home","env"}` is for `agent-link codex`: it starts or reuses the owned server for that
-Codex program, version and `CODEX_HOME`, and returns `{proxy, version, pid}`. `env` stays in memory. Errors: `UNTESTED_VERSION`,
+`{"method":"daemon.stop"}` is `agent-link stop`: `{"using": [...]}` says why nothing was stopped; with an empty list the daemon and its
+Codex servers (`servers`: how many) end right after the answer.
+
+`{"method":"codex.serve","bin","version","home","env","pid"}` is for `agent-link codex`: it starts or reuses the owned server for that
+Codex program, version and `CODEX_HOME`, and returns `{proxy, version}`. `pid` is the launcher, which
+becomes the Codex window. `env` stays in memory. Errors: `UNTESTED_VERSION`,
 `CODEX_SERVER_FAILED`, `CODEX_SERVER_UNCLEAR`, `SOCKET_IN_USE`, `SOCKET_PATH_TOO_LONG`, `CODEX_DISABLED`.
 
 ## Subscribe

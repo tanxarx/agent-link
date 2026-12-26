@@ -62,7 +62,8 @@ answer with the real account and Codex home, on isolated agent-link state.
 - **The daemon owns the server.** It already is the single process for a state directory, so two launches cannot start two servers.
   The launcher starts the daemon through a process that exits: it then becomes Codex itself, and as the daemon's parent Codex would
   never collect it, so a dead daemon looked alive. The live check found this.
-- **Ending.** A server ends when no terminal is connected and Codex has unloaded every session. A daemon that ends leaves a server in
+- **Ending.** A server ends when its windows are closed and Codex has unloaded every session. The launcher becomes the Codex process, so the
+  daemon knows each window by its pid and start time, connected or not. A daemon that ends leaves a server in
   use running for the next daemon; if none comes, a helper that waits on a pipe from the daemon ends it. `agent-link stop` refuses
   while a linked session is open.
 - **Socket names** are made from the Codex program, version and `CODEX_HOME`. A TUI reconnects by path, so a free number could have

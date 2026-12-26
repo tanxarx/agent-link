@@ -4,8 +4,8 @@
 // FAKE_SERVER_EXIT: the app-server prints a reason and ends · FAKE_LOADED: a file; while it exists a thread is loaded ·
 // FAKE_MUTE: a file; while it exists the app-server runs without answering · FAKE_DAEMON_GONE=1: `daemon start` succeeds with no server ·
 // FAKE_WORKING=1: that thread runs a turn · FAKE_TUI_HOLD: a file; the TUI connects and stays until it is gone.
-import { appendFileSync, existsSync, rmSync, symlinkSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { appendFileSync, existsSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { connect as reach, createServer } from 'node:net';
@@ -19,11 +19,13 @@ if (kind === 'mcp') {
   if (argv[1] === 'get' && !env.FAKE_ENTRY) { console.error("Error: No MCP server named 'agent-link' found."); process.exit(1); }
   console.log('{}'); process.exit(0);
 }
-if (kind === 'daemon') { // Codex's own background server, at a short path
-  const socketPath = join(dirname(env.FAKE_LOG), 'own.sock');
-  if (!env.FAKE_DAEMON_EXIT && !env.FAKE_DAEMON_GONE && !existsSync(socketPath)) {
-    spawn(process.execPath, [process.argv[1], 'app-server', '--listen', `unix://${socketPath}`], { env: { ...env, FAKE_NAME: 'background', FAKE_VERSION: env.FAKE_MANAGED_VERSION ?? version }, detached: true, stdio: 'ignore' }).unref();
-    while (!existsSync(socketPath)) await new Promise(r => setTimeout(r, 10));
+if (kind === 'daemon') { // Codex's own background server: a link at its usual place, as the real one makes it
+  const place = join(env.CODEX_HOME ?? join(env.HOME, '.codex'), 'app-server-control'), socketPath = resolve(place, 'app-server-control.sock'), short = join(dirname(env.FAKE_LOG), 'bg');
+  if (!env.FAKE_DAEMON_EXIT && !env.FAKE_DAEMON_GONE && !existsSync(short)) {
+    mkdirSync(place, { recursive: true });
+    spawn(process.execPath, [process.argv[1], 'app-server', '--listen', `unix://${short}`], { env: { ...env, FAKE_NAME: 'background', FAKE_VERSION: env.FAKE_MANAGED_VERSION ?? version }, detached: true, stdio: 'ignore' }).unref();
+    while (!existsSync(short)) await new Promise(r => setTimeout(r, 10));
+    symlinkSync(short, socketPath);
   }
   console.log(JSON.stringify({ status: 'started', socketPath, appServerVersion: env.FAKE_MANAGED_VERSION ?? version })); process.exit(Number(env.FAKE_DAEMON_EXIT ?? 0));
 }

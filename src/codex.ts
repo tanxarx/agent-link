@@ -115,6 +115,8 @@ export class Codex implements Adapter {
   private server?: Server;
   private inode?: number;
   private stopping = false;
+  /** `agent-link stop` is deciding: a TUI that connects now is turned away and tries again. */
+  held = false;
   private versions = new Set<string>();
   admitted: Admission[] = [];
   /** Owner opt-in (`config.codex.steer`): deliver into a busy thread's running turn with turn/steer. */
@@ -237,16 +239,16 @@ export class Codex implements Adapter {
         upstream.once('error', () => socket.destroy());
         socket.on('error', () => upstream.terminate());
         upstream.once('open', () => {
-          if (socket.destroyed) { upstream.close(); return; }
+          if (socket.destroyed || this.stopping || this.held) { upstream.close(); socket.destroy(); return; }
           wss.handleUpgrade(request, socket, head, downstream => this.attach(new Tunnel(downstream, upstream, this, target, path), request.socket));
         });
       };
-      if (this.stopping) { socket.destroy(); return; }
+      if (this.stopping || this.held) { socket.destroy(); return; }
       if (typeof backend === 'string') { connect(backend); return; }
       const lost = () => socket.destroy(); socket.on('error', lost);
       backend().then(target => {
         socket.off('error', lost);
-        if (this.stopping || socket.destroyed) socket.destroy(); else connect(target);
+        if (this.stopping || this.held || socket.destroyed) socket.destroy(); else connect(target);
       }, error => { this.diagnostic(String(error)); socket.destroy(); });
     });
     await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(path, resolve); });

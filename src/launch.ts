@@ -71,37 +71,45 @@ async function managed(bin: string): Promise<boolean> {
   throw new Refusal(`Codex could not read its configuration:\n${err.trim()}`);
 }
 
+/** Two names of one file. */
+const same = (a: string, b: string) => { try { const x = statSync(a), y = statSync(b); return x.dev === y.dev && x.ino === y.ino; } catch { return resolve(a) === resolve(b); } };
+
 async function link(bin: string, version: string): Promise<string> {
   const admitted = readAdmitted(admittedFile(stateDir()));
   /** A version that could not join would open an unlinked session, so it is refused first. */
   const tested = (v: string | undefined) => { if (!codexAdmitted(v, admitted)) throw new Refusal(`Codex ${v ?? 'of an unknown version'} is not one this agent-link was tested with (${admittedRange(admitted)}), so it could not join. Update agent-link, or run codex to work without it`); };
   const own = !await managed(bin), { codex } = await configuration(stateDir()), backend = codex ? codex.backend : undefined;
+  let background: string | undefined;
   if (own) tested(version);
-  else if (backend) {
-    let server; try { server = await serverVersion(backend); } catch (error) { throw new Refusal(`the Codex app-server in config.json (codex.backend, ${backend}) does not answer: ${error instanceof Error ? error.message : String(error)}`); }
-    tested(server);
-  } else {
+  else if (!backend) {
     const started = await run(bin, ['app-server', 'daemon', 'start'], codexDaemonEnv());
     if (started.code !== 0) throw new Refusal(`'codex app-server daemon start' failed:\n${(started.err || started.out).trim()}`);
-    // The background server can be another version than this program; it is the one that has to be known, and to answer.
-    const socket = /"socketPath":("(?:[^"\\]|\\.)*")/.exec(started.out)?.[1], at = socket ? JSON.parse(socket) : join(homedir(), '.codex', 'app-server-control', 'app-server-control.sock');
-    let server; try { server = await serverVersion(at); } catch (error) { throw new Refusal(`Codex's background server (${at}) does not answer: ${error instanceof Error ? error.message : String(error)}`); }
-    tested(server);
+    const path = /"socketPath":("(?:[^"\\]|\\.)*")/.exec(started.out)?.[1];
+    background = path && JSON.parse(path);
   }
   // A process of its own starts the daemon and ends. This one becomes Codex, which would be left as the daemon's parent and
   // never collect it: a daemon that had died would look alive for as long as that Codex ran.
   const ensured = await run(process.execPath, [fileURLToPath(new URL('./cli.js', import.meta.url)), 'ensure'], process.env);
-  const proxy = ensured.out.trim();
+  let proxy = ensured.out.trim(), behind = 'its own Codex server';
   if (ensured.code !== 0 || !isAbsolute(proxy)) throw new Refusal(ensured.err.trim().replace(/^(\w*Error): /, '') || 'the agent-link daemon did not start');
-  if (!own) return proxy;
-  const request = { method: 'codex.serve', bin, version, home: resolve(process.env.CODEX_HOME || join(homedir(), '.codex')), env: ownServerEnv() };
-  if (Buffer.byteLength(JSON.stringify(request)) > 120 * 1024) throw new Refusal('the environment of this shell is too large to pass on (over 120 KB)');
-  try { return (await call(toolSocket(), request, 30_000)).proxy; }
-  catch (error) {
-    if ((error as { code?: string }).code === 'UNKNOWN_METHOD')
-      throw new Refusal('the running agent-link daemon is older than this command. When no linked session is working, run agent-link stop and try again');
-    throw error;
+  if (own) {
+    const request = { method: 'codex.serve', bin, version, home: resolve(process.env.CODEX_HOME || join(homedir(), '.codex')), env: ownServerEnv(), pid: process.pid };
+    if (Buffer.byteLength(JSON.stringify(request)) > 120 * 1024) throw new Refusal('the environment of this shell is too large to pass on (over 120 KB)');
+    try { proxy = (await call(toolSocket(), request, 30_000)).proxy; }
+    catch (error) {
+      if ((error as { code?: string }).code === 'UNKNOWN_METHOD')
+        throw new Refusal('the running agent-link daemon is older than this command. When no linked session is working, run agent-link stop and try again');
+      throw error;
+    }
+  } else {
+    const used: string = (await call(toolSocket(), { method: 'status' })).codex_backend; behind = used;
+    if (background && !same(background, used)) throw new Refusal(`Codex's background server here is ${background}, and the agent-link daemon uses ${used}, which may be another account. Set codex.server to "own" in ${join(stateDir(), 'config.json')}, or start the daemon with the same Codex home`);
   }
+  // The whole way, as the TUI will take it: through the proxy to the server that is really behind it.
+  let server; try { server = await serverVersion(proxy); }
+  catch (error) { throw new Refusal(`the Codex app-server behind agent-link (${behind}) does not answer: ${error instanceof Error ? error.message : String(error)}`); }
+  tested(server);
+  return proxy;
 }
 
 /** `agent-link codex [args...]`: resolves to an exit status, unless Codex takes this process over. */

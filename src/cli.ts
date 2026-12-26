@@ -9,7 +9,6 @@ import { templates, watchLabel } from './install.js';
 import { fileURLToPath } from 'node:url';
 import { ensureDaemon } from './ensure.js';
 import { stopDaemon } from './stop.js';
-import { inUse, stopServers } from './codex-server.js';
 import { codexCommand } from './launch.js';
 import { describeVersion } from './version.js';
 import { existsSync } from 'node:fs';
@@ -24,9 +23,7 @@ try {
   else if (command === 'codex') process.exitCode = await codexCommand(process.argv.slice(3));
   else if (command === 'stop') {
     if (id !== undefined) throw new Error(`stop takes no options: ${id}`);
-    const using = await inUse(stateDir());
-    if (using.length) throw new Error(`nothing was stopped, because this is in use:\n  ${using.join('\n  ')}\nClose it and try again. Codex keeps the sessions.`);
-    const pid = await stopDaemon(stateDir()), servers = await stopServers(stateDir());
+    const { pid, servers } = await stopDaemon(stateDir());
     console.log(pid ? `Stopped the agent-link daemon (process ${pid}). Messages are kept in ${stateDir()}.` : `No agent-link daemon is running for ${stateDir()}.`);
     if (servers) console.log(`Stopped ${servers} Codex server${servers > 1 ? 's' : ''} that agent-link had started. Codex keeps the sessions: open one again with agent-link codex resume.`);
   }

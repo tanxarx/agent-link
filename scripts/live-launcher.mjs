@@ -9,6 +9,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import assert from 'node:assert/strict';
+import { observe } from '../dist/identity.js';
 import { call } from '../dist/ipc.js';
 
 const signIn = process.argv.includes('--sign-in');
@@ -198,7 +199,11 @@ try {
   for (const w of windows) await w.close();
   // It refuses while a window closes; if it still does after a while, that is a failure, and what this run started is ended here.
   let stopped; for (let i = 0; i < 20 && !stopped; i++) try { stopped = execFileSync(join(bin, 'agent-link'), ['stop'], { env, encoding: 'utf8', stdio: 'pipe' }).trim(); } catch (e) { stopped = undefined; if (i === 19) console.log(String(e.stderr ?? e)); await sleep(500); }
-  if (stopped) console.log(stopped); else { process.exitCode = 1; for (const l of ours()) try { process.kill(Number(l.trim().split(' ')[0]), 'SIGTERM'); } catch {} }
+  if (stopped) console.log(stopped);
+  else { // only what this run's own records name
+    process.exitCode = 1; const read = f => { try { return JSON.parse(readFileSync(join(state, f), 'utf8')); } catch { return {}; } };
+    for (const p of [read('daemon.json'), ...(read('codex-servers.json').servers ?? [])]) if (p.pid && observe(p) === 'same') process.kill(p.pid, 'SIGTERM');
+  }
   model.close(); model.closeAllConnections?.();
   for (let i = 0; i < 40 && ours().length; i++) await sleep(250);
   const left = ours(); if (left.length) { console.log(`left running:\n${left.join('\n')}`); process.exitCode = 1; }

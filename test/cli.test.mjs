@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFile, execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { readStart } from '../dist/identity.js';
@@ -85,7 +85,17 @@ test('CLI: stop ends only the process that wrote this state directory\'s record'
   write(readStart(bystander.pid));
   const silent = await stop(); assert.equal(silent.status, 1); assert.match(silent.stderr, /which does not say what it is doing/);
   assert.equal(bystander.exitCode ?? bystander.signalCode, null);
-  // The control: with the same record, the signal itself goes to exactly that process.
-  assert.equal(await stopDaemon(state), bystander.pid);
-  await gone; assert.equal(bystander.signalCode, 'SIGTERM');
+});
+
+test('CLI: stop still works on a daemon from before the daemon.stop method, and only on it', async t => {
+  mkdirSync('.build/runtime', { recursive: true, mode: 0o700 });
+  const state = mkdtempSync(resolve('.build/runtime/so-')), socket = join(state, 'tools.sock');
+  const old = spawn(node, ['-e', `let open = process.argv[2] === 'open'; require('node:net').createServer(c => c.on('data', d => { const { method } = JSON.parse(d);
+    c.end(JSON.stringify(method === 'list' ? { result: open ? [{ harness: 'codex', name: 'codex-1', cwd: '/w' }] : [] } : { error: { code: 'UNKNOWN_METHOD', message: 'unknown' } }) + '\\n'); if (method === 'list') open = false; })).listen(process.argv[1]);`, socket, 'open'], { stdio: 'ignore' });
+  const gone = new Promise(r => old.once('exit', (code, signal) => r(signal)));
+  t.after(async () => { old.kill('SIGKILL'); await gone; rmSync(state, { recursive: true }); });
+  for (let i = 0; i < 200 && !existsSync(socket); i++) await sleep(25);
+  writeFileSync(join(state, 'daemon.json'), JSON.stringify({ pid: old.pid, start: readStart(old.pid), owner: 'x', sockets: [{ path: socket, inode: 1 }] }));
+  await assert.rejects(stopDaemon(state), /in use:\n  codex-1 in \/w\n/); assert.equal(old.signalCode, null);
+  assert.deepEqual(await stopDaemon(state), { pid: old.pid, servers: 0 }); assert.equal(await gone, 'SIGTERM');
 });
