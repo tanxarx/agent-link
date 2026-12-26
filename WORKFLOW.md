@@ -263,4 +263,4 @@ list, the version and the notes. In a new worktree from `origin/main` ([section 
 5. **Pull request, merge and release** as above. `git diff` should show only the files named here.
 
 `node test/rehearse-release.mjs` rehearses steps 1 and 3 and the `npm test` of step 4 on a copy, with made-up admissions (a few
-minutes).
+minutes). It leaves out two test files whose socket paths do not fit in the copy, and says so.
