@@ -29,7 +29,7 @@ export function makeHome(t, { agents = ['codex', 'claude'] } = {}) {
   if (agents.includes('claude')) script('claude', 'echo "${FAKE_CLAUDE:-2.1.358} (Claude Code)"');
   for (const name of ['launchctl', 'systemctl', 'npm']) script(name, `echo "${name} $*" >> '${called}'`);
   // The default state directory where its sockets fit, a shorter one where the checkout lies too deep for that.
-  const usual = join(home, '.local', 'state', 'agent-link'), short = join(home, 's'), fits = Buffer.byteLength(usual) <= 93, state = fits ? usual : short;
+  const usual = join(home, '.local', 'state', 'agent-link'), short = join(home, 's'), fits = Buffer.byteLength(usual) <= 87, state = fits ? usual : short;
   const env = { HOME: home, TMPDIR: join(dir, 't'), PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, GUARD_ROOT: dir, NODE_OPTIONS: `--import=${JSON.stringify(resolve('test/guard.mjs'))}`, ...(fits ? {} : { AGENT_LINK_STATE: state }) };
   /** The command of an install (`root`), as its own program. `say`: what a person types on a terminal is not covered here. */
   const run = (args, { root = resolve('.'), cwd = home, ...extra } = {}) => new Promise(done => {

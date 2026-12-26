@@ -5,10 +5,12 @@ import { syncBuiltinESMExports } from 'node:module';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = process.env.GUARD_ROOT, log = join(root, 'guard.log'), { appendFileSync, realpathSync } = fs;
-const real = path => { let at = resolve(path instanceof URL ? fileURLToPath(path) : String(path)), rest = ''; for (;;) { try { return join(realpathSync(at), rest); } catch { rest = join(basename(at), rest); if (dirname(at) === at) return rest; at = dirname(at); } } };
+const root = process.env.GUARD_ROOT, log = join(root, 'guard.log'), { appendFileSync, readlinkSync, realpathSync } = fs;
+const real = path => { let at = resolve(path instanceof URL ? fileURLToPath(path) : String(path)), rest = ''; for (;;) { try { return join(realpathSync(at), rest); } catch { try { return real(join(resolve(dirname(at), readlinkSync(at)), rest)); } catch { /* no link either */ } rest = join(basename(at), rest); if (dirname(at) === at) return rest; at = dirname(at); } } };
 const inside = path => { const at = join(real(dirname(resolve(path instanceof URL ? fileURLToPath(path) : String(path)))), basename(String(path))); return at === '/dev/null' || at.startsWith(root + '/'); };
-const check = (name, path) => { if (typeof path === 'number' || inside(path)) return; appendFileSync(log, `${name} ${path}\n`); throw new Error(`GUARD: ${name} outside the test's folder: ${path}`); };
+/** These write into what a link at the end of the path names; the others change the name itself. */
+const through = /^(writeFile|appendFile|open|truncate|chmod|chown|utimes|copyFile|cp)(Sync)?$/;
+const check = (name, path) => { if (typeof path === 'number' || inside(path) && (!through.test(name) || inside(real(path)))) return; appendFileSync(log, `${name} ${path}\n`); throw new Error(`GUARD: ${name} outside the test's folder: ${path}`); };
 /** Which arguments name what is written. */
 const writes = { mkdir: [0], mkdtemp: [0], writeFile: [0], appendFile: [0], rename: [0, 1], symlink: [1], link: [1], unlink: [0], rmdir: [0], rm: [0], chmod: [0], chown: [0], lchown: [0], utimes: [0], truncate: [0], copyFile: [1], cp: [1] };
 for (const [name, at] of Object.entries(writes)) for (const [on, key] of [[fs, name], [fs, name + 'Sync'], [fs.promises, name]]) {

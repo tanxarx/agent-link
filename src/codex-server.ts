@@ -45,6 +45,8 @@ type Entry = Which & { name: string; proxy: string; env: NodeJS.ProcessEnv;
 const nameOf = ({ bin, version, home }: Which) => createHash('sha256').update(JSON.stringify([bin, version, home])).digest('hex').slice(0, 12);
 /** Where servers with this name listen: `<state>/u<6 of the name><6 random>/s`, never longer than the proxy's path. */
 const folderOf = (name: string) => `u${name.slice(0, 6)}`;
+/** Whether the sockets of an owned server fit in a state directory. Their length is the same for every name. */
+export function checkServerSockets(dir: string, name = 'XXXXXXXXXXXX') { checkSocketPath(join(dir, `cx-${name}`)); checkSocketLength(join(dir, `${folderOf(name)}XXXXXX`, 's')); }
 /** After a launch or a closed window, how long an unused server is kept at least. */
 const KEEP_MS = 15_000, CHECK_MS = 5000;
 const report = (error: unknown) => console.error(error instanceof Error ? String(error) : `agent-link: ${error}`);
@@ -152,7 +154,7 @@ export class CodexServers {
     let offered = this.offering.get(name);
     if (!offered) this.offering.set(name, offered = (async () => {
       const entry: Entry = { ...which, real, name, env, proxy: join(this.dir, `cx-${name}`), used: Date.now(), opening: 0 };
-      checkSocketPath(entry.proxy); checkSocketLength(join(this.dir, `${folderOf(name)}XXXXXX`, 's'));
+      checkServerSockets(this.dir, name);
       entry.earlier = this.earlierEnded(name).catch(report).finally(() => { entry.earlier = undefined; }); // before anyone can connect
       await this.codex.listen(entry.proxy, async () => {
         if (entry.earlier) throw undefined; // the window tries again every second

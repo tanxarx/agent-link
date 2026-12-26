@@ -40,10 +40,35 @@ export function readManifest(state: string): Manifest | null {
   let m: any; try { m = JSON.parse(textOf(path)); } catch { throw bad('is not the record that agent-link setup writes'); }
   if (Number.isInteger(m?.format) && m.format > 1) throw bad('was written by a newer agent-link: use that one');
   const text = (v: unknown) => typeof v === 'string' && v !== '', at = (v: unknown) => typeof v === 'string' && isAbsolute(v);
-  if (m?.format !== 1 || !Array.isArray(m.entries) || !m.entries.every((e: any) => at(e?.path) && (e.kind === 'directory' ||
+  if (m?.format !== 1 || !text(m.version) || !at(m.root) || !Array.isArray(m.entries) || !m.entries.every((e: any) => at(e?.path) && (e.kind === 'directory' ||
     ['file', 'link', 'block'].includes(e.kind) && text(e.text) && (e.before === undefined || text(e.before)) &&
     (e.kind !== 'block' || typeof e.made === 'boolean' && Array.isArray(e.backups) && e.backups.every((b: any) => at(b?.path) && text(b.sha256)))))) throw bad('is not the record that agent-link setup writes');
+  // A change that was cut short: what is on disk says whether it was made.
+  for (const e of m.entries) if (e.before !== undefined) for (const was of [e.text, e.before]) if (look({ ...e, text: was, before: undefined }) === 'ours') { e.text = was; delete e.before; break; }
   return m;
+}
+
+/** The keys that a TOML text sets or opens, each as its full path. By line, which is enough here: a line inside a longer string can only add one.
+ * `first`: it stands before every table, and is not the name of one. */
+export function tomlKeys(text: string): { path: string[]; first: boolean }[] {
+  const part = `(?:[\\w-]+|"(?:[^"\\\\]|\\\\.)*"|'[^']*')`, dotted = `${part}(?:[ \\t]*\\.[ \\t]*${part})*`;
+  const open = new RegExp(`^\\s*\\[\\[?[ \\t]*(${dotted})[ \\t]*\\]`), set = new RegExp(`^\\s*(${dotted})[ \\t]*=`), names = (key: string) => key.match(new RegExp(part, 'g'))!.map(n => {
+    if (n[0] === '"') try { return JSON.parse(n) as string; } catch { return n; }
+    return n[0] === "'" ? n.slice(1, -1) : n;
+  });
+  let table: string[] = [];
+  return text.split('\n').flatMap((line): { path: string[]; first: boolean }[] => {
+    const o = open.exec(line); if (o) return [{ path: table = names(o[1]!), first: false }];
+    const s = set.exec(line); return s ? [{ path: [...table, ...names(s[1]!)], first: !table.length }] : [];
+  });
+}
+/** Whether a text of Codex's configuration has anything of an entry named agent-link. */
+const mentions = (text: string) => tomlKeys(text).some(k => k.path[0] === 'mcp_servers' && k.path[1] === 'agent-link');
+/** Why a block cannot be added at the end of this text, if so. */
+export function closedTo(text: string): string | undefined {
+  if (mentions(text)) return 'it has an agent-link entry already';
+  if (tomlKeys(text).some(k => k.first && k.path[0] === 'mcp_servers')) return 'it writes its mcp_servers without a table, and to that no block can be added';
+  return undefined;
 }
 
 /** What is at an entry's place now, against what setup wrote. `out`: whether it can go. For a block that asks more: with a setting of agent-link's
@@ -59,9 +84,9 @@ export function look(e: Entry, out = false): Look {
   let text; try { text = textOf(e.path); } catch { return 'changed'; }
   if (written.reduce((n, w) => n + (w ? times(text, w) : 0), 0) === 1) {
     const [before, after] = text.split(written.find(w => w && text.includes(w))!) as [string, string];
-    return out && (/^\s*\[+\s*mcp_servers\s*\.\s*(["']?)agent-link\1\s*[.\]]/m.test(before + '\n' + after) || !(after.split('\n').map(l => l.trim()).find(l => l !== '' && !l.startsWith('#')) ?? '[').startsWith('[')) ? 'changed' : 'ours';
+    return out && (mentions(before) || mentions(after) || !(after.split('\n').map(l => l.trim()).find(l => l !== '' && !l.startsWith('#')) ?? '[').startsWith('[')) ? 'changed' : 'ours';
   }
-  return text.includes(BEGIN) ? 'changed' : 'gone';
+  return text.includes(BEGIN) || mentions(text) ? 'changed' : 'gone';
 }
 /** The first line of a block. There is no last one: Codex puts what it adds later before a comment at the end of the file, so inside the block. */
 export const BEGIN = '# agent-link setup made this entry';
@@ -133,6 +158,7 @@ export class Owned {
       return;
     }
     const real = realpathSync(path), was = textOf(path), same = () => textOf(real) === was; // through a link: the user's file may be kept elsewhere
+    const closed = e ? undefined : closedTo(was); if (closed) throw new Error(`nothing was added to ${path}: ${closed}`);
     const copy = join(this.state, `${basename(path)}.before-setup-${randomBytes(4).toString('hex')}`), backup = { path: copy, sha256: hash(Buffer.from(was)) };
     // The line ends in front of the block belong to it, so that taking it out restores the file exactly.
     const old = e && (e.before && was.includes(e.before) ? e.before : e.text), full = (old !== undefined ? /^\n*/.exec(old)![0] : was === '' ? '' : was.endsWith('\n') ? '\n' : '\n\n') + text;
@@ -149,8 +175,10 @@ export class Owned {
   }
   /** Removes what an entry made, if it is still ours, and its line in the manifest. Returns what was found; `changed` stays on record. A folder goes
    * only when it is empty. Otherwise (`changed`) it is the user's from now on. */
-  remove(e: Entry): Look {
-    let found = look(e, true);
+  remove(e: Entry): Look { return this.take(e, look(e, true)); }
+  /** Takes back a block that was added just now, also when something else in the file made Codex refuse it. */
+  undo(e: Entry): Look { return this.take(e, look(e)); }
+  private take(e: Entry, found: Look): Look {
     if (found === 'changed' && e.kind !== 'directory') return found;
     if (found === 'ours') {
       if (e.kind === 'directory') { try { rmdirSync(e.path); } catch { found = 'changed'; } }
@@ -173,6 +201,9 @@ export class Owned {
     if (!this.entries.length && this.saved !== undefined && there(path)?.isFile() && readFileSync(path, 'utf8') === this.saved) { unlinkSync(path); this.saved = undefined; }
   }
 }
+
+/** The copies of a user's file that somebody changed since setup made them: they are not setup's to delete. */
+export const changedCopies = (e: Entry) => e.kind !== 'block' ? [] : e.backups.map(b => b.path).filter((path, i) => there(path) && !(there(path)!.isFile() && hash(readFileSync(path)) === e.backups[i]!.sha256));
 
 /** One setup or uninstall at a time in a state directory. The holder is named by process and start time; one that is gone does not count. */
 export function holdSetup(state: string): () => void {

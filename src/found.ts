@@ -6,7 +6,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { observe } from './identity.js';
 import { call } from './ipc.js';
 import { firstOnPath } from './launch.js';
-import { codexHome } from './paths.js';
+import { codexHome, stateDir } from './paths.js';
 
 const read = (path: string) => { try { return readFileSync(path, 'utf8'); } catch { return undefined; } };
 const real = (path: string) => { try { return realpathSync(path); } catch { return resolve(path); } };
@@ -74,9 +74,12 @@ export function services(): Service[] {
     list.push({ file, label, install: installIn(` ${program}`), state: at ? unxml(at) : usual, remove: [`launchctl bootout gui/$(id -u)/${word(label)}`, `rm ${word(file)}`] });
   }
   for (const file of files(join(process.env.XDG_CONFIG_HOME || join(home, '.config'), 'systemd', 'user'), '.service')) {
-    const text = read(file) ?? '', start = /^ExecStart=(.*(?:\/dist\/daemon\.js|agent-linkd)\b.*)$/m.exec(text)?.[1]; if (!start) continue;
-    const at = /^Environment=.*?AGENT_LINK_STATE=("[^"]*|[^\s"]*)/m.exec(text)?.[1], label = basename(file);
-    list.push({ file, label, install: installIn(` ${start.replace(/["']/g, '')}`), state: at ? at.replace(/^"/, '').replace(/%h/g, home) : usual, remove: [`systemctl --user disable --now ${word(label)}`, `rm ${word(file)}`, 'systemctl --user daemon-reload'] });
+    const text = [file, ...files(`${file}.d`, '.conf')].map(f => read(f) ?? '').join('\n').replace(/\\\n/g, ' '), start = /^ExecStart=(.*(?:\/dist\/daemon\.js|agent-linkd)\b.*)$/m.exec(text)?.[1]; if (!start) continue;
+    // Like systemd: the last setting counts, and quotes go around a word or a part of it.
+    const words = [...[...text.matchAll(/^\s*Environment=(.*)$/gm)].map(m => m[1]!), start].flatMap(l => [...l.matchAll(/(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s"'])+/g)].map(m => m[0].replace(/"((?:[^"\\]|\\.)*)"|'([^']*)'/g, (_, a?: string, b?: string) => a?.replace(/\\(.)/g, '$1') ?? b!)));
+    const label = basename(file), at = words.findLast(w => w.startsWith('AGENT_LINK_STATE='))?.slice('AGENT_LINK_STATE='.length).replace(/%h/g, home);
+    list.push({ file, label, install: installIn(` ${start.replace(/["']/g, '')}`), // What cannot be read here could be this state directory, so it counts as that.
+      state: /^\s*EnvironmentFile=/m.test(text) || at?.includes('%') ? stateDir() : at || usual, remove: [`systemctl --user disable --now ${word(label)}`, `rm ${word(file)}`, 'systemctl --user daemon-reload'] });
   }
   return list;
 }

@@ -1,6 +1,6 @@
 // `agent-link setup`: look, show a plan, and after a yes change as little as possible (docs/setup.md). What is already there is
 // never replaced; src/owned.ts holds the only code that changes anything.
-import { accessSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { accessSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
@@ -8,12 +8,13 @@ import { fileURLToPath } from 'node:url';
 import { admittedFile, codexAdmitted, compareVersions, FIRST_CLAUDE, readAdmitted } from './admitted.js';
 import { codexRefusal } from './compatibility.js';
 import type { Configuration } from './config.js';
+import { checkServerSockets } from './codex-server.js';
 import { codexEntry, codexSkills, daemons, findClaude, otherCommands, samePath, services, shellLaunchers, skillAt, word } from './found.js';
 import { readStart } from './identity.js';
 import { codexServerName, toml } from './install.js';
 import { checkSocketPath } from './ipc.js';
 import { findCodex } from './launch.js';
-import { BEGIN, holdSetup, look, manifestFile, Owned, readManifest, textOf, type Entry, type Manifest } from './owned.js';
+import { BEGIN, holdSetup, look, manifestFile, Owned, readManifest, textOf, closedTo, type Entry, type Manifest } from './owned.js';
 import { claudeConfigDir, codexHome, stateDir, toolSocket } from './paths.js';
 import { describeVersion, version } from './version.js';
 
@@ -125,6 +126,9 @@ async function plan(chosen: Set<string>): Promise<Plan> {
   if (!stateProblem && lstatSync(configFile, { throwIfNoEntry: false })) try {
     config = JSON.parse(readFileSync(configFile, 'utf8')); if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('it holds no JSON object');
   } catch (error) { p.problems.push(`${configFile} cannot be read (${reason(error)}). Correct it, or move it away`); config = undefined; }
+  const { server, backend } = config?.codex || {};
+  if (server !== undefined && !['own', 'managed'].includes(server)) p.problems.push(`codex.server in ${configFile} must be "own" or "managed"`);
+  if (backend !== undefined && typeof backend !== 'string') p.problems.push(`codex.backend in ${configFile} must be the path of a socket`);
   if (config?.codex === false) p.found.push(`Codex is turned off in ${configFile} ("codex": false)`);
   if (config?.peers === false) p.found.push(`Claude Code is turned off in ${configFile} ("peers": false)`);
   const jobs = services();
@@ -159,8 +163,10 @@ async function plan(chosen: Set<string>): Promise<Plan> {
   const unusable = () => {
     if (!lstatSync(file, { throwIfNoEntry: false })) return;
     if (!existsSync(file)) return `${file} is a link to something that does not exist`;
-    try { return !blockOurs && /^\s*(["']?)mcp_servers\1\s*[.=]/m.test(textOf(file)) ? `${file} writes its mcp_servers in a form to which no block can be added safely. Add the entry yourself: agent-link templates shows it` : undefined; } catch (error) { return reason(error); }
+    try { const closed = blockOurs ? undefined : closedTo(textOf(file)); return closed && `${file} cannot take it: ${closed}. Add the entry yourself: agent-link templates shows it`; } catch (error) { return reason(error); }
   };
+  // agent-link's own Codex server needs longer socket paths than the daemon alone.
+  if (!stateProblem && config?.codex !== false && (server === 'own' || !server && !backend && ('none' in has && (has.none || blockOurs)))) try { checkServerSockets(state); } catch (error) { const m = reason(error); if (!p.problems.some(x => x.startsWith('Socket path'))) p.problems.push(m[0]!.toUpperCase() + m.slice(1)); }
   let block: string | undefined, blockSay = '';
   if (wantsBlock || blockOurs) {
     const approve = wantsBlock ? chosen.has('--approve-tools') : approves(blockOurs!.text), text = entryBlock(root, state, approve);
@@ -242,8 +248,10 @@ export async function setupCommand(args: string[]): Promise<number> {
 
   const folders: string[] = []; for (let at = state; !existsSync(at); at = dirname(at)) folders.unshift(at);
   for (const at of folders) mkdirSync(at, { mode: at === state ? 0o700 : 0o777 });
-  const release = holdSetup(state);
+  const release = holdSetup(state), says = (x: Plan) => JSON.stringify([x.problems, x.steps.map(s => s.say).filter(s => !s.startsWith('make the state directory'))]);
   try {
+    // Time has passed since the plan was shown.
+    if (says(await plan(chosen)) !== says(p)) throw new Error('something in this plan changed while it was waiting for your answer. Nothing was changed; run agent-link setup again');
     const owned = new Owned(state, version, packageRoot());
     for (const path of folders) owned.entries.push({ kind: 'directory', path });
     for (const step of p.steps) {
@@ -254,9 +262,9 @@ export async function setupCommand(args: string[]): Promise<number> {
     const block = owned.entries.find(e => e.kind === 'block' && samePath(e.path, join(codexHome(), 'config.toml')));
     if (block && p.codex && p.steps.some(s => s.say.includes('config.toml'))) {
       const now = await codexEntry(p.codex);
-      if (!('none' in now) || now.none) { owned.remove(block); throw new Error(`Codex did not accept the entry, so it was taken out again${'failed' in now ? `:\n${now.failed}` : ''}`); }
+      if (!('none' in now) || now.none) { const out = owned.undo(block) === 'ours'; throw new Error(`Codex did not accept the entry${out ? ', so it was taken out again' : `. It is still in ${block.path}, which was changed meanwhile: take it out there`}${'failed' in now ? `:\n${now.failed}` : ''}`); }
     }
-  } finally { release(); }
+  } finally { release(); for (const at of folders.toReversed()) try { rmdirSync(at); } catch { break; } } // only what was made for nothing is empty
   print(`\nDone. ${manifestFile(state)} says what setup made; agent-link uninstall takes it back.`); next();
   return 0;
 }
