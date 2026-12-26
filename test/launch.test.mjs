@@ -51,6 +51,9 @@ function setup(t, config = { peers: false, grok: false }) {
   t.after(async () => { for (const end of first) await end(); endOwn([record('daemon.json')]); endOwn([...calls('server'), ...calls('background')]); rmSync(dir, { recursive: true, force: true }); });
   return { dir, state, bin, work, env, calls, run, first, kill, status: () => call(join(state, 'tools.sock'), { method: 'status' }), daemon };
 }
+/** Codex's background socket lies deep below the Codex home, too deep for a test's folder. So here that home is named from the folder that everything
+ * runs in, and stays so: agent-link would make it a full path. */
+const near = { HOME: '.', NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent("import p from 'node:path'; import { syncBuiltinESMExports } from 'node:module'; const full = p.resolve; p.resolve = (...a) => a.length === 1 && ['.codex', 'other'].includes(a[0]) ? a[0] : full(...a); syncBuiltinESMExports();")}` };
 const zsh = linux ? undefined : ['/bin/zsh', '-f']; // undefined: bash, where zsh is not the default shell
 /** The proxy socket of the one owned server the last Codex was sent to. */
 const own = s => { const at = s.calls('codex').at(-1).argv[1].slice('unix://'.length); assert.match(at.slice(s.state.length), /^\/cx-[0-9a-f]{12}$/); return at; };
@@ -119,10 +122,10 @@ test('agent-link codex: a session that cannot be linked is an error with its rea
   await refused('unreadable Codex configuration', /could not read its configuration:\nError: failed to load bootstrap/, { env: { FAKE_ENTRY: 'broken' } });
   await refused('daemon', /JSON/, { before: s => writeFileSync(join(s.state, 'config.json'), '{ nope') });
   await refused('managed server failed', /'codex app-server daemon start' failed/, { env: { FAKE_ENTRY: '1', FAKE_DAEMON_EXIT: '1' } });
-  await refused('managed server of another version', /Codex 0\.179\.0 is outside the tested/, { env: { FAKE_ENTRY: '1', FAKE_MANAGED_VERSION: '0.179.0', HOME: '.' } });
+  await refused('managed server of another version', /Codex 0\.179\.0 is outside the tested/, { env: { FAKE_ENTRY: '1', FAKE_MANAGED_VERSION: '0.179.0', ...near } });
   await refused('backend that is not there', /the Codex app-server behind agent-link \(\/nonexistent\/none\.sock\) does not answer/, { config: { codex: { backend: '/nonexistent/none.sock' }, peers: false, grok: false } });
   await refused('backend of another version', /Codex 0\.179\.0 is outside the tested/, { before: s => backend(s, '0.179.0') });
-  await refused('managed server that is not there', /behind agent-link \(.*app-server-control\.sock\) does not answer/, { env: { FAKE_ENTRY: '1', FAKE_DAEMON_GONE: '1', HOME: '.' } });
+  await refused('managed server that is not there', /behind agent-link \(.*app-server-control\.sock\) does not answer/, { env: { FAKE_ENTRY: '1', FAKE_DAEMON_GONE: '1', ...near } });
   await refused('no Codex', /Codex was not found on PATH\. Install it/, { before: s => rmSync(join(s.bin, 'codex')) });
 });
 
@@ -175,15 +178,17 @@ test('agent-link codex: an install set up for Codex\'s own server stays on it, a
     const s = setup(t, { peers: false, grok: false, ...config });
     if (want === 'backend') await backend(s);
     // Codex's own server has a long fixed path; a home named `.` keeps it inside the limit from any checkout.
-    const n = s.calls('server').length, r = await s.run('agent-link codex hi', { ...extra, HOME: '.', CODEX_THREAD_ID: 'x' });
+    const n = s.calls('server').length, r = await s.run('agent-link codex hi', { ...extra, ...near, CODEX_THREAD_ID: 'x' });
     assert.equal(r.status, 7, `${name}: ${r.err}`);
     if (want === 'own') own(s); else assert.equal(s.calls('codex')[0].argv[1], `unix://${join(s.state, 'codex.sock')}`, name);
     assert.deepEqual(s.calls('daemon').map(c => [c.argv.join(' '), c.env]), want === 'managed' ? [['app-server daemon start', {}]] : [], name);
     assert.equal(s.calls('server').length - n, want === 'own' ? 1 : 0, name);
   }
   // Another account's background server than the one the daemon is in front of.
-  const s = setup(t), other = await s.run('agent-link codex hi', { FAKE_ENTRY: '1', HOME: '.', CODEX_HOME: 'other' });
+  const s = setup(t); assert.equal((await s.run('agent-link ensure --daemon-only', near)).status, 0);
+  const other = await s.run('agent-link codex hi', { FAKE_ENTRY: '1', ...near, CODEX_HOME: 'other' });
   assert.equal(other.status, 1); assert.match(other.err, /Codex's background server here is .*other\/app-server-control.*may be another account/); assert.deepEqual(s.calls('codex'), []);
+  assert.equal((await s.run('agent-link stop')).status, 0); assert.equal((await s.run('agent-link codex hi', { FAKE_ENTRY: '1', ...near, CODEX_HOME: 'other' })).status, 7, 'a daemon started with that home is in front of its server');
   const bad = setup(t, { codex: { server: 'both' }, peers: false, grok: false });
   assert.match((await bad.run('agent-link codex hi')).err, /codex\.server in .* must be "own" or "managed"/);
 });
