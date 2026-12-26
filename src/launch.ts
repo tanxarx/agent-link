@@ -83,8 +83,10 @@ async function link(bin: string, version: string): Promise<string> {
   } else {
     const started = await run(bin, ['app-server', 'daemon', 'start'], codexDaemonEnv());
     if (started.code !== 0) throw new Refusal(`'codex app-server daemon start' failed:\n${(started.err || started.out).trim()}`);
-    // The background server can be another version than this program; it is the one that has to be known.
-    tested(/"appServerVersion":"([^"]+)"/.exec(started.out)?.[1] ?? await serverVersion(join(homedir(), '.codex', 'app-server-control', 'app-server-control.sock')).catch(() => undefined));
+    // The background server can be another version than this program; it is the one that has to be known, and to answer.
+    const socket = /"socketPath":("(?:[^"\\]|\\.)*")/.exec(started.out)?.[1], at = socket ? JSON.parse(socket) : join(homedir(), '.codex', 'app-server-control', 'app-server-control.sock');
+    let server; try { server = await serverVersion(at); } catch (error) { throw new Refusal(`Codex's background server (${at}) does not answer: ${error instanceof Error ? error.message : String(error)}`); }
+    tested(server);
   }
   // A process of its own starts the daemon and ends. This one becomes Codex, which would be left as the daemon's parent and
   // never collect it: a daemon that had died would look alive for as long as that Codex ran.

@@ -263,7 +263,7 @@ These inspection/control commands need a running daemon. `agent-link ensure` is 
 it starts a detached daemon if needed, logs to `<state>/daemon.log`, and prints only the absolute
 Codex proxy socket path when available. The launchers use it; it fails if Codex is disabled.
 `agent-link stop` stops the daemon that the state directory's own record names, and nothing if none runs. It refuses while a
-linked Codex or Grok session is open; `--force` ends those too. Stop a
+linked Codex or Grok session is open. Stop a
 foreground daemon with Ctrl-C (SIGINT), and manage an installed service via launchd, which restarts one that was stopped.
 
 State includes `mail.sqlite`, `daemon.json`, `tools.sock` and `codex.sock`. Restart can remove only

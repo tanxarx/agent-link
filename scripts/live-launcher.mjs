@@ -17,7 +17,7 @@ const python = execFileSync('python3', ['-c', 'import sys; print(sys.executable)
 mkdirSync('.build', { recursive: true });
 const root = join(realpathSync('.build'), 'l');
 assert.ok(!existsSync(root), `${root} is left from an earlier run; look at it, then remove it`);
-const home = signIn ? homedir() : join(root, 'h'), state = join(root, 's'), bin = join(root, 'b'), codexHome = join(home, '.codex');
+const home = signIn ? homedir() : join(root, 'h'), state = join(root, 's é'), bin = join(root, 'b'), codexHome = join(home, '.codex');
 for (const d of [state, bin, join(root, 't/cc-socks')]) mkdirSync(d, { recursive: true, mode: 0o700 });
 symlinkSync(resolve('dist/cli.js'), join(bin, 'agent-link')); chmodSync('dist/cli.js', 0o755);
 symlinkSync(process.execPath, join(bin, 'node')); symlinkSync(real, join(bin, 'codex'));
@@ -89,7 +89,7 @@ async function offline() {
   await until('the first turn', () => asked(/warm up/)); await until('hooks', () => /Stop/.test(readFileSync(join(root, 'hooks.log'), 'utf8')));
   pass('hooks: Codex asks to review them, then SessionStart and Stop run', readFileSync(join(root, 'hooks.log'), 'utf8').trim().split('\n').join(', '));
   await first.enter('/quit'); await first.gone; assert.equal(first.p.exitCode, 0);
-  await owner('status'); execFileSync(join(bin, 'agent-link'), ['stop'], { env }); await until('all stopped', () => !ours().length);
+  await owner('status'); execFileSync(join(bin, 'agent-link'), ['stop'], { env, stdio: 'pipe' }); await until('all stopped', () => !ours().length);
   pass('/quit ends with status 0; agent-link stop leaves nothing running');
 
   // Two windows at the same moment: bash and zsh, two projects, nothing running yet.
@@ -196,7 +196,9 @@ try {
   for (const f of ['daemon.log', 'codex-server.log']) if (existsSync(join(state, f))) console.log(`--- ${f}\n${readFileSync(join(state, f), 'utf8').slice(-1500)}`);
 } finally {
   for (const w of windows) await w.close();
-  try { console.log(execFileSync(join(bin, 'agent-link'), ['stop', '--force'], { env, encoding: 'utf8' }).trim()); } catch (e) { console.log(String(e.stderr ?? e)); process.exitCode = 1; }
+  // It refuses while a window closes; if it still does after a while, that is a failure, and what this run started is ended here.
+  let stopped; for (let i = 0; i < 20 && !stopped; i++) try { stopped = execFileSync(join(bin, 'agent-link'), ['stop'], { env, encoding: 'utf8', stdio: 'pipe' }).trim(); } catch (e) { stopped = undefined; if (i === 19) console.log(String(e.stderr ?? e)); await sleep(500); }
+  if (stopped) console.log(stopped); else { process.exitCode = 1; for (const l of ours()) try { process.kill(Number(l.trim().split(' ')[0]), 'SIGTERM'); } catch {} }
   model.close(); model.closeAllConnections?.();
   for (let i = 0; i < 40 && ours().length; i++) await sleep(250);
   const left = ours(); if (left.length) { console.log(`left running:\n${left.join('\n')}`); process.exitCode = 1; }

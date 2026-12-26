@@ -26,7 +26,8 @@ The owned server gets the environment of the terminal that started it, without s
 `agent-link status` (`codex_servers`). One ends when no terminal is connected and Codex has unloaded its sessions, about a minute
 after the last window closes. If it dies, the next reconnecting terminal starts it again. A daemon that ends leaves a server in
 use running for the next daemon to take over. If none comes, a small helper (`src/codex-reaper.ts`) ends the server once Codex has
-unloaded its sessions. `agent-link stop` refuses while a linked session is open; `--force` ends the servers too. No approval, sandbox or hook setting is passed, so
+unloaded its sessions. `agent-link stop` refuses while a linked session is open. A server that runs without
+answering may still be working, so it is never ended for you. No approval, sandbox or hook setting is passed, so
 Codex asks before it uses an agent-link tool. [Evidence and limits](findings-2026-12-26-owned-codex-server.md).
 
 The Paradev pane reporter below belongs to the zsh launcher only.
@@ -169,7 +170,7 @@ An installed package generates no `local.agent-link.codex-watch.plist`: the watc
   print the reason on stderr and exit non-zero. The launcher passes the exit status through.
 - `agent-link stop`: stop the daemon recorded in the state directory's `daemon.json`, only if that pid is still the process
   that wrote the record. Prints what it did; exits 0 when none is running, non-zero when it cannot tell. Refuses while a linked Codex or Grok session is
-  open, or a Codex turn runs in a server of agent-link's own, unless `--force` is given. It ignores
+  open, a Codex turn runs in a server of agent-link's own, or either cannot say what it is doing. It ignores
   `AGENT_LINK_SOCKET`. A launchd service with `KeepAlive` starts again: use `launchctl` for that one.
 - The proxy socket path must not contain a newline. The TUI connects to `unix://<proxy>`, never to
   the backend daemon socket.

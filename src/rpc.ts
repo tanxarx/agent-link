@@ -1,11 +1,15 @@
 import { EventEmitter } from 'node:events';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import WebSocket from 'ws';
+import WebSocket, { type ClientOptions } from 'ws';
+import { connect } from 'node:net';
 
 export class NativeError extends Error {
   constructor(readonly detail: any) { super(detail?.message ?? JSON.stringify(detail)); }
 }
+/** A WebSocket on a unix socket. Not a `ws+unix:` URL: that percent-encodes the path, so a space or an accent never connects. */
+export const overSocket = (path: string, options: ClientOptions) =>
+  new WebSocket('ws://localhost/', { ...options, createConnection: (of: { timeout?: number }) => connect({ path, timeout: of.timeout }) } as ClientOptions); // the timeout: `handshakeTimeout`
 /** Each instance performs a fresh handshake. Lost calls are rejected, never replayed. */
 export class RPC extends EventEmitter {
   private serial = 0;
@@ -16,7 +20,7 @@ export class RPC extends EventEmitter {
   child?: ChildProcessWithoutNullStreams;
   static async websocket(socket: string): Promise<RPC> {
     const rpc = new RPC();
-    const ws = new WebSocket(`ws+unix://${socket}:/`, { maxPayload: 16 * 1024 * 1024, handshakeTimeout: 5000 });
+    const ws = overSocket(socket, { maxPayload: 16 * 1024 * 1024, handshakeTimeout: 5000 });
     await new Promise<void>((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
     rpc.writer = data => ws.send(data);
     rpc.closer = () => ws.close();

@@ -56,4 +56,7 @@ shell startup edits, PATH wrappers, launchd, tmux or Superset, and, if the evide
   says not to copy it. Codex asks natively instead. The owner may want to reverse this in step 4.
 - Review 1 blocked with nine findings. F1, F5-F9 were real and are fixed. F2 came from the wording of #1 (see 8), F3 and F4 from the
   missing constraint (see D1). The second full review is due because the intent changed and the fixes added the reaper and stable names.
+- Review 2 (full, on revision 2) blocked with eight findings, all fixed: a stop that could not tell now refuses and has no override (F1, F2),
+  a server that does not answer is left alone and on record (F3, F4), a server has to answer before Codex opens (F5), socket paths with
+  spaces connect (F6), the helper ends with the last server (F7), and only recorded leftovers are removed (F8).
 - Found live: a launcher that becomes Codex must not be the daemon's parent, or a dead daemon stays a zombie and looks alive.

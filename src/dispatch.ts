@@ -63,7 +63,7 @@ export const OWNER_HANDLERS: Record<string, ((deps: Deps, request: any) => unkno
   status: d => ({ paused: d.store.paused(), endpoints: d.store.joinedEndpoints().length,
     ...d.store.counts(),
     proxy: d.codex ? join(d.dir, 'codex.sock') : null,
-    codex_backend: d.backend ?? null, managed_backend: d.backend === d.managedBackend, codex_servers: d.servers?.list() ?? [],
+    codex_backend: d.backend ?? null, managed_backend: d.backend === d.managedBackend, codex_linked: d.codex?.linked() ?? 0, codex_servers: d.servers?.list() ?? [],
     readiness: { codex: !!d.codex, peers: !!d.peers, grok: !!d.grok } }),
   pause: d => { d.store.pause(true); return { paused: true }; },
   resume: d => { d.store.pause(false); return { paused: false }; },

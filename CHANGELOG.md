@@ -17,13 +17,14 @@ Not released yet.
   what an installed copy needs. It is not on the npm registry yet: the README shows how to install it from a packed file.
 - **`agent-link --version`.** A build that is not exactly a release also names its commit.
 - **`agent-link stop`** stops the daemon that your state directory's own record names, and nothing else. It refuses while a linked
-  Codex session is open, unless you add `--force`.
+  Codex session is open.
 - **First setup on macOS** in the README works on any Mac: plain Terminal, any folder, no Superset. It separates what is required
   from what is optional and shows a first request in both directions.
 
 ### Fixed
 
 - A state directory whose path is too long for a socket is refused with its length, instead of "invalid argument".
+- A state directory with a space or an accent in its path now works for Codex sessions.
 - The installed `agent-linkd` started nothing and reported success. It now starts, and says why when it cannot.
 - The MCP server and the Grok client reported a version written in the code. Everything now reports the package's.
 - The agent-link skill no longer assumes where agent-link is installed, which state directory it uses, or that another skill exists.

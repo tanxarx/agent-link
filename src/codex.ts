@@ -8,7 +8,7 @@ import WebSocket, { WebSocketServer } from 'ws';
 import { Store, type Endpoint, type Message } from './store.js';
 import { Router, type Adapter, type Delivery } from './router.js';
 import { privateDirectory, removeOwnedSocket } from './ipc.js';
-import { RPC, NativeError } from './rpc.js';
+import { overSocket, RPC, NativeError } from './rpc.js';
 import { peerPid } from './peer-pid.js';
 import { readAdmitted, codexAdmitted, admittedRange, type Admission } from './admitted.js';
 import { needsHuman } from './attention.js';
@@ -221,8 +221,8 @@ export class Codex implements Adapter {
     for (const t of this.tunnels) if (t.listener === socket) t.close();
     if (open) { open.server.close(); await removeOwnedSocket(socket, open.inode); }
   }
-  /** How many TUIs are connected through one proxy socket. */
-  linked(socket: string) { return [...this.tunnels].filter(t => t.alive && t.listener === socket).length; }
+  /** How many TUIs are connected, through one proxy socket or through any. */
+  linked(socket?: string) { return [...this.tunnels].filter(t => t.alive && (!socket || t.listener === socket)).length; }
   private async serve(path: string, backend: string | (() => Promise<string>)): Promise<{ server: Server; inode: number }> {
     await privateDirectory(dirname(path));
     if (await lstat(path).then(() => true, e => { if (e.code === 'ENOENT') return false; throw e; }))
@@ -233,7 +233,7 @@ export class Codex implements Adapter {
     const wss = new WebSocketServer({ noServer: true, maxPayload: 0 });
     server.on('upgrade', (request, socket, head) => {
       const connect = (target: string) => {
-        const upstream = new WebSocket(`ws+unix://${target}:/`, { handshakeTimeout: 5000, maxPayload: 0 });
+        const upstream = overSocket(target, { handshakeTimeout: 5000, maxPayload: 0 });
         upstream.once('error', () => socket.destroy());
         socket.on('error', () => upstream.terminate());
         upstream.once('open', () => {
